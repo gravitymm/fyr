@@ -1,0 +1,2652 @@
+import { DatabaseSync } from 'node:sqlite';
+import crypto from 'node:crypto';
+import { config } from './config.js';
+import type {
+  AboutProfile,
+  Album,
+  EventItem,
+  GalleryCounts,
+  Photo,
+  PhotoSubjectDetection,
+  PhotoWithMe,
+  SharedCollection,
+  ShareSummary,
+  SubjectCluster,
+} from '../shared/types.js';
+
+export const db = new DatabaseSync(config.dbPath);
+
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  PRAGMA foreign_keys = ON;
+
+  CREATE TABLE IF NOT EXISTS albums (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    is_private INTEGER NOT NULL DEFAULT 0,
+    cover_photo_id TEXT,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS photos (
+    id TEXT PRIMARY KEY,
+    filename TEXT NOT NULL,
+    original_name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    album_id TEXT REFERENCES albums(id) ON DELETE SET NULL,
+    place TEXT NOT NULL DEFAULT '',
+    is_favorite INTEGER NOT NULL DEFAULT 0,
+    is_private INTEGER NOT NULL DEFAULT 0,
+    width INTEGER NOT NULL DEFAULT 0,
+    height INTEGER NOT NULL DEFAULT 0,
+    camera TEXT,
+    lens TEXT,
+    focal_length TEXT,
+    aperture TEXT,
+    shutter_speed TEXT,
+    iso INTEGER,
+    taken_at TEXT,
+    lat REAL,
+    lng REAL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_photos_private_created ON photos(is_private, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_photos_album ON photos(album_id);
+  CREATE INDEX IF NOT EXISTS idx_photos_favorite ON photos(is_favorite);
+
+  CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    user_agent TEXT NOT NULL DEFAULT ''
+  );
+
+  CREATE TABLE IF NOT EXISTS auth_requests (
+    id TEXT PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    tg_message_id INTEGER
+  );
+
+  CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+`);
+
+// Safe migration: add share_token column to photos if missing
+const photoCols = db.prepare('PRAGMA table_info(photos)').all() as Array<{ name: string }>;
+if (!photoCols.some((c) => c.name === 'share_token')) {
+  db.exec('ALTER TABLE photos ADD COLUMN share_token TEXT');
+}
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_photos_share_token ON photos(share_token) WHERE share_token IS NOT NULL');
+
+// Safe migration: shares table for photos, albums & multi-photo collections
+db.exec(`
+  CREATE TABLE IF NOT EXISTS shares (
+    token TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    album_id TEXT REFERENCES albums(id) ON DELETE CASCADE,
+    title TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    photo_ids TEXT NOT NULL DEFAULT '[]',
+    password_hash TEXT,
+    expires_at TEXT,
+    show_metadata INTEGER NOT NULL DEFAULT 1,
+    allow_download INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_shares_album ON shares(album_id);
+`);
+
+const shareCols = db.prepare('PRAGMA table_info(shares)').all() as Array<{ name: string }>;
+const ensureShareCol = (name: string, def: string) => {
+  if (!shareCols.some((c) => c.name === name)) {
+    db.exec(`ALTER TABLE shares ADD COLUMN ${name} ${def}`);
+  }
+};
+ensureShareCol('description', "TEXT NOT NULL DEFAULT ''");
+ensureShareCol('password_hash', 'TEXT');
+ensureShareCol('expires_at', 'TEXT');
+ensureShareCol('show_metadata', 'INTEGER NOT NULL DEFAULT 1');
+ensureShareCol('allow_download', 'INTEGER NOT NULL DEFAULT 1');
+
+// Events ("Где встретить" / "Где был") & Photos With Me ("Фото со мной")
+db.exec(`
+  CREATE TABLE IF NOT EXISTS events (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    location TEXT NOT NULL DEFAULT '',
+    start_date TEXT NOT NULL,
+    end_date TEXT,
+    status_note TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS photos_with_me (
+    id TEXT PRIMARY KEY,
+    batch_id TEXT,
+    filename TEXT NOT NULL,
+    original_name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    photographer TEXT NOT NULL DEFAULT '',
+    photographer_link TEXT NOT NULL DEFAULT '',
+    event_id TEXT REFERENCES events(id) ON DELETE SET NULL,
+    caption TEXT NOT NULL DEFAULT '',
+    strip_geo INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'approved',
+    width INTEGER NOT NULL DEFAULT 0,
+    height INTEGER NOT NULL DEFAULT 0,
+    taken_at TEXT,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_with_me_status_created ON photos_with_me(status, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_with_me_batch ON photos_with_me(batch_id);
+  CREATE INDEX IF NOT EXISTS idx_with_me_event ON photos_with_me(event_id);
+
+  -- AI Search: photo semantic/visual embeddings + detected fursuits/people clusters
+  CREATE TABLE IF NOT EXISTS photo_embeddings (
+    photo_id TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+    model_version TEXT NOT NULL,
+    semantic_vec BLOB,
+    visual_vec BLOB,
+    indexed_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS subject_clusters (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT '',
+    is_hidden INTEGER NOT NULL DEFAULT 0,
+    cover_detection_id TEXT,
+    centroid_vec BLOB,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS subject_detections (
+    id TEXT PRIMARY KEY,
+    photo_id TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+    cluster_id TEXT REFERENCES subject_clusters(id) ON DELETE SET NULL,
+    crop_filename TEXT NOT NULL,
+    box_x REAL NOT NULL,
+    box_y REAL NOT NULL,
+    box_w REAL NOT NULL,
+    box_h REAL NOT NULL,
+    score REAL NOT NULL,
+    embedding BLOB NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_detections_photo ON subject_detections(photo_id);
+  CREATE INDEX IF NOT EXISTS idx_detections_cluster ON subject_detections(cluster_id);
+`);
+
+export const DEFAULT_FURSUITER: AboutProfile['fursuiter'] = {
+  characterName: 'Фыр Фыр',
+  species: '',
+  suitType: '',
+  maker: '',
+  makerUrl: '',
+  refSheetUrl: null,
+  suitPhotos: [],
+  allowedRules: ['Обнимашки', 'Фото со мной', 'Дай пять'],
+  forbiddenRules: ['Тянуть за хвост и уши', 'Подходить со спины', 'Вспышка в глаза'],
+  talksInSuit: 'quiet',
+  note: '',
+};
+
+export const DEFAULT_ABOUT: AboutProfile = {
+  siteName: 'фыр',
+  displayName: 'Фыр Фыр',
+  tagline: 'Личный фотоархив и заметки о съёмках',
+  bio: 'Снимаю город, свет, дорогу и случайные моменты. Этот сайт — моя личная галерея для публичных серий и закрытого архива.',
+  avatarUrl: null,
+  telegramHandle: '@dverka13',
+  discordTag: 'fyrfyr_tag',
+  gear: [
+    {
+      id: 'g1',
+      category: 'Камера',
+      name: 'Основная камера',
+      detail: 'Заглушка — можно отредактировать в режиме владельца',
+    },
+    {
+      id: 'g2',
+      category: 'Объектив',
+      name: '35mm f/1.8',
+      detail: 'Улица, вечерний свет и повседневные кадры',
+    },
+    {
+      id: 'g3',
+      category: 'Объектив',
+      name: '85mm f/2.0',
+      detail: 'Портреты и детали с дистанции',
+    },
+  ],
+  fursuiter: DEFAULT_FURSUITER,
+};
+
+interface PhotoRow {
+  id: string;
+  filename: string;
+  original_name: string;
+  mime_type: string;
+  title: string;
+  description: string;
+  album_id: string | null;
+  album_name: string | null;
+  album_is_private: number | null;
+  place: string;
+  is_favorite: number;
+  is_private: number;
+  share_token: string | null;
+  width: number;
+  height: number;
+  camera: string | null;
+  lens: string | null;
+  focal_length: string | null;
+  aperture: string | null;
+  shutter_speed: string | null;
+  iso: number | null;
+  taken_at: string | null;
+  lat: number | null;
+  lng: number | null;
+  created_at: string;
+}
+
+function mapPhoto(
+  row: PhotoRow,
+  includeShareToken = false,
+  shareQuery?: { param: 'share' | 'shareCol'; token: string }
+): Photo {
+  const effectivePrivate = Boolean(row.is_private) || Boolean(row.album_is_private);
+  const shareSuffix = shareQuery ? `?${shareQuery.param}=${encodeURIComponent(shareQuery.token)}` : '';
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    albumId: row.album_id,
+    albumName: row.album_name,
+    place: row.place,
+    isFavorite: Boolean(row.is_favorite),
+    isPrivate: effectivePrivate,
+    shareToken: includeShareToken ? row.share_token : null,
+    width: row.width,
+    height: row.height,
+    camera: row.camera,
+    lens: row.lens,
+    focalLength: row.focal_length,
+    aperture: row.aperture,
+    shutterSpeed: row.shutter_speed,
+    iso: row.iso,
+    takenAt: row.taken_at,
+    lat: row.lat,
+    lng: row.lng,
+    createdAt: row.created_at,
+    thumbUrl: `/api/media/thumb/${row.id}${shareSuffix}`,
+    mediumUrl: `/api/media/medium/${row.id}${shareSuffix}`,
+    originalUrl: `/api/media/original/${row.id}${shareSuffix}`,
+  };
+}
+
+const PUBLIC_PHOTO_FILTER = '(p.is_private = 0 AND (a.is_private IS NULL OR a.is_private = 0))';
+
+function normalizeSearchText(value: string): string {
+  return value.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');
+}
+
+export function listPhotos(opts: {
+  isOwner: boolean;
+  includePrivate: boolean;
+  section?: string;
+  albumId?: string;
+  search?: string;
+  sort?: 'newest' | 'oldest';
+}): Photo[] {
+  const allowPrivate = opts.isOwner && opts.includePrivate;
+  const conditions: string[] = [];
+  const params: Array<string | number> = [];
+
+  if (!allowPrivate) {
+    conditions.push(PUBLIC_PHOTO_FILTER);
+  }
+
+  if (opts.section === 'favorites') {
+    conditions.push('p.is_favorite = 1');
+  } else if (opts.section === 'private') {
+    if (!opts.isOwner) return [];
+    conditions.push('(p.is_private = 1 OR a.is_private = 1)');
+  } else if (opts.section === 'map') {
+    conditions.push('p.lat IS NOT NULL AND p.lng IS NOT NULL');
+  }
+
+  if (opts.albumId) {
+    conditions.push('p.album_id = ?');
+    params.push(opts.albumId);
+  }
+
+  const orderDir = opts.sort === 'oldest' ? 'ASC' : 'DESC';
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const sql = `
+    SELECT
+      p.*,
+      a.name AS album_name,
+      a.is_private AS album_is_private
+    FROM photos p
+    LEFT JOIN albums a ON a.id = p.album_id
+    ${where}
+    ORDER BY COALESCE(p.taken_at, p.created_at) ${orderDir}, p.created_at ${orderDir}
+  `;
+
+  const rows = db.prepare(sql).all(...params) as unknown as PhotoRow[];
+  const mapped = rows.map((row) => mapPhoto(row, opts.isOwner));
+
+  // Unicode-safe Cyrillic + multi-word search (SQLite built-in LOWER() is ASCII-only)
+  if (opts.search && opts.search.trim()) {
+    const tokens = normalizeSearchText(opts.search)
+      .split(/\s+/)
+      .filter(Boolean);
+    if (tokens.length > 0) {
+      return mapped.filter((p) => {
+        const haystack = normalizeSearchText(
+          [
+            p.title,
+            p.description,
+            p.place,
+            p.albumName || '',
+            p.camera || '',
+            p.lens || '',
+            p.focalLength || '',
+            p.aperture || '',
+            p.iso ? `iso ${p.iso}` : '',
+            p.takenAt ? p.takenAt.slice(0, 10) : '',
+          ].join(' ')
+        );
+        return tokens.every((tok) => haystack.includes(tok));
+      });
+    }
+  }
+
+  return mapped;
+}
+
+export interface ShareRow {
+  token: string;
+  kind: 'photo' | 'album' | 'collection';
+  album_id: string | null;
+  title: string;
+  description: string;
+  photo_ids: string;
+  password_hash: string | null;
+  expires_at: string | null;
+  show_metadata: number;
+  allow_download: number;
+  created_at: string;
+}
+
+export function hashSharePassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(password, salt, 32).toString('hex');
+  return `${salt}:${hash}`;
+}
+
+export function verifySharePassword(password: string, stored: string): boolean {
+  const [salt, expectedHex] = stored.split(':');
+  if (!salt || !expectedHex) return false;
+  const actual = crypto.scryptSync(password, salt, 32);
+  const expected = Buffer.from(expectedHex, 'hex');
+  if (actual.length !== expected.length) return false;
+  return crypto.timingSafeEqual(actual, expected);
+}
+
+export function isShareExpired(share: ShareRow): boolean {
+  return Boolean(share.expires_at && new Date(share.expires_at).getTime() <= Date.now());
+}
+
+export function getShareRow(token: string): ShareRow | null {
+  const row = db.prepare('SELECT * FROM shares WHERE token = ?').get(token) as unknown as ShareRow | undefined;
+  return row || null;
+}
+
+export function isPhotoInShare(photoRow: PhotoRow, share: ShareRow): boolean {
+  if (isShareExpired(share)) return false;
+  if (share.kind === 'album' && share.album_id) {
+    return photoRow.album_id === share.album_id;
+  }
+  try {
+    const ids = JSON.parse(share.photo_ids) as string[];
+    return Array.isArray(ids) && ids.includes(photoRow.id);
+  } catch {
+    return false;
+  }
+}
+
+export function getPhotoRowForAccess(
+  id: string,
+  isOwner: boolean,
+  shareToken?: string,
+  shareColToken?: string,
+  unlockedShareTokens?: Set<string>,
+  variant?: string
+): PhotoRow | null {
+  const row = db.prepare(`
+    SELECT
+      p.*,
+      a.name AS album_name,
+      a.is_private AS album_is_private
+    FROM photos p
+    LEFT JOIN albums a ON a.id = p.album_id
+    WHERE p.id = ?
+  `).get(id) as unknown as PhotoRow | undefined;
+
+  if (!row) return null;
+
+  // Enforce download restriction on share links even for public photos when accessed via shareCol
+  if (!isOwner && shareColToken) {
+    const share = getShareRow(shareColToken);
+    if (!share || !isPhotoInShare(row, share)) return null;
+    if (share.password_hash && !unlockedShareTokens?.has(share.token)) return null;
+    if (variant === 'original' && !share.allow_download) return null;
+    return row;
+  }
+
+  const isPrivate = Boolean(row.is_private) || Boolean(row.album_is_private);
+  if (isPrivate && !isOwner) {
+    if (shareToken && row.share_token && shareToken === row.share_token) {
+      return row;
+    }
+    return null;
+  }
+  return row;
+}
+
+export function getPhotoById(id: string, isOwner: boolean): Photo | null {
+  const row = getPhotoRowForAccess(id, isOwner);
+  return row ? mapPhoto(row, isOwner) : null;
+}
+
+export function getPhotoByShareToken(token: string): Photo | null {
+  const row = db.prepare(`
+    SELECT
+      p.*,
+      a.name AS album_name,
+      a.is_private AS album_is_private
+    FROM photos p
+    LEFT JOIN albums a ON a.id = p.album_id
+    WHERE p.share_token = ?
+  `).get(token) as unknown as PhotoRow | undefined;
+  if (!row) return null;
+  return mapPhoto(row, false, { param: 'share', token });
+}
+
+export function createShareLink(input: {
+  kind: 'photo' | 'album' | 'collection';
+  albumId?: string | null;
+  photoIds?: string[];
+  customSlug?: string;
+  password?: string;
+  description?: string;
+  expiresAt?: string | null;
+  showMetadata?: boolean;
+  allowDownload?: boolean;
+}): { token: string } {
+  let token = '';
+  if (input.customSlug && input.customSlug.trim()) {
+    const slug = input.customSlug.trim();
+    if (!/^[a-zA-Z0-9_-]{2,64}$/.test(slug)) {
+      throw new Error('URL может содержать только латиницу, цифры, «-» и «_» (от 2 до 64 символов)');
+    }
+    const exists = db.prepare('SELECT token FROM shares WHERE token = ?').get(slug);
+    if (exists) {
+      throw new Error('Такой URL-адрес уже занят');
+    }
+    token = slug;
+  } else {
+    token = crypto.randomBytes(9).toString('base64url');
+  }
+
+  let title = '';
+  let photoIdsJson = '[]';
+  let albumId: string | null = null;
+
+  if (input.kind === 'album') {
+    if (!input.albumId) throw new Error('Не указан альбом');
+    const album = db.prepare('SELECT id, name FROM albums WHERE id = ?').get(input.albumId) as
+      | { id: string; name: string }
+      | undefined;
+    if (!album) throw new Error('Альбом не найден');
+    albumId = album.id;
+    title = album.name;
+  } else {
+    const uniqueIds = Array.from(new Set(input.photoIds || []));
+    if (uniqueIds.length === 0) throw new Error('Не выбрано ни одного фото');
+    photoIdsJson = JSON.stringify(uniqueIds);
+    if (uniqueIds.length === 1) {
+      const p = db.prepare('SELECT title FROM photos WHERE id = ?').get(uniqueIds[0]) as
+        | { title: string }
+        | undefined;
+      title = p?.title || 'Фотография';
+    } else {
+      title = `Подборка (${uniqueIds.length})`;
+    }
+  }
+
+  const passwordHash = input.password && input.password.trim() ? hashSharePassword(input.password.trim()) : null;
+  const expiresAt = input.expiresAt && input.expiresAt.trim() ? input.expiresAt.trim() : null;
+  const showMetadata = input.showMetadata !== false ? 1 : 0;
+  const allowDownload = input.allowDownload !== false ? 1 : 0;
+
+  db.prepare(`
+    INSERT INTO shares (
+      token, kind, album_id, title, description, photo_ids,
+      password_hash, expires_at, show_metadata, allow_download, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    token,
+    input.kind,
+    albumId,
+    title,
+    (input.description || '').trim(),
+    photoIdsJson,
+    passwordHash,
+    expiresAt,
+    showMetadata,
+    allowDownload,
+    new Date().toISOString()
+  );
+
+  return { token };
+}
+
+export function deleteShareLink(token: string): boolean {
+  const res = db.prepare('DELETE FROM shares WHERE token = ?').run(token);
+  return Number(res.changes) > 0;
+}
+
+export function listShares(): ShareSummary[] {
+  const rows = db.prepare('SELECT * FROM shares ORDER BY created_at DESC').all() as unknown as ShareRow[];
+  return rows.map((share) => {
+    let photoCount = 0;
+    let coverId: string | null = null;
+    let title = share.title;
+
+    if (share.kind === 'album' && share.album_id) {
+      const album = db.prepare('SELECT name, cover_photo_id FROM albums WHERE id = ?').get(share.album_id) as
+        | { name: string; cover_photo_id: string | null }
+        | undefined;
+      if (album) title = album.name;
+      const cnt = db.prepare('SELECT COUNT(*) AS cnt FROM photos WHERE album_id = ?').get(share.album_id) as {
+        cnt: number;
+      };
+      photoCount = cnt.cnt || 0;
+      coverId = album?.cover_photo_id || null;
+      if (!coverId) {
+        const first = db
+          .prepare('SELECT id FROM photos WHERE album_id = ? ORDER BY COALESCE(taken_at, created_at) DESC LIMIT 1')
+          .get(share.album_id) as { id: string } | undefined;
+        coverId = first?.id || null;
+      }
+    } else {
+      let ids: string[] = [];
+      try {
+        ids = JSON.parse(share.photo_ids) as string[];
+      } catch {
+        ids = [];
+      }
+      if (ids.length > 0) {
+        const placeholders = ids.map(() => '?').join(', ');
+        const existing = db
+          .prepare(`SELECT id FROM photos WHERE id IN (${placeholders}) ORDER BY COALESCE(taken_at, created_at) DESC`)
+          .all(...ids) as Array<{ id: string }>;
+        photoCount = existing.length;
+        coverId = existing[0]?.id || null;
+      }
+    }
+
+    return {
+      token: share.token,
+      kind: share.kind,
+      title: title || (share.kind === 'photo' ? 'Фотография' : 'Подборка'),
+      description: share.description || '',
+      photoCount,
+      coverUrl: coverId ? `/api/media/thumb/${coverId}` : null,
+      hasPassword: Boolean(share.password_hash),
+      expiresAt: share.expires_at,
+      isExpired: isShareExpired(share),
+      showMetadata: Boolean(share.show_metadata),
+      allowDownload: Boolean(share.allow_download),
+      createdAt: share.created_at,
+    };
+  });
+}
+
+function stripMetadataIfHidden(photo: Photo, showMetadata: boolean): Photo {
+  if (showMetadata) return photo;
+  return {
+    ...photo,
+    place: '',
+    camera: null,
+    lens: null,
+    focalLength: null,
+    aperture: null,
+    shutterSpeed: null,
+    iso: null,
+    takenAt: null,
+    lat: null,
+    lng: null,
+  };
+}
+
+export function getSharedCollection(
+  token: string,
+  opts: { isOwner?: boolean; unlocked?: boolean } = {}
+): { status: 'ok'; data: SharedCollection } | { status: 'not_found' } | { status: 'expired' } {
+  const share = getShareRow(token);
+  if (!share) return { status: 'not_found' };
+  if (isShareExpired(share) && !opts.isOwner) return { status: 'expired' };
+
+  const showMetadata = Boolean(share.show_metadata);
+  const allowDownload = Boolean(share.allow_download);
+
+  // Require password if set and neither owner nor unlocked
+  if (share.password_hash && !opts.isOwner && !opts.unlocked) {
+    return {
+      status: 'ok',
+      data: {
+        token: share.token,
+        kind: share.kind,
+        title: share.title || 'Общий доступ',
+        description: share.description || '',
+        requiresPassword: true,
+        showMetadata,
+        allowDownload,
+        expiresAt: share.expires_at,
+        photos: [],
+        createdAt: share.created_at,
+      },
+    };
+  }
+
+  let rows: PhotoRow[] = [];
+  let title = share.title;
+  let description = share.description || '';
+
+  if (share.kind === 'album' && share.album_id) {
+    const album = db.prepare('SELECT * FROM albums WHERE id = ?').get(share.album_id) as unknown as
+      | AlbumRow
+      | undefined;
+    if (!album) return { status: 'not_found' };
+    title = album.name;
+    if (!description) description = album.description;
+    rows = db.prepare(`
+      SELECT p.*, a.name AS album_name, a.is_private AS album_is_private
+      FROM photos p
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE p.album_id = ?
+      ORDER BY COALESCE(p.taken_at, p.created_at) DESC, p.created_at DESC
+    `).all(album.id) as unknown as PhotoRow[];
+  } else {
+    let ids: string[] = [];
+    try {
+      ids = JSON.parse(share.photo_ids) as string[];
+    } catch {
+      ids = [];
+    }
+    if (ids.length > 0) {
+      const placeholders = ids.map(() => '?').join(', ');
+      rows = db.prepare(`
+        SELECT p.*, a.name AS album_name, a.is_private AS album_is_private
+        FROM photos p
+        LEFT JOIN albums a ON a.id = p.album_id
+        WHERE p.id IN (${placeholders})
+        ORDER BY COALESCE(p.taken_at, p.created_at) DESC, p.created_at DESC
+      `).all(...ids) as unknown as PhotoRow[];
+    }
+  }
+
+  const photos = rows.map((r) =>
+    stripMetadataIfHidden(mapPhoto(r, false, { param: 'shareCol', token: share.token }), showMetadata)
+  );
+
+  return {
+    status: 'ok',
+    data: {
+      token: share.token,
+      kind: share.kind,
+      title: title || (share.kind === 'photo' ? photos[0]?.title || 'Фотография' : `Подборка (${photos.length})`),
+      description,
+      requiresPassword: false,
+      showMetadata,
+      allowDownload,
+      expiresAt: share.expires_at,
+      photos,
+      createdAt: share.created_at,
+    },
+  };
+}
+
+export function ensureAlbumShareToken(albumId: string): string | null {
+  const existing = db
+    .prepare("SELECT token FROM shares WHERE kind = 'album' AND album_id = ? LIMIT 1")
+    .get(albumId) as { token: string } | undefined;
+  if (existing) return existing.token;
+  try {
+    return createShareLink({ kind: 'album', albumId }).token;
+  } catch {
+    return null;
+  }
+}
+
+export function revokeAlbumShareToken(albumId: string): boolean {
+  const res = db.prepare("DELETE FROM shares WHERE kind = 'album' AND album_id = ?").run(albumId);
+  return Number(res.changes) > 0;
+}
+
+export function createCollectionShare(photoIds: string[], title = ''): { token: string } {
+  return createShareLink({ kind: 'collection', photoIds, description: title });
+}
+
+export function ensurePhotoShareToken(id: string): string | null {
+  const row = getPhotoRowForAccess(id, true);
+  if (!row) return null;
+  if (row.share_token) return row.share_token;
+  const token = crypto.randomBytes(12).toString('base64url');
+  db.prepare('UPDATE photos SET share_token = ? WHERE id = ?').run(token, id);
+  return token;
+}
+
+export function revokePhotoShareToken(id: string): boolean {
+  const res = db.prepare('UPDATE photos SET share_token = NULL WHERE id = ?').run(id);
+  return Number(res.changes) > 0;
+}
+
+export function getCounts(isOwner: boolean, includePrivate: boolean): GalleryCounts {
+  const allowPrivate = isOwner && includePrivate;
+  const visibilitySql = allowPrivate ? '1 = 1' : PUBLIC_PHOTO_FILTER;
+
+  const photoStats = db.prepare(`
+    SELECT
+      COUNT(*) AS total,
+      SUM(CASE WHEN p.is_favorite = 1 THEN 1 ELSE 0 END) AS favorites,
+      SUM(CASE WHEN p.lat IS NOT NULL AND p.lng IS NOT NULL THEN 1 ELSE 0 END) AS mapped
+    FROM photos p
+    LEFT JOIN albums a ON a.id = p.album_id
+    WHERE ${visibilitySql}
+  `).get() as unknown as { total: number; favorites: number | null; mapped: number | null };
+
+  const albumCountRow = db.prepare(
+    allowPrivate
+      ? 'SELECT COUNT(*) AS cnt FROM albums'
+      : 'SELECT COUNT(*) AS cnt FROM albums WHERE is_private = 0'
+  ).get() as unknown as { cnt: number };
+
+  const result: GalleryCounts = {
+    all: photoStats.total || 0,
+    favorites: photoStats.favorites || 0,
+    albums: albumCountRow.cnt || 0,
+    map: photoStats.mapped || 0,
+  };
+
+  if (isOwner) {
+    const privRow = db.prepare(`
+      SELECT COUNT(*) AS cnt
+      FROM photos p
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE p.is_private = 1 OR a.is_private = 1
+    `).get() as unknown as { cnt: number };
+    const shareCountRow = db.prepare('SELECT COUNT(*) AS cnt FROM shares').get() as unknown as { cnt: number };
+    const pendingWithMeRow = db
+      .prepare("SELECT COUNT(*) AS cnt FROM photos_with_me WHERE status = 'pending'")
+      .get() as unknown as { cnt: number };
+    result.private = privRow.cnt || 0;
+    result.shares = shareCountRow.cnt || 0;
+    result.pendingWithMe = pendingWithMeRow.cnt || 0;
+  }
+
+  return result;
+}
+
+export function insertPhoto(data: {
+  id: string;
+  filename: string;
+  originalName: string;
+  mimeType: string;
+  title: string;
+  description?: string;
+  albumId?: string | null;
+  place?: string;
+  isFavorite?: boolean;
+  isPrivate?: boolean;
+  width: number;
+  height: number;
+  camera?: string | null;
+  lens?: string | null;
+  focalLength?: string | null;
+  aperture?: string | null;
+  shutterSpeed?: string | null;
+  iso?: number | null;
+  takenAt?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  createdAt?: string;
+}): Photo {
+  const createdAt = data.createdAt || new Date().toISOString();
+  db.prepare(`
+    INSERT INTO photos (
+      id, filename, original_name, mime_type, title, description,
+      album_id, place, is_favorite, is_private, width, height,
+      camera, lens, focal_length, aperture, shutter_speed, iso,
+      taken_at, lat, lng, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    data.id,
+    data.filename,
+    data.originalName,
+    data.mimeType,
+    data.title,
+    data.description || '',
+    data.albumId || null,
+    data.place || '',
+    data.isFavorite ? 1 : 0,
+    data.isPrivate ? 1 : 0,
+    data.width,
+    data.height,
+    data.camera ?? null,
+    data.lens ?? null,
+    data.focalLength ?? null,
+    data.aperture ?? null,
+    data.shutterSpeed ?? null,
+    data.iso ?? null,
+    data.takenAt ?? null,
+    data.lat ?? null,
+    data.lng ?? null,
+    createdAt
+  );
+  return getPhotoById(data.id, true)!;
+}
+
+export function updatePhoto(
+  id: string,
+  patch: Partial<{
+    title: string;
+    description: string;
+    albumId: string | null;
+    place: string;
+    isFavorite: boolean;
+    isPrivate: boolean;
+    lat: number | null;
+    lng: number | null;
+    takenAt: string | null;
+  }>
+): Photo | null {
+  const existing = getPhotoRowForAccess(id, true);
+  if (!existing) return null;
+
+  const updates: string[] = [];
+  const params: Array<string | number | null> = [];
+
+  if (patch.title !== undefined) {
+    updates.push('title = ?');
+    params.push(patch.title.trim() || existing.title);
+  }
+  if (patch.description !== undefined) {
+    updates.push('description = ?');
+    params.push(patch.description);
+  }
+  if (patch.albumId !== undefined) {
+    updates.push('album_id = ?');
+    params.push(patch.albumId || null);
+  }
+  if (patch.place !== undefined) {
+    updates.push('place = ?');
+    params.push(patch.place);
+  }
+  if (patch.isFavorite !== undefined) {
+    updates.push('is_favorite = ?');
+    params.push(patch.isFavorite ? 1 : 0);
+  }
+  if (patch.isPrivate !== undefined) {
+    updates.push('is_private = ?');
+    params.push(patch.isPrivate ? 1 : 0);
+  }
+  if (patch.lat !== undefined) {
+    updates.push('lat = ?');
+    params.push(patch.lat);
+  }
+  if (patch.lng !== undefined) {
+    updates.push('lng = ?');
+    params.push(patch.lng);
+  }
+  if (patch.takenAt !== undefined) {
+    updates.push('taken_at = ?');
+    params.push(patch.takenAt);
+  }
+
+  if (updates.length > 0) {
+    params.push(id);
+    db.prepare(`UPDATE photos SET ${updates.join(', ')} WHERE id = ?`).run(...params);
+  }
+
+  return getPhotoById(id, true);
+}
+
+export function deletePhotoRow(id: string): PhotoRow | null {
+  const existing = getPhotoRowForAccess(id, true);
+  if (!existing) return null;
+  db.prepare('UPDATE albums SET cover_photo_id = NULL WHERE cover_photo_id = ?').run(id);
+  db.prepare('DELETE FROM photos WHERE id = ?').run(id);
+  return existing;
+}
+
+interface AlbumRow {
+  id: string;
+  name: string;
+  description: string;
+  is_private: number;
+  cover_photo_id: string | null;
+  created_at: string;
+}
+
+export function listAlbums(isOwner: boolean, includePrivate: boolean): Album[] {
+  const allowPrivate = isOwner && includePrivate;
+  const rows = db.prepare(
+    allowPrivate
+      ? 'SELECT * FROM albums ORDER BY created_at DESC'
+      : 'SELECT * FROM albums WHERE is_private = 0 ORDER BY created_at DESC'
+  ).all() as unknown as AlbumRow[];
+
+  return rows.map((row) => {
+    const photoFilter = allowPrivate ? 'album_id = ?' : 'album_id = ? AND is_private = 0';
+    const countRow = db.prepare(`SELECT COUNT(*) AS cnt FROM photos WHERE ${photoFilter}`).get(row.id) as unknown as {
+      cnt: number;
+    };
+
+    let coverId: string | null = row.cover_photo_id;
+    if (coverId) {
+      const check = db.prepare(`SELECT id FROM photos WHERE id = ? AND ${photoFilter}`).get(coverId, row.id) as
+        | { id: string }
+        | undefined;
+      if (!check) coverId = null;
+    }
+
+    if (!coverId) {
+      const latest = db
+        .prepare(`SELECT id FROM photos WHERE ${photoFilter} ORDER BY COALESCE(taken_at, created_at) DESC LIMIT 1`)
+        .get(row.id) as { id: string } | undefined;
+      coverId = latest?.id || null;
+    }
+
+    const albumShare = isOwner
+      ? (db
+          .prepare("SELECT token FROM shares WHERE kind = 'album' AND album_id = ? LIMIT 1")
+          .get(row.id) as { token: string } | undefined)
+      : undefined;
+
+    return {
+      id: row.id,
+      name: row.name,
+      description: row.description,
+      isPrivate: Boolean(row.is_private),
+      shareToken: albumShare?.token ?? null,
+      coverPhotoId: coverId,
+      coverUrl: coverId ? `/api/media/thumb/${coverId}` : null,
+      photoCount: countRow.cnt || 0,
+      createdAt: row.created_at,
+    };
+  });
+}
+
+export function createAlbum(data: { name: string; description?: string; isPrivate?: boolean }): Album {
+  const id = crypto.randomUUID().slice(0, 12);
+  const createdAt = new Date().toISOString();
+  db.prepare(
+    'INSERT INTO albums (id, name, description, is_private, cover_photo_id, created_at) VALUES (?, ?, ?, ?, NULL, ?)'
+  ).run(id, data.name.trim(), (data.description || '').trim(), data.isPrivate ? 1 : 0, createdAt);
+  return listAlbums(true, true).find((a) => a.id === id)!;
+}
+
+export function updateAlbum(
+  id: string,
+  patch: Partial<{ name: string; description: string; isPrivate: boolean; coverPhotoId: string | null }>
+): Album | null {
+  const existing = db.prepare('SELECT * FROM albums WHERE id = ?').get(id) as unknown as AlbumRow | undefined;
+  if (!existing) return null;
+
+  const updates: string[] = [];
+  const params: Array<string | number | null> = [];
+
+  if (patch.name !== undefined) {
+    updates.push('name = ?');
+    params.push(patch.name.trim() || existing.name);
+  }
+  if (patch.description !== undefined) {
+    updates.push('description = ?');
+    params.push(patch.description);
+  }
+  if (patch.isPrivate !== undefined) {
+    updates.push('is_private = ?');
+    params.push(patch.isPrivate ? 1 : 0);
+  }
+  if (patch.coverPhotoId !== undefined) {
+    updates.push('cover_photo_id = ?');
+    params.push(patch.coverPhotoId);
+  }
+
+  if (updates.length > 0) {
+    params.push(id);
+    db.prepare(`UPDATE albums SET ${updates.join(', ')} WHERE id = ?`).run(...params);
+  }
+  return listAlbums(true, true).find((a) => a.id === id) || null;
+}
+
+export function deleteAlbum(id: string): boolean {
+  const res = db.prepare('DELETE FROM albums WHERE id = ?').run(id);
+  return Number(res.changes) > 0;
+}
+
+export function getAboutProfile(): AboutProfile {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get('about_profile') as
+    | { value: string }
+    | undefined;
+  if (!row) {
+    saveAboutProfile(DEFAULT_ABOUT);
+    return DEFAULT_ABOUT;
+  }
+  try {
+    const parsed = JSON.parse(row.value) as Partial<AboutProfile> & {
+      fursuiter?: Partial<AboutProfile['fursuiter']> & {
+        interactions?: { talksInSuit?: 'yes' | 'quiet' | 'no' };
+      };
+    };
+    const rawF = parsed.fursuiter;
+    const talksRaw = rawF?.talksInSuit ?? rawF?.interactions?.talksInSuit;
+    const talksInSuit =
+      talksRaw === 'yes' || talksRaw === 'quiet' || talksRaw === 'no' ? talksRaw : DEFAULT_FURSUITER.talksInSuit;
+    return {
+      siteName: parsed.siteName || DEFAULT_ABOUT.siteName,
+      displayName: parsed.displayName || DEFAULT_ABOUT.displayName,
+      tagline: parsed.tagline ?? DEFAULT_ABOUT.tagline,
+      bio: parsed.bio ?? DEFAULT_ABOUT.bio,
+      avatarUrl: parsed.avatarUrl ?? null,
+      telegramHandle: parsed.telegramHandle || DEFAULT_ABOUT.telegramHandle,
+      discordTag: parsed.discordTag ?? DEFAULT_ABOUT.discordTag,
+      gear: Array.isArray(parsed.gear) ? parsed.gear : DEFAULT_ABOUT.gear,
+      fursuiter: {
+        characterName: rawF?.characterName ?? DEFAULT_FURSUITER.characterName,
+        species: rawF?.species ?? DEFAULT_FURSUITER.species,
+        suitType: rawF?.suitType ?? DEFAULT_FURSUITER.suitType,
+        maker: rawF?.maker ?? DEFAULT_FURSUITER.maker,
+        makerUrl: rawF?.makerUrl ?? DEFAULT_FURSUITER.makerUrl,
+        refSheetUrl: rawF?.refSheetUrl ?? null,
+        suitPhotos: Array.isArray(rawF?.suitPhotos)
+          ? rawF.suitPhotos.filter((x): x is string => typeof x === 'string' && x.trim() !== '')
+          : [],
+        allowedRules: Array.isArray(rawF?.allowedRules)
+          ? rawF.allowedRules.filter((x): x is string => typeof x === 'string' && x.trim() !== '')
+          : DEFAULT_FURSUITER.allowedRules,
+        forbiddenRules: Array.isArray(rawF?.forbiddenRules)
+          ? rawF.forbiddenRules.filter((x): x is string => typeof x === 'string' && x.trim() !== '')
+          : DEFAULT_FURSUITER.forbiddenRules,
+        talksInSuit,
+        note: rawF?.note ?? DEFAULT_FURSUITER.note,
+      },
+    };
+  } catch {
+    return DEFAULT_ABOUT;
+  }
+}
+
+export function saveAboutProfile(profile: AboutProfile): AboutProfile {
+  db.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+  ).run('about_profile', JSON.stringify(profile));
+  return profile;
+}
+
+// ---- Events ("Где встретить" / "Где был") ----
+interface EventRow {
+  id: string;
+  title: string;
+  location: string;
+  start_date: string;
+  end_date: string | null;
+  status_note: string;
+  url: string;
+  created_at: string;
+}
+
+function todayYmd(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function mapEvent(row: EventRow): EventItem {
+  const compareDate = row.end_date || row.start_date;
+  const isPast = compareDate < todayYmd();
+  const cntRow = db
+    .prepare("SELECT COUNT(*) AS cnt FROM photos_with_me WHERE event_id = ? AND status = 'approved'")
+    .get(row.id) as { cnt: number };
+
+  return {
+    id: row.id,
+    title: row.title,
+    location: row.location,
+    startDate: row.start_date,
+    endDate: row.end_date,
+    statusNote: row.status_note,
+    url: row.url,
+    isPast,
+    photoCount: cntRow.cnt || 0,
+    createdAt: row.created_at,
+  };
+}
+
+export function listEvents(): EventItem[] {
+  const rows = db.prepare('SELECT * FROM events ORDER BY start_date DESC, created_at DESC').all() as unknown as EventRow[];
+  return rows.map(mapEvent);
+}
+
+export function getEventById(id: string): EventItem | null {
+  const row = db.prepare('SELECT * FROM events WHERE id = ?').get(id) as unknown as EventRow | undefined;
+  return row ? mapEvent(row) : null;
+}
+
+export function createEvent(data: {
+  title: string;
+  location?: string;
+  startDate: string;
+  endDate?: string | null;
+  statusNote?: string;
+  url?: string;
+}): EventItem {
+  const id = crypto.randomUUID().slice(0, 12);
+  db.prepare(`
+    INSERT INTO events (id, title, location, start_date, end_date, status_note, url, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id,
+    data.title.trim(),
+    (data.location || '').trim(),
+    data.startDate.trim(),
+    data.endDate && data.endDate.trim() ? data.endDate.trim() : null,
+    (data.statusNote || '').trim(),
+    (data.url || '').trim(),
+    new Date().toISOString()
+  );
+  return getEventById(id)!;
+}
+
+export function updateEvent(
+  id: string,
+  patch: Partial<{
+    title: string;
+    location: string;
+    startDate: string;
+    endDate: string | null;
+    statusNote: string;
+    url: string;
+  }>
+): EventItem | null {
+  const existing = db.prepare('SELECT * FROM events WHERE id = ?').get(id) as unknown as EventRow | undefined;
+  if (!existing) return null;
+
+  const updates: string[] = [];
+  const params: Array<string | null> = [];
+
+  if (patch.title !== undefined) {
+    updates.push('title = ?');
+    params.push(patch.title.trim() || existing.title);
+  }
+  if (patch.location !== undefined) {
+    updates.push('location = ?');
+    params.push(patch.location.trim());
+  }
+  if (patch.startDate !== undefined && patch.startDate.trim()) {
+    updates.push('start_date = ?');
+    params.push(patch.startDate.trim());
+  }
+  if (patch.endDate !== undefined) {
+    updates.push('end_date = ?');
+    params.push(patch.endDate && patch.endDate.trim() ? patch.endDate.trim() : null);
+  }
+  if (patch.statusNote !== undefined) {
+    updates.push('status_note = ?');
+    params.push(patch.statusNote.trim());
+  }
+  if (patch.url !== undefined) {
+    updates.push('url = ?');
+    params.push(patch.url.trim());
+  }
+
+  if (updates.length > 0) {
+    params.push(id);
+    db.prepare(`UPDATE events SET ${updates.join(', ')} WHERE id = ?`).run(...params);
+  }
+  return getEventById(id);
+}
+
+export function deleteEvent(id: string): boolean {
+  const res = db.prepare('DELETE FROM events WHERE id = ?').run(id);
+  return Number(res.changes) > 0;
+}
+
+// ---- Photos With Me ("Фото со мной") ----
+export interface WithMeRow {
+  id: string;
+  batch_id: string | null;
+  filename: string;
+  original_name: string;
+  mime_type: string;
+  photographer: string;
+  photographer_link: string;
+  event_id: string | null;
+  event_title: string | null;
+  caption: string;
+  strip_geo: number;
+  status: 'pending' | 'approved';
+  width: number;
+  height: number;
+  taken_at: string | null;
+  created_at: string;
+}
+
+function mapWithMe(row: WithMeRow): PhotoWithMe {
+  return {
+    id: row.id,
+    batchId: row.batch_id,
+    photographer: row.photographer,
+    photographerLink: row.photographer_link,
+    eventId: row.event_id,
+    eventTitle: row.event_title,
+    caption: row.caption,
+    stripGeo: Boolean(row.strip_geo),
+    status: row.status,
+    width: row.width,
+    height: row.height,
+    takenAt: row.taken_at,
+    createdAt: row.created_at,
+    thumbUrl: `/api/media/with-me/thumb/${row.id}`,
+    mediumUrl: `/api/media/with-me/medium/${row.id}`,
+    originalUrl: `/api/media/with-me/original/${row.id}`,
+  };
+}
+
+export function listWithMePhotos(opts: {
+  isOwner: boolean;
+  status?: 'approved' | 'pending';
+  eventId?: string;
+}): PhotoWithMe[] {
+  const targetStatus = opts.status === 'pending' ? (opts.isOwner ? 'pending' : null) : 'approved';
+  if (!targetStatus) return [];
+
+  const conditions: string[] = ['w.status = ?'];
+  const params: string[] = [targetStatus];
+
+  if (opts.eventId) {
+    conditions.push('w.event_id = ?');
+    params.push(opts.eventId);
+  }
+
+  const rows = db.prepare(`
+    SELECT w.*, e.title AS event_title
+    FROM photos_with_me w
+    LEFT JOIN events e ON e.id = w.event_id
+    WHERE ${conditions.join(' AND ')}
+    ORDER BY COALESCE(w.taken_at, w.created_at) DESC, w.created_at DESC
+  `).all(...params) as unknown as WithMeRow[];
+
+  return rows.map(mapWithMe);
+}
+
+export function getWithMeRowForAccess(id: string, isOwner: boolean): WithMeRow | null {
+  const row = db.prepare(`
+    SELECT w.*, e.title AS event_title
+    FROM photos_with_me w
+    LEFT JOIN events e ON e.id = w.event_id
+    WHERE w.id = ?
+  `).get(id) as unknown as WithMeRow | undefined;
+  if (!row) return null;
+  if (row.status !== 'approved' && !isOwner) return null;
+  return row;
+}
+
+export function insertWithMePhoto(data: {
+  id: string;
+  batchId?: string | null;
+  filename: string;
+  originalName: string;
+  mimeType: string;
+  photographer: string;
+  photographerLink?: string;
+  eventId?: string | null;
+  caption?: string;
+  stripGeo: boolean;
+  status: 'pending' | 'approved';
+  width: number;
+  height: number;
+  takenAt?: string | null;
+}): PhotoWithMe {
+  db.prepare(`
+    INSERT INTO photos_with_me (
+      id, batch_id, filename, original_name, mime_type,
+      photographer, photographer_link, event_id, caption,
+      strip_geo, status, width, height, taken_at, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    data.id,
+    data.batchId || null,
+    data.filename,
+    data.originalName,
+    data.mimeType,
+    data.photographer.trim(),
+    (data.photographerLink || '').trim(),
+    data.eventId || null,
+    (data.caption || '').trim(),
+    data.stripGeo ? 1 : 0,
+    data.status,
+    data.width,
+    data.height,
+    data.takenAt ?? null,
+    new Date().toISOString()
+  );
+  return mapWithMe(getWithMeRowForAccess(data.id, true)!);
+}
+
+export function getWithMeBatchRows(batchId: string): WithMeRow[] {
+  return db.prepare(`
+    SELECT w.*, e.title AS event_title
+    FROM photos_with_me w
+    LEFT JOIN events e ON e.id = w.event_id
+    WHERE w.batch_id = ?
+    ORDER BY w.created_at ASC
+  `).all(batchId) as unknown as WithMeRow[];
+}
+
+export function approveWithMePhoto(id: string): PhotoWithMe | null {
+  const res = db.prepare("UPDATE photos_with_me SET status = 'approved' WHERE id = ?").run(id);
+  if (Number(res.changes) === 0) return null;
+  const row = getWithMeRowForAccess(id, true);
+  return row ? mapWithMe(row) : null;
+}
+
+export function approveWithMeBatch(batchId: string): number {
+  const res = db.prepare("UPDATE photos_with_me SET status = 'approved' WHERE batch_id = ? AND status = 'pending'").run(batchId);
+  return Number(res.changes);
+}
+
+export function deleteWithMePhotoRow(id: string): WithMeRow | null {
+  const existing = getWithMeRowForAccess(id, true);
+  if (!existing) return null;
+  db.prepare('DELETE FROM photos_with_me WHERE id = ?').run(id);
+  return existing;
+}
+
+export function rejectWithMeBatchRows(batchId: string): WithMeRow[] {
+  const rows = db.prepare("SELECT * FROM photos_with_me WHERE batch_id = ? AND status = 'pending'").all(batchId) as unknown as WithMeRow[];
+  if (rows.length > 0) {
+    db.prepare("DELETE FROM photos_with_me WHERE batch_id = ? AND status = 'pending'").run(batchId);
+  }
+  return rows;
+}
+
+export function listPendingWithMeRows(batchId?: string): WithMeRow[] {
+  if (batchId) {
+    return db.prepare(`
+      SELECT w.*, e.title AS event_title
+      FROM photos_with_me w
+      LEFT JOIN events e ON e.id = w.event_id
+      WHERE w.status = 'pending' AND w.batch_id = ?
+      ORDER BY w.created_at ASC
+    `).all(batchId) as unknown as WithMeRow[];
+  }
+  return db.prepare(`
+    SELECT w.*, e.title AS event_title
+    FROM photos_with_me w
+    LEFT JOIN events e ON e.id = w.event_id
+    WHERE w.status = 'pending'
+    ORDER BY w.created_at ASC
+  `).all() as unknown as WithMeRow[];
+}
+
+export function approveAllPendingWithMe(): number {
+  const res = db.prepare("UPDATE photos_with_me SET status = 'approved' WHERE status = 'pending'").run();
+  return Number(res.changes);
+}
+
+export function rejectAllPendingWithMeRows(): WithMeRow[] {
+  const rows = db.prepare("SELECT * FROM photos_with_me WHERE status = 'pending'").all() as unknown as WithMeRow[];
+  if (rows.length > 0) {
+    db.prepare("DELETE FROM photos_with_me WHERE status = 'pending'").run();
+  }
+  return rows;
+}
+
+export interface WithMeMetadataPatch {
+  photographer?: string;
+  photographerLink?: string;
+  eventId?: string | null;
+  caption?: string;
+  appendCaption?: string;
+  takenAt?: string | null;
+}
+
+export function updateWithMePhoto(id: string, patch: WithMeMetadataPatch): PhotoWithMe | null {
+  const existing = getWithMeRowForAccess(id, true);
+  if (!existing) return null;
+
+  const updates: string[] = [];
+  const params: Array<string | null> = [];
+
+  if (patch.photographer !== undefined) {
+    updates.push('photographer = ?');
+    params.push(patch.photographer.trim());
+  }
+  if (patch.photographerLink !== undefined) {
+    updates.push('photographer_link = ?');
+    params.push(patch.photographerLink.trim());
+  }
+  if (patch.eventId !== undefined) {
+    updates.push('event_id = ?');
+    params.push(patch.eventId && patch.eventId.trim() ? patch.eventId.trim() : null);
+  }
+  if (patch.caption !== undefined) {
+    updates.push('caption = ?');
+    params.push(patch.caption.trim());
+  } else if (patch.appendCaption !== undefined && patch.appendCaption.trim()) {
+    const cur = (existing.caption || '').trim();
+    const extra = patch.appendCaption.trim();
+    updates.push('caption = ?');
+    params.push(cur ? `${cur}\n${extra}` : extra);
+  }
+  if (patch.takenAt !== undefined) {
+    updates.push('taken_at = ?');
+    params.push(patch.takenAt && patch.takenAt.trim() ? patch.takenAt.trim() : null);
+  }
+
+  if (updates.length > 0) {
+    params.push(id);
+    db.prepare(`UPDATE photos_with_me SET ${updates.join(', ')} WHERE id = ?`).run(...params);
+  }
+  const updated = getWithMeRowForAccess(id, true);
+  return updated ? mapWithMe(updated) : null;
+}
+
+export function updateWithMePendingBatch(batchId: string, patch: WithMeMetadataPatch): number {
+  const rows = listPendingWithMeRows(batchId);
+  if (rows.length === 0) return 0;
+
+  let changed = 0;
+  for (const row of rows) {
+    if (updateWithMePhoto(row.id, patch)) {
+      changed += 1;
+    }
+  }
+  return changed;
+}
+
+export function listRecentWithMePhotographers(
+  limit = 6
+): Array<{ photographer: string; photographerLink: string }> {
+  const rows = db.prepare(`
+    SELECT photographer, photographer_link, MAX(created_at) AS last_at
+    FROM photos_with_me
+    WHERE TRIM(photographer) != ''
+    GROUP BY LOWER(TRIM(photographer))
+    ORDER BY last_at DESC
+    LIMIT ?
+  `).all(limit) as unknown as Array<{ photographer: string; photographer_link: string }>;
+
+  return rows.map((r) => ({
+    photographer: r.photographer.trim(),
+    photographerLink: (r.photographer_link || '').trim(),
+  }));
+}
+
+// =========================================================================
+// AI Search: Embeddings + Detected Fursuits/People Clusters
+// =========================================================================
+
+export const AI_MODEL_VERSION = 'v7-gdino-mega-sscd-so400m';
+export const DEFAULT_SUBJECT_THRESHOLD = 0.45;
+
+const HEAD_REID_DIM = 1280; // 768d MegaDescriptor-T-224 + 512d SSCD-disc-mixup
+
+export interface ProjectedHead {
+  vec: Float32Array;
+  mega: Float32Array;
+  sscd: Float32Array;
+}
+
+// MegaDescriptor (ArcFace) + SSCD already live on an isotropic Re-ID hypersphere (no dataset mean-centering needed)
+export function projectHeadEmbedding(raw: Float32Array): ProjectedHead {
+  const vec = normalizeVector(raw);
+  if (vec.length === HEAD_REID_DIM) {
+    return {
+      vec,
+      mega: normalizeVector(vec.subarray(0, 768)),
+      sscd: normalizeVector(vec.subarray(768, 1280)),
+    };
+  }
+  return { vec, mega: vec, sscd: vec };
+}
+
+export function float32ToBlob(vec: Float32Array): Uint8Array {
+  return new Uint8Array(vec.buffer, vec.byteOffset, vec.byteLength);
+}
+
+export function blobToFloat32(blob: unknown): Float32Array | null {
+  if (!blob) return null;
+  if (blob instanceof Uint8Array) {
+    if (blob.byteLength === 0 || blob.byteLength % 4 !== 0) return null;
+    const copy = new Uint8Array(blob.byteLength);
+    copy.set(blob);
+    return new Float32Array(copy.buffer);
+  }
+  return null;
+}
+
+export function normalizeVector(vec: Float32Array): Float32Array {
+  let sum = 0;
+  for (let i = 0; i < vec.length; i += 1) sum += vec[i] * vec[i];
+  const norm = Math.sqrt(sum);
+  if (!Number.isFinite(norm) || norm <= 1e-12) return vec;
+  const out = new Float32Array(vec.length);
+  for (let i = 0; i < vec.length; i += 1) out[i] = vec[i] / norm;
+  return out;
+}
+
+export function dotProduct(a: Float32Array, b: Float32Array): number {
+  const len = Math.min(a.length, b.length);
+  let sum = 0;
+  for (let i = 0; i < len; i += 1) sum += a[i] * b[i];
+  return sum;
+}
+
+export function getUnindexedPhotos(limit = 500): Array<{ id: string; filename: string }> {
+  return db
+    .prepare(`
+      SELECT p.id, p.filename
+      FROM photos p
+      LEFT JOIN photo_embeddings e ON e.photo_id = p.id AND e.model_version = ?
+      WHERE e.photo_id IS NULL
+      ORDER BY p.created_at DESC
+      LIMIT ?
+    `)
+    .all(AI_MODEL_VERSION, limit) as unknown as Array<{ id: string; filename: string }>;
+}
+
+export function getAiIndexCounts(): {
+  totalPhotos: number;
+  indexedPhotos: number;
+  clustersCount: number;
+  detectionsCount: number;
+} {
+  const totalRow = db.prepare('SELECT COUNT(*) AS cnt FROM photos').get() as { cnt: number };
+  const idxRow = db
+    .prepare('SELECT COUNT(*) AS cnt FROM photo_embeddings WHERE model_version = ?')
+    .get(AI_MODEL_VERSION) as { cnt: number };
+  const clRow = db.prepare('SELECT COUNT(*) AS cnt FROM subject_clusters WHERE is_hidden = 0').get() as { cnt: number };
+  const detRow = db.prepare('SELECT COUNT(*) AS cnt FROM subject_detections').get() as { cnt: number };
+  return {
+    totalPhotos: totalRow.cnt || 0,
+    indexedPhotos: idxRow.cnt || 0,
+    clustersCount: clRow.cnt || 0,
+    detectionsCount: detRow.cnt || 0,
+  };
+}
+
+export function savePhotoEmbedding(photoId: string, semanticVec: Float32Array, visualVec: Float32Array): void {
+  const sNorm = normalizeVector(semanticVec);
+  const vNorm = normalizeVector(visualVec);
+  db.prepare(`
+    INSERT INTO photo_embeddings (photo_id, model_version, semantic_vec, visual_vec, indexed_at)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(photo_id) DO UPDATE SET
+      model_version = excluded.model_version,
+      semantic_vec = excluded.semantic_vec,
+      visual_vec = excluded.visual_vec,
+      indexed_at = excluded.indexed_at
+  `).run(photoId, AI_MODEL_VERSION, float32ToBlob(sNorm), float32ToBlob(vNorm), new Date().toISOString());
+}
+
+export function clearPhotoDetections(photoId: string): string[] {
+  const rows = db
+    .prepare('SELECT crop_filename FROM subject_detections WHERE photo_id = ?')
+    .all(photoId) as unknown as Array<{ crop_filename: string }>;
+  db.prepare('DELETE FROM subject_detections WHERE photo_id = ?').run(photoId);
+  cleanupEmptyClusters();
+  return rows.map((r) => r.crop_filename);
+}
+
+export function getPhotoCropFilenames(photoId: string): string[] {
+  const rows = db
+    .prepare('SELECT crop_filename FROM subject_detections WHERE photo_id = ?')
+    .all(photoId) as unknown as Array<{ crop_filename: string }>;
+  return rows.map((r) => r.crop_filename);
+}
+
+export function cleanupEmptyClusters(): void {
+  db.prepare(`
+    DELETE FROM subject_clusters
+    WHERE id NOT IN (
+      SELECT DISTINCT cluster_id FROM subject_detections WHERE cluster_id IS NOT NULL
+    )
+  `).run();
+}
+
+export function recomputeClusterCentroid(clusterId: string): void {
+  const rows = db
+    .prepare(`
+      SELECT id, embedding, box_w, box_h, score
+      FROM subject_detections
+      WHERE cluster_id = ?
+    `)
+    .all(clusterId) as unknown as Array<{
+    id: string;
+    embedding: Uint8Array;
+    box_w: number;
+    box_h: number;
+    score: number;
+  }>;
+
+  if (rows.length === 0) {
+    db.prepare('DELETE FROM subject_clusters WHERE id = ?').run(clusterId);
+    return;
+  }
+
+  let acc: Float32Array | null = null;
+  let bestCoverId = rows[0].id;
+  let bestCoverRank = -1;
+
+  for (const r of rows) {
+    const vec = blobToFloat32(r.embedding);
+    if (vec) {
+      if (!acc) acc = new Float32Array(vec.length);
+      for (let i = 0; i < Math.min(acc.length, vec.length); i += 1) {
+        acc[i] += vec[i];
+      }
+    }
+    const rank = r.score * Math.sqrt(Math.max(0.001, r.box_w * r.box_h));
+    if (rank > bestCoverRank) {
+      bestCoverRank = rank;
+      bestCoverId = r.id;
+    }
+  }
+
+  const centroid = acc ? normalizeVector(acc) : null;
+  db.prepare(`
+    UPDATE subject_clusters
+    SET centroid_vec = ?, cover_detection_id = ?
+    WHERE id = ?
+  `).run(centroid ? float32ToBlob(centroid) : null, bestCoverId, clusterId);
+}
+
+export function insertSubjectDetectionAndAssign(data: {
+  id: string;
+  photoId: string;
+  cropFilename: string;
+  box: { x: number; y: number; w: number; h: number };
+  score: number;
+  embedding: Float32Array;
+  matchThreshold?: number;
+}): { clusterId: string } {
+  const storedEmb = normalizeVector(data.embedding);
+  const threshold = data.matchThreshold ?? DEFAULT_SUBJECT_THRESHOLD;
+  const minMemberThreshold = Math.max(0.25, threshold - 0.15);
+
+  // Match against existing clusters (excluding any cluster already present on this exact same photo)
+  const usedOnPhoto = new Set(
+    (
+      db
+        .prepare('SELECT cluster_id FROM subject_detections WHERE photo_id = ? AND cluster_id IS NOT NULL')
+        .all(data.photoId) as unknown as Array<{ cluster_id: string }>
+    ).map((r) => r.cluster_id)
+  );
+
+  const clusters = db
+    .prepare('SELECT id FROM subject_clusters')
+    .all() as unknown as Array<{ id: string }>;
+
+  let bestClusterId: string | null = null;
+  let bestAvgSim = threshold;
+
+  for (const cl of clusters) {
+    if (usedOnPhoto.has(cl.id)) continue;
+    const memberRows = db
+      .prepare('SELECT embedding FROM subject_detections WHERE cluster_id = ?')
+      .all(cl.id) as unknown as Array<{ embedding: Uint8Array }>;
+    if (memberRows.length === 0) continue;
+
+    let sumSim = 0;
+    let validCount = 0;
+    let minSim = 1;
+    for (const mr of memberRows) {
+      const mVec = blobToFloat32(mr.embedding);
+      if (!mVec || mVec.length !== storedEmb.length) continue;
+      const s = dotProduct(storedEmb, mVec);
+      sumSim += s;
+      validCount += 1;
+      if (s < minSim) minSim = s;
+    }
+    if (validCount === 0) continue;
+    const avgSim = sumSim / validCount;
+    if (avgSim >= bestAvgSim && minSim >= minMemberThreshold) {
+      bestAvgSim = avgSim;
+      bestClusterId = cl.id;
+    }
+  }
+
+  const now = new Date().toISOString();
+  if (!bestClusterId) {
+    bestClusterId = `sub_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+    db.prepare(`
+      INSERT INTO subject_clusters (id, name, is_hidden, cover_detection_id, centroid_vec, created_at)
+      VALUES (?, '', 0, ?, ?, ?)
+    `).run(bestClusterId, data.id, float32ToBlob(storedEmb), now);
+  }
+
+  db.prepare(`
+    INSERT INTO subject_detections (
+      id, photo_id, cluster_id, crop_filename, box_x, box_y, box_w, box_h, score, embedding, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    data.id,
+    data.photoId,
+    bestClusterId,
+    data.cropFilename,
+    data.box.x,
+    data.box.y,
+    data.box.w,
+    data.box.h,
+    data.score,
+    float32ToBlob(storedEmb),
+    now
+  );
+
+  recomputeClusterCentroid(bestClusterId);
+  return { clusterId: bestClusterId };
+}
+
+export function reclusterUnnamedSubjects(threshold = DEFAULT_SUBJECT_THRESHOLD): { clusters: number } {
+  const stage1Threshold = Math.max(threshold, 0.49);
+  const stage1MinMember = Math.max(0.35, stage1Threshold - 0.12); // ~0.37
+  const stage2CentThreshold = Math.min(0.8, stage1Threshold + 0.12); // ~0.61
+  const stage2AvgFloor = Math.max(0.42, stage1Threshold - 0.03); // ~0.46
+  const stage2MinMember = Math.max(0.32, stage1Threshold - 0.15); // ~0.34
+
+  // Keep all owner-named or explicitly hidden clusters fixed as anchors
+  const fixedClusters = db
+    .prepare("SELECT id FROM subject_clusters WHERE name != '' OR is_hidden = 1")
+    .all() as unknown as Array<{ id: string }>;
+  const fixedIds = new Set(fixedClusters.map((c) => c.id));
+
+  // Unassign detections belonging to unnamed non-hidden clusters
+  const unnamedClusters = db
+    .prepare("SELECT id FROM subject_clusters WHERE name = '' AND is_hidden = 0")
+    .all() as unknown as Array<{ id: string }>;
+  for (const cl of unnamedClusters) {
+    db.prepare('UPDATE subject_detections SET cluster_id = NULL WHERE cluster_id = ?').run(cl.id);
+    db.prepare('DELETE FROM subject_clusters WHERE id = ?').run(cl.id);
+  }
+
+  const unassignedRows = db
+    .prepare(`
+      SELECT id, photo_id, embedding, box_w, box_h, score
+      FROM subject_detections
+      WHERE cluster_id IS NULL
+      ORDER BY (score * box_w * box_h) DESC
+    `)
+    .all() as unknown as Array<{
+    id: string;
+    photo_id: string;
+    embedding: Uint8Array;
+    box_w: number;
+    box_h: number;
+    score: number;
+  }>;
+
+  type ClusterGroup = {
+    fixedId: string | null;
+    detIds: string[];
+    photoIds: Set<string>;
+    vecs: Float32Array[];
+    megaVecs: Float32Array[];
+    sscdVecs: Float32Array[];
+    rawFirstEmb: Uint8Array | null;
+  };
+
+  const splitMod = (v: Float32Array): { mega: Float32Array; sscd: Float32Array } => {
+    if (v.length === HEAD_REID_DIM) {
+      return {
+        mega: normalizeVector(v.subarray(0, 768)),
+        sscd: normalizeVector(v.subarray(768, 1280)),
+      };
+    }
+    return { mega: v, sscd: v };
+  };
+
+  const centroidOf = (arr: Float32Array[]): Float32Array => {
+    const dim = arr[0].length;
+    const acc = new Float32Array(dim);
+    for (const v of arr) {
+      if (v.length !== dim) continue;
+      for (let i = 0; i < dim; i += 1) acc[i] += v[i];
+    }
+    return normalizeVector(acc);
+  };
+
+  const groups: ClusterGroup[] = [];
+  for (const fc of fixedClusters) {
+    const pRows = db
+      .prepare('SELECT id, photo_id, embedding FROM subject_detections WHERE cluster_id = ?')
+      .all(fc.id) as unknown as Array<{ id: string; photo_id: string; embedding: Uint8Array }>;
+    const vecs: Float32Array[] = [];
+    const megaVecs: Float32Array[] = [];
+    const sscdVecs: Float32Array[] = [];
+    for (const r of pRows) {
+      const raw = blobToFloat32(r.embedding);
+      if (raw && raw.length === HEAD_REID_DIM) {
+        const nv = normalizeVector(raw);
+        const sp = splitMod(nv);
+        vecs.push(nv);
+        megaVecs.push(sp.mega);
+        sscdVecs.push(sp.sscd);
+      }
+    }
+    if (vecs.length === 0) continue;
+    groups.push({
+      fixedId: fc.id,
+      detIds: pRows.map((p) => p.id),
+      photoIds: new Set(pRows.map((p) => p.photo_id)),
+      vecs,
+      megaVecs,
+      sscdVecs,
+      rawFirstEmb: pRows[0]?.embedding || null,
+    });
+  }
+
+  const unassignedItems: Array<{
+    id: string;
+    photoId: string;
+    rawBlob: Uint8Array;
+    vec: Float32Array;
+    mega: Float32Array;
+    sscd: Float32Array;
+  }> = [];
+  for (const det of unassignedRows) {
+    const raw = blobToFloat32(det.embedding);
+    if (!raw) continue;
+    const nv = normalizeVector(raw);
+    const sp = splitMod(nv);
+    unassignedItems.push({
+      id: det.id,
+      photoId: det.photo_id,
+      rawBlob: det.embedding,
+      vec: nv,
+      mega: sp.mega,
+      sscd: sp.sscd,
+    });
+  }
+
+  const sharesPhoto = (a: Set<string>, b: Set<string>): boolean => {
+    for (const pid of a) if (b.has(pid)) return true;
+    return false;
+  };
+
+  const mergeGroupsAt = (keepIdx: number, dropIdx: number) => {
+    groups[keepIdx].detIds.push(...groups[dropIdx].detIds);
+    for (const pid of groups[dropIdx].photoIds) groups[keepIdx].photoIds.add(pid);
+    groups[keepIdx].vecs.push(...groups[dropIdx].vecs);
+    groups[keepIdx].megaVecs.push(...groups[dropIdx].megaVecs);
+    groups[keepIdx].sscdVecs.push(...groups[dropIdx].sscdVecs);
+    groups.splice(dropIdx, 1);
+  };
+
+  if (unassignedItems.length <= 1500) {
+    for (const it of unassignedItems) {
+      groups.push({
+        fixedId: null,
+        detIds: [it.id],
+        photoIds: new Set([it.photoId]),
+        vecs: [it.vec],
+        megaVecs: [it.mega],
+        sscdVecs: [it.sscd],
+        rawFirstEmb: it.rawBlob,
+      });
+    }
+
+    // STAGE 1: Ultra-pure MegaDescriptor + SSCD cores (strict dual-signal agreement blocks cross-character merges)
+    while (true) {
+      let bestI = -1;
+      let bestJ = -1;
+      let bestAvg = stage1Threshold;
+
+      for (let i = 0; i < groups.length; i += 1) {
+        for (let j = i + 1; j < groups.length; j += 1) {
+          if (groups[i].fixedId && groups[j].fixedId) continue;
+          if (sharesPhoto(groups[i].photoIds, groups[j].photoIds)) continue;
+
+          let sum = 0;
+          let sscdSum = 0;
+          let megaSum = 0;
+          let count = 0;
+          let minS = 1;
+          let minSscd = 1;
+          for (let ai = 0; ai < groups[i].vecs.length; ai += 1) {
+            const va = groups[i].vecs[ai];
+            const sa = groups[i].sscdVecs[ai];
+            const ma = groups[i].megaVecs[ai];
+            for (let bi = 0; bi < groups[j].vecs.length; bi += 1) {
+              const vb = groups[j].vecs[bi];
+              if (va.length !== vb.length) continue;
+              const s = dotProduct(va, vb);
+              const ss = dotProduct(sa, groups[j].sscdVecs[bi]);
+              const mm = dotProduct(ma, groups[j].megaVecs[bi]);
+              sum += s;
+              sscdSum += ss;
+              megaSum += mm;
+              count += 1;
+              if (s < minS) minS = s;
+              if (ss < minSscd) minSscd = ss;
+            }
+          }
+          if (count === 0) continue;
+          const avg = sum / count;
+          const avgSscd = sscdSum / count;
+          const avgMega = megaSum / count;
+          if (avg >= bestAvg && minS >= stage1MinMember && avgSscd >= 0.34 && avgMega >= 0.48 && minSscd >= 0.22) {
+            bestAvg = avg;
+            bestI = i;
+            bestJ = j;
+          }
+        }
+      }
+
+      if (bestI === -1 || bestJ === -1) break;
+      const keepIdx = groups[bestJ].fixedId && !groups[bestI].fixedId ? bestJ : bestI;
+      const dropIdx = keepIdx === bestI ? bestJ : bestI;
+      mergeGroupsAt(keepIdx, dropIdx);
+    }
+
+    // STAGE 2: Strict centroid bridge between split sub-clusters of the same character (requires strong Mega + SSCD agreement)
+    while (true) {
+      const vecCents = groups.map((g) => centroidOf(g.vecs));
+      const megaCents = groups.map((g) => centroidOf(g.megaVecs));
+      const sscdCents = groups.map((g) => centroidOf(g.sscdVecs));
+
+      let bestI = -1;
+      let bestJ = -1;
+      let bestScore = stage2CentThreshold;
+
+      for (let i = 0; i < groups.length; i += 1) {
+        for (let j = i + 1; j < groups.length; j += 1) {
+          if (groups[i].fixedId && groups[j].fixedId) continue;
+          if (sharesPhoto(groups[i].photoIds, groups[j].photoIds)) continue;
+          if (vecCents[i].length !== vecCents[j].length) continue;
+
+          const cSim = dotProduct(vecCents[i], vecCents[j]);
+          if (cSim < bestScore) continue;
+          if (dotProduct(sscdCents[i], sscdCents[j]) < 0.46) continue;
+          if (dotProduct(megaCents[i], megaCents[j]) < 0.56) continue;
+
+          let sum = 0;
+          let count = 0;
+          let minS = 1;
+          let maxS = -1;
+          for (const va of groups[i].vecs) {
+            for (const vb of groups[j].vecs) {
+              if (va.length !== vb.length) continue;
+              const s = dotProduct(va, vb);
+              sum += s;
+              count += 1;
+              if (s < minS) minS = s;
+              if (s > maxS) maxS = s;
+            }
+          }
+          if (count === 0) continue;
+          if (sum / count >= stage2AvgFloor && minS >= stage2MinMember && maxS >= 0.52) {
+            bestScore = cSim;
+            bestI = i;
+            bestJ = j;
+          }
+        }
+      }
+
+      if (bestI === -1 || bestJ === -1) break;
+      const keepIdx = groups[bestJ].fixedId && !groups[bestI].fixedId ? bestJ : bestI;
+      const dropIdx = keepIdx === bestI ? bestJ : bestI;
+      mergeGroupsAt(keepIdx, dropIdx);
+    }
+
+    // STAGE 3: Multi-pose (Top-K + Centroid) dual-signal margin-gated rescue of stranded singletons & pairs into undisputed home clusters
+    for (let iter = 0; iter < 4; iter += 1) {
+      const vecCents = groups.map((g) => centroidOf(g.vecs));
+      const megaCents = groups.map((g) => centroidOf(g.megaVecs));
+      const sscdCents = groups.map((g) => centroidOf(g.sscdVecs));
+      const homeIdxs = groups
+        .map((g, idx) => ({ g, idx }))
+        .filter((x) => x.g.vecs.length >= 3)
+        .map((x) => x.idx);
+
+      const rescues: Array<{ src: number; dst: number; score: number }> = [];
+      for (let i = 0; i < groups.length; i += 1) {
+        if (groups[i].fixedId || groups[i].vecs.length > 2) continue;
+
+        const scored: Array<{
+          hIdx: number;
+          rankScore: number;
+          cSim: number;
+          mSim: number;
+          sSim: number;
+          top3: number;
+          top3M: number;
+          top3S: number;
+          maxC: number;
+          p10S: number;
+          homeSize: number;
+        }> = [];
+
+        for (const hIdx of homeIdxs) {
+          if (hIdx === i || sharesPhoto(groups[i].photoIds, groups[hIdx].photoIds)) continue;
+          if (vecCents[i].length !== vecCents[hIdx].length) continue;
+
+          const cSim = dotProduct(vecCents[i], vecCents[hIdx]);
+          const mSim = dotProduct(megaCents[i], megaCents[hIdx]);
+          const sSim = dotProduct(sscdCents[i], sscdCents[hIdx]);
+
+          const pairAll: Array<{ c: number; m: number; s: number }> = [];
+          for (let ai = 0; ai < groups[i].vecs.length; ai += 1) {
+            const va = groups[i].vecs[ai];
+            const ma = groups[i].megaVecs[ai];
+            const sa = groups[i].sscdVecs[ai];
+            for (let bi = 0; bi < groups[hIdx].vecs.length; bi += 1) {
+              const vb = groups[hIdx].vecs[bi];
+              if (va.length !== vb.length) continue;
+              pairAll.push({
+                c: dotProduct(va, vb),
+                m: dotProduct(ma, groups[hIdx].megaVecs[bi]),
+                s: dotProduct(sa, groups[hIdx].sscdVecs[bi]),
+              });
+            }
+          }
+          if (pairAll.length === 0) continue;
+          pairAll.sort((a, b) => b.c - a.c);
+          const kTop = Math.min(3, pairAll.length);
+          let top3Sum = 0;
+          let top3MSum = 0;
+          let top3SSum = 0;
+          for (let t = 0; t < kTop; t += 1) {
+            top3Sum += pairAll[t].c;
+            top3MSum += pairAll[t].m;
+            top3SSum += pairAll[t].s;
+          }
+          const top3 = top3Sum / kTop;
+          const p10Idx = Math.min(pairAll.length - 1, Math.floor(pairAll.length * 0.9));
+          scored.push({
+            hIdx,
+            rankScore: top3 * 0.55 + cSim * 0.45,
+            cSim,
+            mSim,
+            sSim,
+            top3,
+            top3M: top3MSum / kTop,
+            top3S: top3SSum / kTop,
+            maxC: pairAll[0].c,
+            p10S: pairAll[p10Idx].c,
+            homeSize: groups[hIdx].vecs.length,
+          });
+        }
+
+        scored.sort((a, b) => b.rankScore - a.rankScore);
+        if (scored.length === 0) continue;
+        const t1 = scored[0];
+        const rMargin = t1.rankScore - (scored[1]?.rankScore ?? 0);
+        const cMargin = t1.cSim - (scored[1]?.cSim ?? 0);
+
+        const minC = t1.homeSize >= 5 ? 0.44 : 0.49;
+        const minS = t1.homeSize >= 5 ? 0.36 : 0.42;
+        const pathA =
+          t1.cSim >= minC &&
+          t1.mSim >= 0.47 &&
+          t1.sSim >= minS &&
+          t1.top3 >= 0.4 &&
+          t1.maxC >= 0.43 &&
+          t1.p10S >= 0.19 &&
+          (rMargin >= 0.045 || (t1.cSim >= 0.52 && t1.sSim >= 0.42));
+
+        // Multi-pose profile match (side-angle crop matches 3 existing side-angle crops in a large cluster with decisive margin)
+        const pathB =
+          t1.homeSize >= 6 &&
+          t1.top3 >= 0.44 &&
+          t1.maxC >= 0.48 &&
+          t1.top3M >= 0.55 &&
+          t1.sSim >= 0.34 &&
+          t1.cSim >= 0.4 &&
+          t1.p10S >= 0.19 &&
+          rMargin >= 0.075 &&
+          cMargin >= 0.045;
+
+        // Very strong MegaDescriptor side-profile match with decisive margin
+        const pathC =
+          t1.homeSize >= 5 &&
+          t1.mSim >= 0.6 &&
+          t1.cSim >= 0.48 &&
+          t1.sSim >= 0.27 &&
+          t1.top3 >= 0.42 &&
+          t1.maxC >= 0.45 &&
+          t1.p10S >= 0.25 &&
+          rMargin >= 0.07;
+
+        if (pathA || pathB || pathC) {
+          rescues.push({ src: i, dst: t1.hIdx, score: t1.rankScore });
+        }
+      }
+
+      if (rescues.length === 0) break;
+      rescues.sort((a, b) => b.score - a.score);
+      const dropped = new Set<number>();
+      let moved = 0;
+      for (const r of rescues) {
+        if (dropped.has(r.src) || dropped.has(r.dst)) continue;
+        if (sharesPhoto(groups[r.src].photoIds, groups[r.dst].photoIds)) continue;
+        groups[r.dst].detIds.push(...groups[r.src].detIds);
+        for (const pid of groups[r.src].photoIds) groups[r.dst].photoIds.add(pid);
+        groups[r.dst].vecs.push(...groups[r.src].vecs);
+        groups[r.dst].megaVecs.push(...groups[r.src].megaVecs);
+        groups[r.dst].sscdVecs.push(...groups[r.src].sscdVecs);
+        dropped.add(r.src);
+        moved += 1;
+      }
+      if (moved === 0) break;
+      for (let i = groups.length - 1; i >= 0; i -= 1) {
+        if (dropped.has(i)) groups.splice(i, 1);
+      }
+    }
+  } else {
+    // Scalable O(N * C) centroid assignment for very large libraries (> 1500 detections)
+    const centroids = groups.map((g) => centroidOf(g.vecs));
+    for (const it of unassignedItems) {
+      let bestIdx = -1;
+      let bestSim = stage1Threshold;
+      for (let gIdx = 0; gIdx < groups.length; gIdx += 1) {
+        const g = groups[gIdx];
+        if (g.photoIds.has(it.photoId)) continue;
+        if (centroids[gIdx].length !== it.vec.length) continue;
+        const sim = dotProduct(it.vec, centroids[gIdx]);
+        if (sim < bestSim) continue;
+        let ok = true;
+        for (const m of g.vecs) {
+          if (dotProduct(it.vec, m) < stage1MinMember) {
+            ok = false;
+            break;
+          }
+        }
+        if (!ok) continue;
+        bestSim = sim;
+        bestIdx = gIdx;
+      }
+
+      if (bestIdx >= 0) {
+        const g = groups[bestIdx];
+        g.detIds.push(it.id);
+        g.photoIds.add(it.photoId);
+        g.vecs.push(it.vec);
+        g.megaVecs.push(it.mega);
+        g.sscdVecs.push(it.sscd);
+        centroids[bestIdx] = centroidOf(g.vecs);
+      } else {
+        groups.push({
+          fixedId: null,
+          detIds: [it.id],
+          photoIds: new Set([it.photoId]),
+          vecs: [it.vec],
+          megaVecs: [it.mega],
+          sscdVecs: [it.sscd],
+          rawFirstEmb: it.rawBlob,
+        });
+        centroids.push(it.vec);
+      }
+    }
+  }
+
+  const now = new Date().toISOString();
+  const touched = new Set<string>(fixedIds);
+  const updateStmt = db.prepare('UPDATE subject_detections SET cluster_id = ? WHERE id = ?');
+  const insertStmt = db.prepare(`
+    INSERT INTO subject_clusters (id, name, is_hidden, cover_detection_id, centroid_vec, created_at)
+    VALUES (?, '', 0, ?, ?, ?)
+  `);
+
+  for (const g of groups) {
+    let clusterId = g.fixedId;
+    if (!clusterId) {
+      clusterId = `sub_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+      insertStmt.run(clusterId, g.detIds[0], g.rawFirstEmb, now);
+    }
+    for (const detId of g.detIds) {
+      updateStmt.run(clusterId, detId);
+    }
+    touched.add(clusterId);
+  }
+
+  for (const id of touched) recomputeClusterCentroid(id);
+  cleanupEmptyClusters();
+  const cnt = db.prepare('SELECT COUNT(*) AS cnt FROM subject_clusters WHERE is_hidden = 0').get() as { cnt: number };
+  return { clusters: cnt.cnt || 0 };
+}
+
+export function listSimilarSubjectClusters(
+  clusterId: string,
+  options: { isOwner: boolean; hidePrivate: boolean; includeHidden?: boolean; limit?: number }
+): Array<SubjectCluster & { similarity: number }> {
+  const all = listSubjectClusters(options).filter((c) => c.id !== clusterId);
+  if (all.length === 0) return [];
+
+  const getCentroid = (cid: string): Float32Array | null => {
+    const rows = db
+      .prepare('SELECT embedding FROM subject_detections WHERE cluster_id = ?')
+      .all(cid) as unknown as Array<{ embedding: Uint8Array }>;
+    const vecs: Float32Array[] = [];
+    for (const r of rows) {
+      const raw = blobToFloat32(r.embedding);
+      if (raw) vecs.push(normalizeVector(raw));
+    }
+    if (vecs.length === 0) return null;
+    const acc = new Float32Array(vecs[0].length);
+    for (const v of vecs) {
+      if (v.length !== acc.length) continue;
+      for (let i = 0; i < acc.length; i += 1) acc[i] += v[i];
+    }
+    return normalizeVector(acc);
+  };
+
+  const base = getCentroid(clusterId);
+  if (!base) return all.slice(0, options.limit ?? 30).map((c) => ({ ...c, similarity: 0 }));
+
+  const scored = all.map((c) => {
+    const other = getCentroid(c.id);
+    if (!other || other.length !== base.length) return { ...c, similarity: 0 };
+    const sim = Math.max(0, Math.min(0.99, dotProduct(base, other)));
+    return { ...c, similarity: Number(sim.toFixed(3)) };
+  });
+
+  scored.sort((a, b) => b.similarity - a.similarity);
+  return scored.slice(0, options.limit ?? 40);
+}
+
+export function listSubjectClusters(options: {
+  isOwner: boolean;
+  hidePrivate: boolean;
+  includeHidden?: boolean;
+}): SubjectCluster[] {
+  const allowPrivate = options.isOwner && !options.hidePrivate;
+  const visibilitySql = allowPrivate ? '1 = 1' : PUBLIC_PHOTO_FILTER;
+  const hiddenSql = options.isOwner && options.includeHidden ? '1 = 1' : 'c.is_hidden = 0';
+
+  const rows = db
+    .prepare(`
+      SELECT
+        c.id,
+        c.name,
+        c.is_hidden,
+        c.cover_detection_id,
+        c.created_at,
+        COUNT(DISTINCT d.photo_id) AS photo_count
+      FROM subject_clusters c
+      INNER JOIN subject_detections d ON d.cluster_id = c.id
+      INNER JOIN photos p ON p.id = d.photo_id
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE ${visibilitySql} AND ${hiddenSql}
+      GROUP BY c.id
+      HAVING photo_count > 0
+      ORDER BY (CASE WHEN c.name != '' THEN 0 ELSE 1 END) ASC, photo_count DESC, c.created_at DESC
+    `)
+    .all() as unknown as Array<{
+    id: string;
+    name: string;
+    is_hidden: number;
+    cover_detection_id: string | null;
+    created_at: string;
+    photo_count: number;
+  }>;
+
+  const result: SubjectCluster[] = [];
+  for (const r of rows) {
+    // Pick cover crop strictly from an accessible photo (never leak private photo crop!)
+    let coverId: string | null = null;
+    if (r.cover_detection_id) {
+      const check = db
+        .prepare(`
+          SELECT d.id
+          FROM subject_detections d
+          INNER JOIN photos p ON p.id = d.photo_id
+          LEFT JOIN albums a ON a.id = p.album_id
+          WHERE d.id = ? AND ${visibilitySql}
+        `)
+        .get(r.cover_detection_id) as { id: string } | undefined;
+      if (check) coverId = check.id;
+    }
+    if (!coverId) {
+      const fallback = db
+        .prepare(`
+          SELECT d.id
+          FROM subject_detections d
+          INNER JOIN photos p ON p.id = d.photo_id
+          LEFT JOIN albums a ON a.id = p.album_id
+          WHERE d.cluster_id = ? AND ${visibilitySql}
+          ORDER BY (d.score * d.box_w * d.box_h) DESC
+          LIMIT 1
+        `)
+        .get(r.id) as { id: string } | undefined;
+      coverId = fallback?.id || null;
+    }
+    if (!coverId) continue;
+
+    result.push({
+      id: r.id,
+      name: r.name,
+      isHidden: Boolean(r.is_hidden),
+      coverCropUrl: `/api/media/crops/${coverId}`,
+      photoCount: r.photo_count,
+      createdAt: r.created_at,
+    });
+  }
+  return result;
+}
+
+export function listPhotosByCluster(
+  clusterId: string,
+  options: { isOwner: boolean; hidePrivate: boolean }
+): Photo[] {
+  const allowPrivate = options.isOwner && !options.hidePrivate;
+  const visibilitySql = allowPrivate ? '1 = 1' : PUBLIC_PHOTO_FILTER;
+
+  const rows = db
+    .prepare(`
+      SELECT DISTINCT
+        p.*,
+        a.name AS album_name,
+        a.is_private AS album_is_private
+      FROM subject_detections d
+      INNER JOIN photos p ON p.id = d.photo_id
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE d.cluster_id = ? AND ${visibilitySql}
+      ORDER BY COALESCE(p.taken_at, p.created_at) DESC, p.created_at DESC
+    `)
+    .all(clusterId) as unknown as PhotoRow[];
+
+  return rows.map((r) => mapPhoto(r, options.isOwner));
+}
+
+export function listPhotoDetections(photoId: string, isOwner: boolean): PhotoSubjectDetection[] {
+  const photoRow = getPhotoRowForAccess(photoId, isOwner);
+  if (!photoRow) return [];
+
+  const rows = db
+    .prepare(`
+      SELECT
+        d.id,
+        d.photo_id,
+        d.cluster_id,
+        d.box_x,
+        d.box_y,
+        d.box_w,
+        d.box_h,
+        d.score,
+        COALESCE(c.name, '') AS cluster_name,
+        COALESCE(c.is_hidden, 0) AS cluster_hidden
+      FROM subject_detections d
+      LEFT JOIN subject_clusters c ON c.id = d.cluster_id
+      WHERE d.photo_id = ?
+      ORDER BY (d.box_w * d.box_h) DESC
+    `)
+    .all(photoId) as unknown as Array<{
+    id: string;
+    photo_id: string;
+    cluster_id: string | null;
+    box_x: number;
+    box_y: number;
+    box_w: number;
+    box_h: number;
+    score: number;
+    cluster_name: string;
+    cluster_hidden: number;
+  }>;
+
+  return rows
+    .filter((r) => isOwner || !r.cluster_hidden)
+    .map((r) => ({
+      id: r.id,
+      photoId: r.photo_id,
+      clusterId: r.cluster_id,
+      clusterName: r.cluster_name,
+      cropUrl: `/api/media/crops/${r.id}`,
+      box: { x: r.box_x, y: r.box_y, w: r.box_w, h: r.box_h },
+      score: r.score,
+    }));
+}
+
+export function getDetectionForAccess(
+  detectionId: string,
+  isOwner: boolean
+): { cropFilename: string; photoId: string } | null {
+  const row = db
+    .prepare('SELECT photo_id, crop_filename FROM subject_detections WHERE id = ?')
+    .get(detectionId) as { photo_id: string; crop_filename: string } | undefined;
+  if (!row) return null;
+  if (!getPhotoRowForAccess(row.photo_id, isOwner)) return null;
+  return { cropFilename: row.crop_filename, photoId: row.photo_id };
+}
+
+export function updateSubjectCluster(
+  id: string,
+  patch: { name?: string; isHidden?: boolean }
+): SubjectCluster | null {
+  const existing = db.prepare('SELECT id FROM subject_clusters WHERE id = ?').get(id);
+  if (!existing) return null;
+
+  const updates: string[] = [];
+  const params: Array<string | number> = [];
+  if (patch.name !== undefined) {
+    updates.push('name = ?');
+    params.push(patch.name.trim().slice(0, 80));
+  }
+  if (patch.isHidden !== undefined) {
+    updates.push('is_hidden = ?');
+    params.push(patch.isHidden ? 1 : 0);
+  }
+  if (updates.length > 0) {
+    params.push(id);
+    db.prepare(`UPDATE subject_clusters SET ${updates.join(', ')} WHERE id = ?`).run(...params);
+  }
+  const all = listSubjectClusters({ isOwner: true, hidePrivate: false, includeHidden: true });
+  return all.find((c) => c.id === id) || null;
+}
+
+export function mergeSubjectClusters(sourceId: string, targetId: string): boolean {
+  if (!sourceId || !targetId || sourceId === targetId) return false;
+  const src = db.prepare('SELECT id, name FROM subject_clusters WHERE id = ?').get(sourceId) as
+    | { id: string; name: string }
+    | undefined;
+  const dst = db.prepare('SELECT id, name FROM subject_clusters WHERE id = ?').get(targetId) as
+    | { id: string; name: string }
+    | undefined;
+  if (!src || !dst) return false;
+
+  db.prepare('UPDATE subject_detections SET cluster_id = ? WHERE cluster_id = ?').run(targetId, sourceId);
+  if (!dst.name && src.name) {
+    db.prepare('UPDATE subject_clusters SET name = ? WHERE id = ?').run(src.name, targetId);
+  }
+  db.prepare('DELETE FROM subject_clusters WHERE id = ?').run(sourceId);
+  recomputeClusterCentroid(targetId);
+  return true;
+}
+
+export function detachPhotoFromSubjectCluster(clusterId: string, photoId: string): boolean {
+  const dets = db
+    .prepare('SELECT id, embedding FROM subject_detections WHERE cluster_id = ? AND photo_id = ?')
+    .all(clusterId, photoId) as unknown as Array<{ id: string; embedding: Uint8Array }>;
+  if (dets.length === 0) return false;
+
+  const now = new Date().toISOString();
+  const newClusterId = `sub_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  db.prepare(`
+    INSERT INTO subject_clusters (id, name, is_hidden, cover_detection_id, centroid_vec, created_at)
+    VALUES (?, '', 0, ?, ?, ?)
+  `).run(newClusterId, dets[0].id, dets[0].embedding, now);
+
+  db.prepare('UPDATE subject_detections SET cluster_id = ? WHERE cluster_id = ? AND photo_id = ?').run(
+    newClusterId,
+    clusterId,
+    photoId
+  );
+  recomputeClusterCentroid(newClusterId);
+  recomputeClusterCentroid(clusterId);
+  cleanupEmptyClusters();
+  return true;
+}
+
+export function getAccessibleEmbeddings(options: {
+  isOwner: boolean;
+  hidePrivate: boolean;
+}): Array<{ photoId: string; semanticVec: Float32Array | null; visualVec: Float32Array | null }> {
+  const allowPrivate = options.isOwner && !options.hidePrivate;
+  const visibilitySql = allowPrivate ? '1 = 1' : PUBLIC_PHOTO_FILTER;
+
+  const rows = db
+    .prepare(`
+      SELECT e.photo_id, e.semantic_vec, e.visual_vec
+      FROM photo_embeddings e
+      INNER JOIN photos p ON p.id = e.photo_id
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE e.model_version = ? AND ${visibilitySql}
+    `)
+    .all(AI_MODEL_VERSION) as unknown as Array<{
+    photo_id: string;
+    semantic_vec: Uint8Array | null;
+    visual_vec: Uint8Array | null;
+  }>;
+
+  return rows.map((r) => ({
+    photoId: r.photo_id,
+    semanticVec: blobToFloat32(r.semantic_vec),
+    visualVec: blobToFloat32(r.visual_vec),
+  }));
+}
+
+export function getAccessibleDetectionEmbeddings(options: {
+  isOwner: boolean;
+  hidePrivate: boolean;
+}): Array<{ detectionId: string; photoId: string; clusterId: string | null; embedding: Float32Array }> {
+  const allowPrivate = options.isOwner && !options.hidePrivate;
+  const visibilitySql = allowPrivate ? '1 = 1' : PUBLIC_PHOTO_FILTER;
+
+  const rows = db
+    .prepare(`
+      SELECT d.id, d.photo_id, d.cluster_id, d.embedding
+      FROM subject_detections d
+      INNER JOIN photos p ON p.id = d.photo_id
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE ${visibilitySql}
+    `)
+    .all() as unknown as Array<{
+    id: string;
+    photo_id: string;
+    cluster_id: string | null;
+    embedding: Uint8Array;
+  }>;
+
+  const out: Array<{ detectionId: string; photoId: string; clusterId: string | null; embedding: Float32Array }> = [];
+  for (const r of rows) {
+    const vec = blobToFloat32(r.embedding);
+    if (vec) {
+      out.push({ detectionId: r.id, photoId: r.photo_id, clusterId: r.cluster_id, embedding: vec });
+    }
+  }
+  return out;
+}
+
+export function getPhotoEmbedding(
+  photoId: string
+): { semanticVec: Float32Array | null; visualVec: Float32Array | null } | null {
+  const row = db
+    .prepare('SELECT semantic_vec, visual_vec FROM photo_embeddings WHERE photo_id = ?')
+    .get(photoId) as { semantic_vec: Uint8Array | null; visual_vec: Uint8Array | null } | undefined;
+  if (!row) return null;
+  return {
+    semanticVec: blobToFloat32(row.semantic_vec),
+    visualVec: blobToFloat32(row.visual_vec),
+  };
+}
+
+export function getPhotosMapByIds(
+  ids: string[],
+  options: { isOwner: boolean; hidePrivate: boolean }
+): Map<string, Photo> {
+  const map = new Map<string, Photo>();
+  if (ids.length === 0) return map;
+  const allowPrivate = options.isOwner && !options.hidePrivate;
+  const visibilitySql = allowPrivate ? '1 = 1' : PUBLIC_PHOTO_FILTER;
+  const placeholders = ids.map(() => '?').join(',');
+  const rows = db
+    .prepare(`
+      SELECT p.*, a.name AS album_name, a.is_private AS album_is_private
+      FROM photos p
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE p.id IN (${placeholders}) AND ${visibilitySql}
+    `)
+    .all(...ids) as unknown as PhotoRow[];
+  for (const r of rows) {
+    map.set(r.id, mapPhoto(r, options.isOwner));
+  }
+  return map;
+}
+
+export function getSearchFacets(options: { isOwner: boolean; hidePrivate: boolean }): {
+  cameras: string[];
+  lenses: string[];
+  places: string[];
+} {
+  const allowPrivate = options.isOwner && !options.hidePrivate;
+  const visibilitySql = allowPrivate ? '1 = 1' : PUBLIC_PHOTO_FILTER;
+  const rows = db
+    .prepare(`
+      SELECT p.camera, p.lens, p.place
+      FROM photos p
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE ${visibilitySql}
+    `)
+    .all() as unknown as Array<{ camera: string | null; lens: string | null; place: string }>;
+
+  const cameras = new Set<string>();
+  const lenses = new Set<string>();
+  const places = new Set<string>();
+  for (const r of rows) {
+    if (r.camera?.trim()) cameras.add(r.camera.trim());
+    if (r.lens?.trim()) lenses.add(r.lens.trim());
+    if (r.place?.trim()) places.add(r.place.trim());
+  }
+  return {
+    cameras: Array.from(cameras).sort(),
+    lenses: Array.from(lenses).sort(),
+    places: Array.from(places).sort(),
+  };
+}
+
+export function clearAllAiIndex(): string[] {
+  const rows = db
+    .prepare('SELECT crop_filename FROM subject_detections')
+    .all() as unknown as Array<{ crop_filename: string }>;
+  db.exec('DELETE FROM subject_detections; DELETE FROM subject_clusters; DELETE FROM photo_embeddings;');
+  return rows.map((r) => r.crop_filename);
+}

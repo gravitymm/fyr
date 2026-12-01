@@ -1,0 +1,1093 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Calendar,
+  Camera,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Download,
+  FolderOpen,
+  Globe,
+  Heart,
+  Image as ImageIcon,
+  Info,
+  Link2Off,
+  Lock,
+  MapPin,
+  Maximize2,
+  PawPrint,
+  Pencil,
+  Plus,
+  Share2,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { api } from '../api';
+import { MapPicker } from './MapPicker';
+import { useConfirm } from './ConfirmDialog';
+import type { Album, Photo, PhotoSubjectDetection } from '../../shared/types';
+
+interface LightboxProps {
+  photos: Photo[];
+  currentPhoto: Photo | null;
+  albums: Album[];
+  theme: 'dark' | 'light';
+  isOwner: boolean;
+  allowDownload?: boolean;
+  allowMetadata?: boolean;
+  onClose: () => void;
+  onNavigate: (id: string) => void;
+  onSharePhoto: (photo: Photo) => Promise<void>;
+  onRevokeShare: (photo: Photo) => Promise<void>;
+  onCopyPhoto: (photo: Photo) => Promise<void>;
+  onCreateAlbum: (payload: { name: string; description: string; isPrivate: boolean }) => Promise<Album>;
+  onUpdatePhoto: (
+    id: string,
+    patch: Partial<{
+      title: string;
+      description: string;
+      albumId: string | null;
+      place: string;
+      isFavorite: boolean;
+      isPrivate: boolean;
+      lat: number | null;
+      lng: number | null;
+    }>
+  ) => Promise<void>;
+  onSetAlbumCover: (albumId: string, photoId: string) => Promise<void>;
+  onDeletePhoto: (id: string) => Promise<void>;
+  onFindSimilar?: (photo: Photo) => void;
+  onOpenSubject?: (clusterId: string) => void;
+}
+
+const MIN_SCALE = 1;
+const MAX_SCALE = 5;
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, v));
+}
+
+function formatDate(iso: string | null): string {
+  if (!iso) return 'Без даты';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Без даты';
+  return new Intl.DateTimeFormat('ru-RU', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(d);
+}
+
+function formatAspect(w: number, h: number): string {
+  if (!w || !h) return '';
+  const r = w / h;
+  const known: Array<[number, string]> = [
+    [16 / 9, '16:9'],
+    [3 / 2, '3:2'],
+    [4 / 3, '4:3'],
+    [5 / 4, '5:4'],
+    [1, '1:1'],
+    [4 / 5, '4:5'],
+    [3 / 4, '3:4'],
+    [2 / 3, '2:3'],
+    [9 / 16, '9:16'],
+  ];
+  for (const [val, label] of known) {
+    if (Math.abs(r - val) < 0.04) return label;
+  }
+  return r >= 1 ? `${r.toFixed(2)}:1` : `1:${(1 / r).toFixed(2)}`;
+}
+
+export function Lightbox({
+  photos,
+  currentPhoto,
+  albums,
+  theme,
+  isOwner,
+  allowDownload = true,
+  allowMetadata = true,
+  onClose,
+  onNavigate,
+  onSharePhoto,
+  onRevokeShare,
+  onCopyPhoto,
+  onCreateAlbum,
+  onUpdatePhoto,
+  onSetAlbumCover,
+  onDeletePhoto,
+  onFindSimilar,
+  onOpenSubject,
+}: LightboxProps) {
+  const confirm = useConfirm();
+  const index = currentPhoto ? photos.findIndex((p) => p.id === currentPhoto.id) : -1;
+  const photo = currentPhoto;
+
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [detectedSubjects, setDetectedSubjects] = useState<PhotoSubjectDetection[]>([]);
+  const [hoveredSubjectId, setHoveredSubjectId] = useState<string | null>(null);
+  const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const [imgNatSize, setImgNatSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  // Inline album creation inside edit form
+  const [creatingAlbum, setCreatingAlbum] = useState(false);
+  const [newAlbumName, setNewAlbumName] = useState('');
+  const [newAlbumPrivate, setNewAlbumPrivate] = useState(false);
+
+  // Map picker visibility inside edit form
+  const [editMapOpen, setEditMapOpen] = useState(false);
+
+  const [scale, setScale] = useState(1);
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+
+  const stageRef = useRef<HTMLDivElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
+  const dragStartRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
+  const movedDuringDrag = useRef(false);
+  const touchStartX = useRef<number | null>(null);
+
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [place, setPlace] = useState('');
+  const [albumId, setAlbumId] = useState<string>('');
+  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
+
+  const clampOffset = useCallback(
+    (x: number, y: number, targetScale: number): { x: number; y: number } => {
+      if (targetScale <= 1.001) return { x: 0, y: 0 };
+      const stage = stageRef.current;
+      if (!stage) return { x: 0, y: 0 };
+
+      const stageW = stage.clientWidth;
+      const stageH = stage.clientHeight;
+      if (stageW <= 0 || stageH <= 0) return { x: 0, y: 0 };
+
+      const natW = imgRef.current?.naturalWidth || photo?.width || stageW;
+      const natH = imgRef.current?.naturalHeight || photo?.height || stageH;
+      const imgRatio = natW / natH;
+      const stageRatio = stageW / stageH;
+
+      let baseW: number;
+      let baseH: number;
+      if (imgRatio > stageRatio) {
+        baseW = stageW;
+        baseH = stageW / imgRatio;
+      } else {
+        baseH = stageH;
+        baseW = stageH * imgRatio;
+      }
+
+      const maxX = Math.max(0, (baseW * targetScale - stageW) / 2);
+      const maxY = Math.max(0, (baseH * targetScale - stageH) / 2);
+
+      return {
+        x: clamp(x, -maxX, maxX),
+        y: clamp(y, -maxY, maxY),
+      };
+    },
+    [photo?.width, photo?.height]
+  );
+
+  const resetZoom = useCallback(() => {
+    setScale(1);
+    setOffset({ x: 0, y: 0 });
+  }, []);
+
+  const zoomToPoint = useCallback(
+    (nextScaleRaw: number, clientX?: number, clientY?: number) => {
+      const nextScale = Number(clamp(nextScaleRaw, MIN_SCALE, MAX_SCALE).toFixed(3));
+      if (nextScale <= 1.001) {
+        setScale(1);
+        setOffset({ x: 0, y: 0 });
+        return;
+      }
+
+      const stage = stageRef.current;
+      setScale((prevScale) => {
+        if (stage && clientX !== undefined && clientY !== undefined) {
+          const rect = stage.getBoundingClientRect();
+          const cx = clientX - (rect.left + rect.width / 2);
+          const cy = clientY - (rect.top + rect.height / 2);
+          const ratio = nextScale / prevScale;
+          setOffset((prev) =>
+            clampOffset(cx - (cx - prev.x) * ratio, cy - (cy - prev.y) * ratio, nextScale)
+          );
+        } else {
+          setOffset((prev) => clampOffset(prev.x, prev.y, nextScale));
+        }
+        return nextScale;
+      });
+    },
+    [clampOffset]
+  );
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || !photo) return;
+    const syncSize = () => {
+      setStageSize({ w: stage.clientWidth, h: stage.clientHeight });
+      setOffset((prev) => clampOffset(prev.x, prev.y, scale));
+    };
+    syncSize();
+    const ro = new ResizeObserver(syncSize);
+    ro.observe(stage);
+    return () => ro.disconnect();
+  }, [photo, scale, infoOpen, clampOffset]);
+
+  const renderedRect = useMemo(() => {
+    if (!photo || stageSize.w <= 0 || stageSize.h <= 0) return null;
+    const natW = imgNatSize.w || photo.width || stageSize.w;
+    const natH = imgNatSize.h || photo.height || stageSize.h;
+    if (natW <= 0 || natH <= 0) return null;
+    const imgRatio = natW / natH;
+    const stageRatio = stageSize.w / stageSize.h;
+    if (imgRatio > stageRatio) {
+      return { w: stageSize.w, h: stageSize.w / imgRatio };
+    }
+    return { w: stageSize.h * imgRatio, h: stageSize.h };
+  }, [photo, stageSize.w, stageSize.h, imgNatSize.w, imgNatSize.h]);
+
+  useEffect(() => {
+    if (!photo) return;
+    setImgNatSize({ w: 0, h: 0 });
+    setEditing(false);
+    setCreatingAlbum(false);
+    setEditMapOpen(false);
+    resetZoom();
+    setTitle(photo.title);
+    setDescription(photo.description);
+    setPlace(photo.place);
+    setAlbumId(photo.albumId || '');
+    setCoords(photo.lat !== null && photo.lng !== null ? { lat: photo.lat, lng: photo.lng } : null);
+
+    if (index >= 0) {
+      const preloadUrls = [photos[index - 1]?.mediumUrl, photos[index + 1]?.mediumUrl].filter(Boolean) as string[];
+      for (const url of preloadUrls) {
+        const img = new window.Image();
+        img.src = url;
+      }
+    }
+  }, [photo?.id, index, photos, resetZoom]);
+
+  useEffect(() => {
+    if (!currentPhoto) {
+      setInfoOpen(false);
+      resetZoom();
+    }
+  }, [currentPhoto, resetZoom]);
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || !photo) return;
+
+    function handleWheel(e: WheelEvent) {
+      e.preventDefault();
+      const factor = Math.exp(-e.deltaY * 0.0016);
+      setScale((prevScale) => {
+        const nextScale = Number(clamp(prevScale * factor, MIN_SCALE, MAX_SCALE).toFixed(3));
+        if (nextScale <= 1.001) {
+          setOffset({ x: 0, y: 0 });
+          return 1;
+        }
+        const rect = el!.getBoundingClientRect();
+        const cx = e.clientX - (rect.left + rect.width / 2);
+        const cy = e.clientY - (rect.top + rect.height / 2);
+        const ratio = nextScale / prevScale;
+        setOffset((prev) =>
+          clampOffset(cx - (cx - prev.x) * ratio, cy - (cy - prev.y) * ratio, nextScale)
+        );
+        return nextScale;
+      });
+    }
+
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleWheel);
+  }, [photo, clampOffset]);
+
+  useEffect(() => {
+    if (!photo) return;
+    function onKeyDown(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null;
+      const inInput = target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
+
+      if (e.key === 'Escape') {
+        if (editing) {
+          setEditing(false);
+        } else if (scale > 1) {
+          resetZoom();
+        } else if (infoOpen) {
+          setInfoOpen(false);
+        } else {
+          onClose();
+        }
+        return;
+      }
+      if (inInput) return;
+
+      if (e.key === 'ArrowLeft' && index > 0) {
+        onNavigate(photos[index - 1].id);
+      } else if (e.key === 'ArrowRight' && index >= 0 && index < photos.length - 1) {
+        onNavigate(photos[index + 1].id);
+      } else if (e.code === 'KeyI' && allowMetadata) {
+        setInfoOpen((v) => !v);
+      } else if (e.code === 'KeyZ') {
+        if (scale > 1) resetZoom();
+        else zoomToPoint(2.2);
+      } else if (e.key === '+' || e.key === '=') {
+        zoomToPoint(scale * 1.3);
+      } else if (e.key === '-') {
+        zoomToPoint(scale / 1.3);
+      } else if (e.key === '0') {
+        resetZoom();
+      } else if (e.code === 'KeyF' && isOwner && photo) {
+        void onUpdatePhoto(photo.id, { isFavorite: !photo.isFavorite });
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [photo, index, photos, editing, scale, infoOpen, isOwner, onClose, onNavigate, onUpdatePhoto, resetZoom, zoomToPoint]);
+
+  useEffect(() => {
+    if (!photo || !infoOpen || !allowMetadata) {
+      setDetectedSubjects([]);
+      setHoveredSubjectId(null);
+      return;
+    }
+    let cancelled = false;
+    setHoveredSubjectId(null);
+    api
+      .getPhotoSubjects(photo.id)
+      .then((list) => {
+        if (!cancelled) setDetectedSubjects(list);
+      })
+      .catch(() => {
+        if (!cancelled) setDetectedSubjects([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [photo?.id, infoOpen, allowMetadata]);
+
+  if (!photo) return null;
+
+  const hasPrev = index > 0;
+  const hasNext = index >= 0 && index < photos.length - 1;
+  const isZoomed = scale > 1.01;
+  const megapixels = photo.width && photo.height ? ((photo.width * photo.height) / 1_000_000).toFixed(1) : null;
+  const aspectLabel = formatAspect(photo.width, photo.height);
+
+  const exifTiles = [
+    photo.focalLength ? { label: 'Фокусное', value: photo.focalLength } : null,
+    photo.aperture ? { label: 'Диафрагма', value: photo.aperture } : null,
+    photo.shutterSpeed ? { label: 'Выдержка', value: photo.shutterSpeed } : null,
+    photo.iso ? { label: 'ISO', value: String(photo.iso) } : null,
+  ].filter(Boolean) as Array<{ label: string; value: string }>;
+
+  async function handleQuickCreateAlbum() {
+    if (!newAlbumName.trim()) return;
+    const created = await onCreateAlbum({
+      name: newAlbumName.trim(),
+      description: '',
+      isPrivate: newAlbumPrivate,
+    });
+    setAlbumId(created.id);
+    setNewAlbumName('');
+    setNewAlbumPrivate(false);
+    setCreatingAlbum(false);
+  }
+
+  async function handleSaveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!photo || saving) return;
+    setSaving(true);
+    try {
+      await onUpdatePhoto(photo.id, {
+        title: title.trim() || photo.title,
+        description: description.trim(),
+        place: place.trim(),
+        albumId: albumId || null,
+        lat: coords?.lat ?? null,
+        lng: coords?.lng ?? null,
+      });
+      setEditing(false);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (!photo) return;
+    const ok = await confirm({
+      title: `Удалить «${photo.title}»?`,
+      description: 'Фотография будет удалена без возможности восстановления.',
+      confirmLabel: 'Удалить',
+    });
+    if (!ok) return;
+    const nextTarget = hasNext ? photos[index + 1].id : hasPrev ? photos[index - 1].id : null;
+    await onDeletePhoto(photo.id);
+    if (nextTarget) onNavigate(nextTarget);
+    else onClose();
+  }
+
+  function handlePointerDown(e: React.PointerEvent) {
+    if (!isZoomed || e.button !== 0) return;
+    e.preventDefault();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    movedDuringDrag.current = false;
+    dragStartRef.current = { x: e.clientX, y: e.clientY, ox: offset.x, oy: offset.y };
+    setIsDragging(true);
+  }
+
+  function handlePointerMove(e: React.PointerEvent) {
+    if (!dragStartRef.current) return;
+    const dx = e.clientX - dragStartRef.current.x;
+    const dy = e.clientY - dragStartRef.current.y;
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+      movedDuringDrag.current = true;
+    }
+    setOffset(clampOffset(dragStartRef.current.ox + dx, dragStartRef.current.oy + dy, scale));
+  }
+
+  function handlePointerUp() {
+    dragStartRef.current = null;
+    setIsDragging(false);
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-[#080b11] flex text-zinc-100 overflow-hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-label={photo.title}
+    >
+      {/* Full-Viewport Photo Stage */}
+      <div className="flex-1 relative flex flex-col min-w-0 min-h-0">
+        {/* Top Floating Controls */}
+        <div className="absolute top-0 inset-x-0 z-30 h-14 px-3.5 md:px-4 flex items-center justify-between gap-2 bg-gradient-to-b from-black/80 via-black/40 to-transparent pointer-events-none">
+          <div className="flex items-center gap-2.5 min-w-0 pointer-events-auto">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Назад"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 text-xs font-medium text-white cursor-pointer transition-colors shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Назад</span>
+            </button>
+            {index >= 0 && (
+              <span className="hidden sm:inline text-xs font-mono text-zinc-300 tabular-nums px-2 py-0.5 rounded-full bg-black/45 backdrop-blur-sm shrink-0">
+                {index + 1} / {photos.length}
+              </span>
+            )}
+            <span className="text-sm font-medium text-white truncate drop-shadow">{photo.title}</span>
+          </div>
+
+          <div className="flex items-center gap-1.5 pointer-events-auto shrink-0">
+            <button
+              type="button"
+              onClick={() => void onSharePhoto(photo)}
+              title="Поделиться"
+              aria-label="Поделиться"
+              className="w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 flex items-center justify-center text-zinc-200 cursor-pointer transition-colors"
+            >
+              <Share2 className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void onCopyPhoto(photo)}
+              title="Копировать"
+              aria-label="Копировать"
+              className="w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 flex items-center justify-center text-zinc-200 cursor-pointer transition-colors"
+            >
+              <Copy className="w-4 h-4" />
+            </button>
+
+            {allowDownload && (
+              <a
+                href={photo.originalUrl}
+                download={`${photo.title}.jpg`}
+                title="Скачать"
+                aria-label="Скачать"
+                className="w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 flex items-center justify-center text-zinc-200 transition-colors"
+              >
+                <Download className="w-4 h-4" />
+              </a>
+            )}
+
+            {isOwner && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void onUpdatePhoto(photo.id, { isFavorite: !photo.isFavorite })}
+                  title="Лайк"
+                  aria-label="Лайк"
+                  className="w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 flex items-center justify-center cursor-pointer transition-colors"
+                  style={{ color: photo.isFavorite ? '#f43f5e' : '#e4e4e7' }}
+                >
+                  <Heart className="w-4 h-4" fill={photo.isFavorite ? 'currentColor' : 'none'} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void onUpdatePhoto(photo.id, { isPrivate: !photo.isPrivate })}
+                  title={photo.isPrivate ? 'Сделать публичным' : 'Сделать приватным'}
+                  aria-label={photo.isPrivate ? 'Сделать публичным' : 'Сделать приватным'}
+                  className="w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 flex items-center justify-center cursor-pointer transition-colors"
+                  style={{ color: photo.isPrivate ? '#fda4af' : '#e4e4e7' }}
+                >
+                  {photo.isPrivate ? <Lock className="w-4 h-4" /> : <Globe className="w-4 h-4" />}
+                </button>
+              </>
+            )}
+
+            {onFindSimilar && (
+              <button
+                type="button"
+                onClick={() => onFindSimilar(photo)}
+                title="Найти похожие фото и сьюты"
+                aria-label="Найти похожие"
+                className="w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 flex items-center justify-center text-zinc-200 cursor-pointer transition-colors"
+              >
+                <Sparkles className="w-4 h-4" />
+              </button>
+            )}
+
+            {allowMetadata && (
+              <button
+                type="button"
+                onClick={() => setInfoOpen((v) => !v)}
+                title="Информация"
+                aria-label="Информация о фото"
+                aria-pressed={infoOpen}
+                className={`w-9 h-9 rounded-full backdrop-blur-md border flex items-center justify-center cursor-pointer transition-colors ${
+                  infoOpen
+                    ? 'bg-white text-black border-white'
+                    : 'bg-black/55 hover:bg-black/80 text-zinc-200 border-white/15'
+                }`}
+              >
+                <Info className="w-4 h-4" />
+              </button>
+            )}
+
+            {isOwner && (
+              <button
+                type="button"
+                onClick={() => void handleDelete()}
+                title="Удалить"
+                aria-label="Удалить фотографию"
+                className="w-9 h-9 rounded-full bg-black/55 hover:bg-rose-950/90 backdrop-blur-md border border-rose-500/35 flex items-center justify-center text-rose-300 cursor-pointer transition-colors"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Full-Area Interactive Photo Canvas */}
+        <div
+          ref={stageRef}
+          className="w-full h-full relative flex items-center justify-center overflow-hidden select-none touch-none"
+          style={{ cursor: isZoomed ? (isDragging ? 'grabbing' : 'grab') : 'default' }}
+          onClick={(e) => {
+            if (movedDuringDrag.current) {
+              movedDuringDrag.current = false;
+              return;
+            }
+            if (e.target === stageRef.current && !isZoomed) {
+              onClose();
+            }
+          }}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onTouchStart={(e) => {
+            if (isZoomed) return;
+            touchStartX.current = e.touches[0]?.clientX ?? null;
+          }}
+          onTouchEnd={(e) => {
+            if (touchStartX.current === null || isZoomed) return;
+            const endX = e.changedTouches[0]?.clientX ?? touchStartX.current;
+            const dx = endX - touchStartX.current;
+            touchStartX.current = null;
+            if (dx > 55 && hasPrev) onNavigate(photos[index - 1].id);
+            else if (dx < -55 && hasNext) onNavigate(photos[index + 1].id);
+          }}
+        >
+          {hasPrev && !isZoomed && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onNavigate(photos[index - 1].id);
+              }}
+              aria-label="Предыдущее фото"
+              className="absolute left-3 md:left-5 z-20 w-10 h-10 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 flex items-center justify-center text-white cursor-pointer transition-colors"
+            >
+              <ChevronLeft className="w-5 h-5" />
+            </button>
+          )}
+
+          <img
+            ref={imgRef}
+            src={isZoomed && allowDownload ? photo.originalUrl : photo.mediumUrl}
+            alt={photo.title}
+            draggable={false}
+            onLoad={(e) => {
+              const el = e.currentTarget;
+              if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                setImgNatSize({ w: el.naturalWidth, h: el.naturalHeight });
+              }
+            }}
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              if (isZoomed) resetZoom();
+              else zoomToPoint(2.4, e.clientX, e.clientY);
+            }}
+            style={{
+              transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${scale})`,
+              transition: isDragging ? 'none' : 'transform 120ms cubic-bezier(0.2, 0, 0, 1)',
+            }}
+            className="w-full h-full object-contain will-change-transform"
+          />
+
+          {/* Detected Face / Fursuit Head Bounding Box Overlay (synced with rendered image + zoom/pan) */}
+          {infoOpen && detectedSubjects.length > 0 && renderedRect && (
+            <div
+              className="absolute pointer-events-none z-10 will-change-transform"
+              style={{
+                width: renderedRect.w,
+                height: renderedRect.h,
+                transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${scale})`,
+                transition: isDragging ? 'none' : 'transform 120ms cubic-bezier(0.2, 0, 0, 1)',
+              }}
+            >
+              {detectedSubjects.map((sub) => {
+                const isActive = hoveredSubjectId === sub.id;
+                const anotherActive = hoveredSubjectId !== null && !isActive;
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    aria-label={sub.clusterName || 'Персонаж'}
+                    onMouseEnter={() => setHoveredSubjectId(sub.id)}
+                    onMouseLeave={() => setHoveredSubjectId((cur) => (cur === sub.id ? null : cur))}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (sub.clusterId && onOpenSubject) {
+                        onOpenSubject(sub.clusterId);
+                      }
+                    }}
+                    className={`absolute rounded-xl transition-all duration-150 ${
+                      isZoomed ? 'pointer-events-none' : 'pointer-events-auto cursor-pointer'
+                    } ${
+                      isActive
+                        ? 'border-2 border-sky-400 bg-sky-400/10 shadow-[0_0_22px_rgba(56,189,248,0.45)] z-20'
+                        : anotherActive
+                          ? 'border border-white/25 opacity-25'
+                          : 'border border-white/45 shadow-[0_0_0_1px_rgba(0,0,0,0.4)] hover:border-sky-400'
+                    }`}
+                    style={{
+                      left: `${sub.box.x * 100}%`,
+                      top: `${sub.box.y * 100}%`,
+                      width: `${sub.box.w * 100}%`,
+                      height: `${sub.box.h * 100}%`,
+                    }}
+                  >
+                    {isActive && (
+                      <span
+                        className="absolute left-1/2 -translate-x-1/2 -bottom-7 px-2.5 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap bg-black/85 text-white border border-sky-400/50 backdrop-blur-md shadow-lg pointer-events-none"
+                      >
+                        {sub.clusterName || 'Персонаж'}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {hasNext && !isZoomed && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onNavigate(photos[index + 1].id);
+              }}
+              aria-label="Следующее фото"
+              className="absolute right-3 md:right-5 z-20 w-10 h-10 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 flex items-center justify-center text-white cursor-pointer transition-colors"
+            >
+              <ChevronRight className="w-5 h-5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Rich Structured Photo Info & Owner Edit Panel (pure monochrome) */}
+      {infoOpen && allowMetadata && (
+        <aside className="animate-fade-in fixed inset-x-0 bottom-0 md:static md:w-96 shrink-0 z-40 border-t md:border-t-0 md:border-l border-zinc-800 bg-[#121215]/98 backdrop-blur-md p-5 overflow-y-auto space-y-4 max-h-[62vh] md:max-h-none">
+          {/* Header */}
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="text-base font-semibold text-white leading-snug break-words">{photo.title}</h2>
+              <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                {photo.albumName && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-800/90 text-[11px] text-zinc-300">
+                    <FolderOpen className="w-3 h-3 text-zinc-400" />
+                    <span>{photo.albumName}</span>
+                  </span>
+                )}
+                {isOwner && (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] ${
+                      photo.isPrivate ? 'bg-rose-500/15 text-rose-300' : 'bg-zinc-800 text-zinc-300'
+                    }`}
+                  >
+                    {photo.isPrivate ? <Lock className="w-3 h-3" /> : <Globe className="w-3 h-3" />}
+                    <span>{photo.isPrivate ? 'Приватное' : 'Публичное'}</span>
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              {isOwner && !editing && (
+                <button
+                  type="button"
+                  onClick={() => setEditing(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 cursor-pointer"
+                >
+                  <Pencil className="w-3 h-3" />
+                  <span>Править</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setInfoOpen(false)}
+                aria-label="Скрыть панель информации"
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {editing && isOwner ? (
+            <form onSubmit={handleSaveEdit} className="space-y-3.5">
+              <label className="block space-y-1">
+                <span className="text-[11px] text-zinc-400">Название</span>
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs text-white focus:outline-none focus:border-zinc-400"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] text-zinc-400">Описание</span>
+                <textarea
+                  rows={2}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs text-white focus:outline-none focus:border-zinc-400 resize-none"
+                />
+              </label>
+
+              {/* Album selector + inline new album */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] text-zinc-400">Альбом</span>
+                  <button
+                    type="button"
+                    onClick={() => setCreatingAlbum((v) => !v)}
+                    className="inline-flex items-center gap-1 text-[11px] text-zinc-200 hover:text-white cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>{creatingAlbum ? 'Список' : 'Новый альбом'}</span>
+                  </button>
+                </div>
+
+                {creatingAlbum ? (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={newAlbumName}
+                      onChange={(e) => setNewAlbumName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleQuickCreateAlbum();
+                        }
+                      }}
+                      placeholder="Название альбома"
+                      className="flex-1 px-2.5 py-1.5 rounded-xl bg-zinc-900 border border-zinc-700 text-xs text-white focus:outline-none focus:border-zinc-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setNewAlbumPrivate((v) => !v)}
+                      title="Приватный"
+                      className={`w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer ${
+                        newAlbumPrivate
+                          ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                          : 'bg-zinc-900 border-zinc-700 text-zinc-400'
+                      }`}
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!newAlbumName.trim()}
+                      onClick={() => void handleQuickCreateAlbum()}
+                      className="px-2.5 py-1.5 rounded-xl bg-white text-black text-xs font-medium cursor-pointer disabled:opacity-45"
+                    >
+                      Ок
+                    </button>
+                  </div>
+                ) : (
+                  <select
+                    value={albumId}
+                    onChange={(e) => setAlbumId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs text-white focus:outline-none"
+                  >
+                    <option value="">Без альбома</option>
+                    {albums.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                        {a.isPrivate ? ' (приватный)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              {/* Place + Interactive Map Picker */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] text-zinc-400">Место съёмки</span>
+                  <div className="flex items-center gap-2">
+                    {coords && (
+                      <button
+                        type="button"
+                        onClick={() => setCoords(null)}
+                        className="text-[11px] font-mono text-zinc-400 hover:text-white cursor-pointer"
+                      >
+                        {coords.lat.toFixed(3)}, {coords.lng.toFixed(3)} ×
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setEditMapOpen((v) => !v)}
+                      className="inline-flex items-center gap-1 text-[11px] text-zinc-200 hover:text-white cursor-pointer"
+                    >
+                      <MapPin className="w-3 h-3" />
+                      <span>{editMapOpen ? 'Скрыть карту' : 'На карте'}</span>
+                    </button>
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  value={place}
+                  onChange={(e) => setPlace(e.target.value)}
+                  placeholder="Город или локация"
+                  className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs text-white focus:outline-none focus:border-zinc-400"
+                />
+                {editMapOpen && (
+                  <MapPicker
+                    lat={coords?.lat ?? null}
+                    lng={coords?.lng ?? null}
+                    theme="dark"
+                    heightClass="h-44"
+                    onChange={(next) => setCoords(next)}
+                  />
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setEditing(false)}
+                  className="px-3 py-1.5 rounded-xl text-xs text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="px-4 py-1.5 rounded-xl bg-white text-black text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {saving ? 'Сохраняю...' : 'Сохранить'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="space-y-3.5">
+              {photo.description && (
+                <p className="text-xs text-zinc-300 leading-relaxed">{photo.description}</p>
+              )}
+
+              {/* Camera & EXIF Visual Card */}
+              {(photo.camera || photo.lens || exifTiles.length > 0) && (
+                <div className="rounded-2xl border border-zinc-800 bg-zinc-900/65 p-3.5 space-y-3">
+                  {(photo.camera || photo.lens) && (
+                    <div className="flex items-start gap-2.5">
+                      <div className="w-8 h-8 rounded-xl bg-zinc-800 flex items-center justify-center shrink-0">
+                        <Camera className="w-4 h-4 text-zinc-300" />
+                      </div>
+                      <div className="min-w-0">
+                        {photo.camera && (
+                          <div className="text-xs font-semibold text-white truncate">{photo.camera}</div>
+                        )}
+                        {photo.lens && (
+                          <div className="text-[11px] text-zinc-400 truncate mt-0.5">{photo.lens}</div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {exifTiles.length > 0 && (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {exifTiles.map((tile) => (
+                        <div
+                          key={tile.label}
+                          className="rounded-xl bg-zinc-950/70 border border-zinc-800/80 px-2.5 py-2"
+                        >
+                          <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                            {tile.label}
+                          </div>
+                          <div className="text-xs font-mono font-medium text-zinc-100 mt-0.5">
+                            {tile.value}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Detected Fursuits / People on this photo */}
+              {detectedSubjects.length > 0 && (
+                <div className="rounded-2xl border border-zinc-800 bg-zinc-900/65 p-3 space-y-2">
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
+                    <PawPrint className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                    <span>На фото</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {detectedSubjects.map((sub) => {
+                      const isActive = hoveredSubjectId === sub.id;
+                      return (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          onMouseEnter={() => setHoveredSubjectId(sub.id)}
+                          onMouseLeave={() => setHoveredSubjectId((cur) => (cur === sub.id ? null : cur))}
+                          onFocus={() => setHoveredSubjectId(sub.id)}
+                          onBlur={() => setHoveredSubjectId((cur) => (cur === sub.id ? null : cur))}
+                          onClick={() => {
+                            if (sub.clusterId && onOpenSubject) {
+                              onOpenSubject(sub.clusterId);
+                            }
+                          }}
+                          className={`inline-flex items-center gap-2 pr-2.5 pl-1 py-1 rounded-full border transition-colors cursor-pointer ${
+                            isActive
+                              ? 'border-sky-400/80 bg-sky-500/15 text-white'
+                              : 'border-zinc-800 bg-zinc-950/75 hover:border-zinc-600'
+                          }`}
+                        >
+                          <img src={sub.cropUrl} alt="" className="w-7 h-7 rounded-full object-cover shrink-0" />
+                          <span className="text-xs text-zinc-200 max-w-[120px] truncate">
+                            {sub.clusterName || 'Персонаж'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Location + Embedded Mini-Map */}
+              {(photo.place || (photo.lat !== null && photo.lng !== null)) && (
+                <div className="rounded-2xl border border-zinc-800 bg-zinc-900/65 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0 text-xs text-zinc-200">
+                      <MapPin className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                      <span className="truncate font-medium">{photo.place || 'Координаты съёмки'}</span>
+                    </div>
+                    {photo.lat !== null && photo.lng !== null && (
+                      <span className="text-[10px] font-mono text-zinc-400 shrink-0">
+                        {photo.lat.toFixed(4)}, {photo.lng.toFixed(4)}
+                      </span>
+                    )}
+                  </div>
+                  {photo.lat !== null && photo.lng !== null && (
+                    <MapPicker
+                      lat={photo.lat}
+                      lng={photo.lng}
+                      theme={theme === 'light' ? 'dark' : 'dark'}
+                      readOnly
+                      heightClass="h-36"
+                    />
+                  )}
+                </div>
+              )}
+
+              {/* Date & Image Dimensions */}
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/65 p-3.5 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2 text-zinc-300">
+                  <span className="inline-flex items-center gap-2 text-zinc-400">
+                    <Calendar className="w-3.5 h-3.5" />
+                    <span>Дата</span>
+                  </span>
+                  <span className="text-right text-zinc-100">{formatDate(photo.takenAt || photo.createdAt)}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2 text-zinc-300">
+                  <span className="inline-flex items-center gap-2 text-zinc-400">
+                    <Maximize2 className="w-3.5 h-3.5" />
+                    <span>Размер</span>
+                  </span>
+                  <span className="font-mono text-[11px] text-zinc-100">
+                    {photo.width} × {photo.height}
+                    {megapixels ? ` · ${megapixels} МП` : ''}
+                    {aspectLabel ? ` · ${aspectLabel}` : ''}
+                  </span>
+                </div>
+              </div>
+
+              {isOwner && (
+                <div className="space-y-2 pt-1">
+                  {photo.albumId && (
+                    <button
+                      type="button"
+                      onClick={() => void onSetAlbumCover(photo.albumId!, photo.id)}
+                      className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-zinc-700 bg-zinc-800/70 hover:bg-zinc-800 text-zinc-200 text-xs font-medium cursor-pointer transition-colors"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      <span>Сделать обложкой альбома</span>
+                    </button>
+                  )}
+                  {photo.isPrivate && photo.shareToken && (
+                    <button
+                      type="button"
+                      onClick={() => void onRevokeShare(photo)}
+                      className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-zinc-700 bg-zinc-800/70 hover:bg-zinc-800 text-zinc-200 text-xs font-medium cursor-pointer transition-colors"
+                    >
+                      <Link2Off className="w-3.5 h-3.5" />
+                      <span>Отозвать ссылку доступа</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </aside>
+      )}
+    </div>
+  );
+}

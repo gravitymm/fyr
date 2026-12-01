@@ -1,0 +1,35 @@
+services:
+  fyr:
+    build: .
+    container_name: fyr-photo
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DATA_DIR: /app/data
+      DEV_AUTH_ENABLED: "false"
+    volumes:
+      - ./data:/app/data
+    ports:
+      - "127.0.0.1:3001:3001"
+
+  # Раскомментируй блок ниже на VPS, когда привяжешь домен в Caddyfile:
+  # caddy:
+  #   image: caddy:2-alpine
+  #   container_name: fyr-caddy
+  #   restart: unless-stopped
+  #   ports:
+  #     - "80:80"
+  #     - "443:443"
+  #   volumes:
+  #     - ./Caddyfile:/etc/caddy/Caddyfile:ro
+  #     - caddy_data:/data
+  #     - caddy_config:/config
+  #   depends_on:
+  #     - fyr
+
+# volumes:
+#   caddy_data:
+#   caddy_config:

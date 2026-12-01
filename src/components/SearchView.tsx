@@ -1,0 +1,1346 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Camera,
+  Check,
+  Cpu,
+  Eye,
+  EyeOff,
+  GitMerge,
+  Loader2,
+  PawPrint,
+  Pencil,
+  RefreshCw,
+  ScanSearch,
+  Scissors,
+  Search,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { api } from '../api';
+import { PhotoGrid } from './PhotoGrid';
+import { useConfirm } from './ConfirmDialog';
+import type {
+  Album,
+  CustomModelSlot,
+  CustomModelsStatus,
+  Photo,
+  SearchIndexStatus,
+  SearchResultItem,
+  SubjectCluster,
+} from '../../shared/types';
+
+export interface SearchTrigger {
+  kind: 'similar' | 'subject';
+  photo?: Photo;
+  clusterId?: string;
+  ts: number;
+}
+
+interface SearchViewProps {
+  albums: Album[];
+  isOwner: boolean;
+  hidePrivate: boolean;
+  showExifOverlay: boolean;
+  selectedIds: Set<string>;
+  selectionMode: boolean;
+  externalTrigger: SearchTrigger | null;
+  onConsumeTrigger: () => void;
+  onActivePhotosChange: (photos: Photo[]) => void;
+  onOpenPhoto: (photo: Photo) => void;
+  onToggleSelect: (photo: Photo, shiftKey: boolean) => void;
+  onToggleSelectGroup: (groupPhotos: Photo[]) => void;
+  onToggleFavorite: (photo: Photo) => void;
+  onToast: (msg: string, tone?: 'neutral' | 'error') => void;
+}
+
+export function SearchView({
+  albums,
+  isOwner,
+  hidePrivate,
+  showExifOverlay,
+  selectedIds,
+  selectionMode,
+  externalTrigger,
+  onConsumeTrigger,
+  onActivePhotosChange,
+  onOpenPhoto,
+  onToggleSelect,
+  onToggleSelectGroup,
+  onToggleFavorite,
+  onToast,
+}: SearchViewProps) {
+  const confirm = useConfirm();
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const searchSeqRef = useRef(0);
+
+  const [query, setQuery] = useState('');
+  const [mode, setMode] = useState<'auto' | 'semantic' | 'text'>('auto');
+  const [albumId, setAlbumId] = useState('');
+  const [camera, setCamera] = useState('');
+  const [lens, setLens] = useState('');
+  const [facets, setFacets] = useState<{ cameras: string[]; lenses: string[]; places: string[] }>({
+    cameras: [],
+    lenses: [],
+    places: [],
+  });
+
+  const [status, setStatus] = useState<SearchIndexStatus | null>(null);
+  const [subjects, setSubjects] = useState<SubjectCluster[]>([]);
+  const [loadingSubjects, setLoadingSubjects] = useState(true);
+  const [showHiddenSubjects, setShowHiddenSubjects] = useState(false);
+  const [showSingletons, setShowSingletons] = useState(false);
+
+  // Active filter mode: text/facets, subject cluster, uploaded image, or similar photo
+  const [activeCluster, setActiveCluster] = useState<SubjectCluster | null>(null);
+  const [similarSourcePhoto, setSimilarSourcePhoto] = useState<Photo | null>(null);
+  const [queryImagePreview, setQueryImagePreview] = useState<string | null>(null);
+  const [queryImageName, setQueryImageName] = useState<string>('');
+  const [draggingOver, setDraggingOver] = useState(false);
+
+  const [results, setResults] = useState<SearchResultItem[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [hasSearched, setHasSearched] = useState(false);
+
+  // Owner cluster editing
+  const [renaming, setRenaming] = useState(false);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [merging, setMerging] = useState(false);
+  const [mergeCandidates, setMergeCandidates] = useState<Array<SubjectCluster & { similarity?: number }>>([]);
+  const [detachMode, setDetachMode] = useState(false);
+  const [busyAction, setBusyAction] = useState(false);
+
+  // Owner custom ONNX models modal
+  const [modelsModalOpen, setModelsModalOpen] = useState(false);
+  const [modelsStatus, setModelsStatus] = useState<CustomModelsStatus | null>(null);
+  const [uploadingSlot, setUploadingSlot] = useState<CustomModelSlot | null>(null);
+  const modelFileInputRef = useRef<HTMLInputElement>(null);
+  const pendingModelSlotRef = useRef<CustomModelSlot>('yolo');
+
+  const loadSubjectsAndStatus = useCallback(async () => {
+    try {
+      const [st, subs, fac] = await Promise.all([
+        api.getSearchStatus(),
+        api.getSubjects({ hidePrivate, includeHidden: isOwner && showHiddenSubjects }),
+        api.getSearchFacets(hidePrivate),
+      ]);
+      setStatus(st);
+      setSubjects(subs);
+      setFacets(fac);
+      setActiveCluster((prev) => (prev ? subs.find((s) => s.id === prev.id) || prev : null));
+    } catch {
+      // ignore transient errors
+    } finally {
+      setLoadingSubjects(false);
+    }
+  }, [hidePrivate, isOwner, showHiddenSubjects]);
+
+  useEffect(() => {
+    void loadSubjectsAndStatus();
+  }, [loadSubjectsAndStatus]);
+
+  // Poll status smoothly while background indexing is active
+  useEffect(() => {
+    if (!status?.isIndexing && !(status && status.pendingPhotos > 0 && status.totalPhotos > 0)) return;
+    const timer = window.setInterval(() => {
+      void loadSubjectsAndStatus();
+    }, 2600);
+    return () => window.clearInterval(timer);
+  }, [status?.isIndexing, status?.pendingPhotos, status?.totalPhotos, loadSubjectsAndStatus]);
+
+  // Cleanup query image object URL on unmount
+  useEffect(() => {
+    return () => {
+      if (queryImagePreview) URL.revokeObjectURL(queryImagePreview);
+    };
+  }, [queryImagePreview]);
+
+  // Keep parent App informed of current visible photos (for SelectionBar & Lightbox prev/next)
+  useEffect(() => {
+    onActivePhotosChange(results.map((r) => r.photo));
+  }, [results, onActivePhotosChange]);
+
+  const clearSpecialModes = useCallback(() => {
+    setActiveCluster(null);
+    setSimilarSourcePhoto(null);
+    setRenaming(false);
+    setMerging(false);
+    setDetachMode(false);
+    if (queryImagePreview) {
+      URL.revokeObjectURL(queryImagePreview);
+      setQueryImagePreview(null);
+      setQueryImageName('');
+    }
+  }, [queryImagePreview]);
+
+  const runTextSearch = useCallback(
+    async (
+      qVal: string,
+      opts?: { mode?: 'auto' | 'semantic' | 'text'; albumId?: string; camera?: string; lens?: string }
+    ) => {
+      const m = opts?.mode ?? mode;
+      const a = opts?.albumId ?? albumId;
+      const c = opts?.camera ?? camera;
+      const l = opts?.lens ?? lens;
+
+      if (!qVal.trim() && !a && !c && !l) {
+        searchSeqRef.current += 1;
+        setResults([]);
+        setHasSearched(false);
+        setSearching(false);
+        return;
+      }
+
+      const seq = ++searchSeqRef.current;
+      setSearching(true);
+      setHasSearched(true);
+      try {
+        const items = await api.searchSmart({
+          q: qVal.trim() || undefined,
+          mode: m,
+          albumId: a || undefined,
+          camera: c || undefined,
+          lens: l || undefined,
+          hidePrivate,
+        });
+        if (seq !== searchSeqRef.current) return;
+        setResults(items);
+      } catch (err) {
+        if (seq !== searchSeqRef.current) return;
+        onToast(err instanceof Error ? err.message : 'Ошибка поиска', 'error');
+      } finally {
+        if (seq === searchSeqRef.current) setSearching(false);
+      }
+    },
+    [mode, albumId, camera, lens, hidePrivate, onToast]
+  );
+
+  // Debounced live text/facet search when not in cluster/image/similar mode
+  useEffect(() => {
+    if (activeCluster || similarSourcePhoto || queryImagePreview) return;
+    if (!query.trim() && !albumId && !camera && !lens) {
+      setResults([]);
+      setHasSearched(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void runTextSearch(query);
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [query, mode, albumId, camera, lens, activeCluster, similarSourcePhoto, queryImagePreview, runTextSearch]);
+
+  const openCluster = useCallback(
+    async (cluster: SubjectCluster) => {
+      clearSpecialModes();
+      setQuery('');
+      setAlbumId('');
+      setCamera('');
+      setLens('');
+      setActiveCluster(cluster);
+      setSearching(true);
+      setHasSearched(true);
+      try {
+        const photos = await api.getSubjectPhotos(cluster.id, hidePrivate);
+        setResults(photos.map((photo) => ({ photo, score: 1, matchReason: 'subject' })));
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : 'Ошибка загрузки фото персонажа', 'error');
+      } finally {
+        setSearching(false);
+      }
+    },
+    [clearSpecialModes, hidePrivate, onToast]
+  );
+
+  const openSimilarToPhoto = useCallback(
+    async (photo: Photo) => {
+      clearSpecialModes();
+      setQuery('');
+      setAlbumId('');
+      setCamera('');
+      setLens('');
+      setSimilarSourcePhoto(photo);
+      setSearching(true);
+      setHasSearched(true);
+      try {
+        const items = await api.findSimilarPhotos(photo.id, hidePrivate);
+        setResults(items);
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : 'Ошибка поиска похожих фото', 'error');
+      } finally {
+        setSearching(false);
+      }
+    },
+    [clearSpecialModes, hidePrivate, onToast]
+  );
+
+  const runImageFileSearch = useCallback(
+    async (file: File) => {
+      if (!file.type.startsWith('image/')) {
+        onToast('Выберите изображение (JPG, PNG, WebP)', 'error');
+        return;
+      }
+      clearSpecialModes();
+      setQuery('');
+      setAlbumId('');
+      setCamera('');
+      setLens('');
+      const previewUrl = URL.createObjectURL(file);
+      setQueryImagePreview(previewUrl);
+      setQueryImageName(file.name);
+      setSearching(true);
+      setHasSearched(true);
+      try {
+        const items = await api.searchByImage(file, hidePrivate);
+        setResults(items);
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : 'Ошибка поиска по фото', 'error');
+        setResults([]);
+      } finally {
+        setSearching(false);
+      }
+    },
+    [clearSpecialModes, hidePrivate, onToast]
+  );
+
+  // Handle external triggers (e.g., "Похожие" or character chip clicked inside Lightbox)
+  useEffect(() => {
+    if (!externalTrigger) return;
+    if (externalTrigger.kind === 'similar' && externalTrigger.photo) {
+      void openSimilarToPhoto(externalTrigger.photo);
+      onConsumeTrigger();
+      return;
+    }
+    if (externalTrigger.kind === 'subject' && externalTrigger.clusterId) {
+      const targetId = externalTrigger.clusterId;
+      const found = subjects.find((s) => s.id === targetId);
+      if (found) {
+        void openCluster(found);
+        onConsumeTrigger();
+      } else if (!loadingSubjects) {
+        // Cluster might not be in list yet; still open photos directly
+        void openCluster({
+          id: targetId,
+          name: '',
+          isHidden: false,
+          coverCropUrl: '',
+          photoCount: 0,
+          createdAt: '',
+        });
+        onConsumeTrigger();
+      }
+    }
+  }, [externalTrigger, subjects, loadingSubjects, openSimilarToPhoto, openCluster, onConsumeTrigger]);
+
+  // Allow Ctrl+V pasting an image straight into Search page!
+  useEffect(() => {
+    function onPaste(e: ClipboardEvent) {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) {
+            e.preventDefault();
+            void runImageFileSearch(file);
+            return;
+          }
+        }
+      }
+    }
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [runImageFileSearch]);
+
+  async function handleSaveClusterName(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeCluster || busyAction) return;
+    setBusyAction(true);
+    try {
+      const updated = await api.updateSubject(activeCluster.id, { name: renameDraft.trim() });
+      setActiveCluster(updated);
+      setRenaming(false);
+      await loadSubjectsAndStatus();
+      onToast(updated.name ? `Персонаж назван «${updated.name}»` : 'Имя очищено');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Ошибка сохранения', 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleToggleHideCluster() {
+    if (!activeCluster || busyAction) return;
+    setBusyAction(true);
+    try {
+      const updated = await api.updateSubject(activeCluster.id, { isHidden: !activeCluster.isHidden });
+      setActiveCluster(updated);
+      await loadSubjectsAndStatus();
+      onToast(updated.isHidden ? 'Персонаж скрыт' : 'Персонаж снова виден');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Ошибка обновления', 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleDetachPhoto(photoId: string) {
+    if (!activeCluster || busyAction) return;
+    setBusyAction(true);
+    try {
+      await api.detachPhotoFromSubject(activeCluster.id, photoId);
+      setResults((prev) => prev.filter((r) => r.photo.id !== photoId));
+      await loadSubjectsAndStatus();
+      onToast('Фото откреплено от этого персонажа');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Ошибка открепления', 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleMergeInto(target: SubjectCluster) {
+    if (!activeCluster || busyAction) return;
+    const ok = await confirm({
+      title: `Объединить с «${target.name || 'без имени'}»?`,
+      description: 'Все фото текущего персонажа перенесутся в выбранную группу.',
+      confirmLabel: 'Объединить',
+      danger: false,
+    });
+    if (!ok) return;
+    setBusyAction(true);
+    try {
+      await api.mergeSubjects(activeCluster.id, target.id);
+      setMerging(false);
+      await loadSubjectsAndStatus();
+      await openCluster(target);
+      onToast('Группы объединены');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Ошибка объединения', 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleTriggerReindex(full: boolean) {
+    if (full) {
+      const ok = await confirm({
+        title: 'Переиндексировать все фото заново?',
+        description: 'Нейросеть пересчитает поиск и сьюты в фоне. Сайт останется рабочим.',
+        confirmLabel: 'Переиндексировать',
+        danger: false,
+      });
+      if (!ok) return;
+    }
+    setBusyAction(true);
+    try {
+      const res = await api.triggerReindex(full);
+      setStatus(res.status);
+      onToast(res.queued > 0 ? `В очереди на индексацию: ${res.queued}` : 'Все фото уже проиндексированы');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Ошибка запуска индексации', 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleRecluster() {
+    setBusyAction(true);
+    try {
+      const res = await api.reclusterSubjects();
+      await loadSubjectsAndStatus();
+      onToast(`Группы обновлены (${res.clusters})`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Ошибка перегруппировки', 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function openModelsModal() {
+    setModelsModalOpen(true);
+    try {
+      setModelsStatus(await api.getAiModels());
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Не удалось загрузить статус моделей', 'error');
+    }
+  }
+
+  async function handleModelFilePicked(file: File) {
+    const slot = pendingModelSlotRef.current;
+    setUploadingSlot(slot);
+    try {
+      const updated = await api.uploadAiModel(slot, file);
+      setModelsStatus(updated);
+      onToast('Модель установлена и активна. При желании запустите переиндексацию.');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Ошибка установки модели', 'error');
+    } finally {
+      setUploadingSlot(null);
+    }
+  }
+
+  async function handleRemoveModel(slot: CustomModelSlot) {
+    setUploadingSlot(slot);
+    try {
+      const updated = await api.deleteAiModel(slot);
+      setModelsStatus(updated);
+      onToast('Сброшено на встроенную модель');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Ошибка сброса модели', 'error');
+    } finally {
+      setUploadingSlot(null);
+    }
+  }
+
+  function handleResetAll() {
+    searchSeqRef.current += 1;
+    clearSpecialModes();
+    setQuery('');
+    setAlbumId('');
+    setCamera('');
+    setLens('');
+    setResults([]);
+    setSearching(false);
+    setHasSearched(false);
+  }
+
+  const photosList = results.map((r) => r.photo);
+  const showSubjectsHome = !hasSearched && !activeCluster && !similarSourcePhoto && !queryImagePreview;
+  const isIndexingNow = Boolean(status?.isIndexing || (status && status.pendingPhotos > 0 && status.totalPhotos > 0));
+
+  return (
+    <div className="w-full space-y-5 animate-fade-in">
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/avif"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) void runImageFileSearch(f);
+        }}
+      />
+
+      <input
+        ref={modelFileInputRef}
+        type="file"
+        accept=".onnx"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) void handleModelFilePicked(f);
+        }}
+      />
+
+      {/* Top Search Box + Visual Search Dropzone */}
+      <section
+        className="rounded-2xl border p-4 space-y-3 transition-colors"
+        style={{
+          backgroundColor: 'var(--surface)',
+          borderColor: draggingOver ? 'var(--accent)' : 'var(--border)',
+          boxShadow: draggingOver ? '0 0 0 2px var(--accent-soft)' : undefined,
+        }}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDraggingOver(true);
+        }}
+        onDragLeave={() => setDraggingOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDraggingOver(false);
+          const file = e.dataTransfer.files?.[0];
+          if (file) void runImageFileSearch(file);
+        }}
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            clearSpecialModes();
+            void runTextSearch(query);
+          }}
+          className="flex items-center gap-2"
+        >
+          <div className="relative flex-1 min-w-0">
+            <Search
+              className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              style={{ color: query ? 'var(--accent)' : 'var(--muted)' }}
+            />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => {
+                if (activeCluster || similarSourcePhoto || queryImagePreview) {
+                  clearSpecialModes();
+                }
+                setQuery(e.target.value);
+              }}
+              placeholder="Поиск по смыслу, сьюту, месту, камере... или перетащи фото"
+              className="w-full pl-10 pr-9 py-2.5 rounded-xl border text-sm focus:outline-none transition-colors"
+              style={{
+                backgroundColor: 'var(--surface-2)',
+                borderColor: query ? 'var(--accent-border)' : 'var(--border)',
+                color: 'var(--text)',
+              }}
+            />
+            {(query || hasSearched) && (
+              <button
+                type="button"
+                onClick={handleResetAll}
+                aria-label="Сбросить поиск"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg opacity-70 hover:opacity-100 cursor-pointer"
+                style={{ color: 'var(--muted)' }}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          {/* Search by Photo Button ("Найти себя по фото") */}
+          <button
+            type="button"
+            onClick={() => imageInputRef.current?.click()}
+            title="Найти по фото (сьют или лицо)"
+            aria-label="Найти по фото"
+            className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl text-xs font-semibold cursor-pointer transition-opacity hover:opacity-90 shrink-0"
+            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+          >
+            <ScanSearch className="w-4 h-4" />
+            <span className="hidden sm:inline">По фото</span>
+          </button>
+        </form>
+
+        {/* Compact Mode & Facet Filters */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {/* Search Mode Pills */}
+            <div
+              className="inline-flex p-0.5 rounded-xl border text-[11px]"
+              style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+              role="group"
+              aria-label="Режим поиска"
+            >
+              {(
+                [
+                  { id: 'auto', label: 'Умный' },
+                  { id: 'semantic', label: 'По смыслу' },
+                  { id: 'text', label: 'По тексту' },
+                ] as const
+              ).map((m) => {
+                const active = mode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setMode(m.id)}
+                    className="px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
+                    style={
+                      active
+                        ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
+                        : { color: 'var(--text-secondary)' }
+                    }
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {albums.length > 0 && (
+              <select
+                value={albumId}
+                onChange={(e) => {
+                  clearSpecialModes();
+                  setAlbumId(e.target.value);
+                }}
+                aria-label="Фильтр по альбому"
+                className="px-2.5 py-1.5 rounded-xl border text-xs cursor-pointer focus:outline-none"
+                style={{
+                  backgroundColor: albumId ? 'var(--accent-soft)' : 'var(--surface-2)',
+                  borderColor: albumId ? 'var(--accent-border)' : 'var(--border)',
+                  color: albumId ? 'var(--accent)' : 'var(--text-secondary)',
+                }}
+              >
+                <option value="">Все альбомы</option>
+                {albums.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {facets.cameras.length > 0 && (
+              <select
+                value={camera}
+                onChange={(e) => {
+                  clearSpecialModes();
+                  setCamera(e.target.value);
+                }}
+                aria-label="Фильтр по камере"
+                className="px-2.5 py-1.5 rounded-xl border text-xs cursor-pointer focus:outline-none"
+                style={{
+                  backgroundColor: camera ? 'var(--accent-soft)' : 'var(--surface-2)',
+                  borderColor: camera ? 'var(--accent-border)' : 'var(--border)',
+                  color: camera ? 'var(--accent)' : 'var(--text-secondary)',
+                }}
+              >
+                <option value="">Камера</option>
+                {facets.cameras.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {facets.lenses.length > 0 && (
+              <select
+                value={lens}
+                onChange={(e) => {
+                  clearSpecialModes();
+                  setLens(e.target.value);
+                }}
+                aria-label="Фильтр по объективу"
+                className="px-2.5 py-1.5 rounded-xl border text-xs cursor-pointer focus:outline-none max-w-[180px]"
+                style={{
+                  backgroundColor: lens ? 'var(--accent-soft)' : 'var(--surface-2)',
+                  borderColor: lens ? 'var(--accent-border)' : 'var(--border)',
+                  color: lens ? 'var(--accent)' : 'var(--text-secondary)',
+                }}
+              >
+                <option value="">Объектив</option>
+                {facets.lenses.map((l) => (
+                  <option key={l} value={l}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {/* Indexing status & owner actions */}
+          {(isIndexingNow || isOwner) && status && (
+            <div className="flex items-center gap-2 text-[11px]" style={{ color: 'var(--muted)' }}>
+              {isIndexingNow ? (
+                <span className="inline-flex items-center gap-1.5" style={{ color: 'var(--accent)' }}>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>
+                    {status.modelProgress || `Индексация: ${status.indexedPhotos} / ${status.totalPhotos}`}
+                  </span>
+                </span>
+              ) : (
+                <span className="font-mono tabular-nums">
+                  Индекс: {status.indexedPhotos}/{status.totalPhotos}
+                </span>
+              )}
+
+              {isOwner && !isIndexingNow && (
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => void handleRecluster()}
+                    title="Перегруппировать сьюты и лица"
+                    aria-label="Перегруппировать сьюты и лица"
+                    className="w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: 'var(--surface-2)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => void openModelsModal()}
+                    title="Свои ONNX-модели (YOLO11 / Re-ID)"
+                    aria-label="Свои ONNX-модели"
+                    className="w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: 'var(--surface-2)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <Cpu className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => void handleTriggerReindex(status.pendingPhotos === 0)}
+                    title={status.pendingPhotos > 0 ? 'Доиндексировать новые фото' : 'Полная переиндексация'}
+                    aria-label="Индексация"
+                    className="w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: 'var(--surface-2)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Active Visual Query Banner ("Поиск по фото") */}
+      {queryImagePreview && (
+        <div
+          className="rounded-2xl border p-3 flex items-center justify-between gap-3"
+          style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--accent-border)' }}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src={queryImagePreview}
+              alt=""
+              className="w-12 h-12 rounded-xl object-cover border shrink-0"
+              style={{ borderColor: 'var(--border)' }}
+            />
+            <div className="min-w-0">
+              <div className="text-xs font-semibold flex items-center gap-1.5" style={{ color: 'var(--text)' }}>
+                <Camera className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                <span>Поиск по фото</span>
+              </div>
+              <div className="text-[11px] truncate" style={{ color: 'var(--muted)' }}>
+                {searching ? 'Ищу совпадения по сьютам и кадрам...' : `${queryImageName || 'Загруженное фото'} · найдено: ${results.length}`}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleResetAll}
+            aria-label="Закрыть поиск по фото"
+            className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer shrink-0"
+            style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Active Similar Photo Banner */}
+      {similarSourcePhoto && (
+        <div
+          className="rounded-2xl border p-3 flex items-center justify-between gap-3"
+          style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--accent-border)' }}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src={similarSourcePhoto.thumbUrl}
+              alt={similarSourcePhoto.title}
+              className="w-12 h-12 rounded-xl object-cover border shrink-0 cursor-pointer"
+              style={{ borderColor: 'var(--border)' }}
+              onClick={() => onOpenPhoto(similarSourcePhoto)}
+            />
+            <div className="min-w-0">
+              <div className="text-xs font-semibold flex items-center gap-1.5" style={{ color: 'var(--text)' }}>
+                <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                <span>Похожие на «{similarSourcePhoto.title}»</span>
+              </div>
+              <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                {searching ? 'Подбираю похожие кадры...' : `Найдено: ${results.length}`}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleResetAll}
+            aria-label="Сбросить"
+            className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer shrink-0"
+            style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Active Subject Cluster Header + Owner Controls */}
+      {activeCluster && (
+        <div
+          className="rounded-2xl border p-3.5 flex flex-wrap items-center justify-between gap-3"
+          style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--accent-border)' }}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={handleResetAll}
+              aria-label="Назад ко всем персонажам"
+              className="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
+              style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+
+            {activeCluster.coverCropUrl && (
+              <img
+                src={activeCluster.coverCropUrl}
+                alt={activeCluster.name || 'Персонаж'}
+                className="w-12 h-12 rounded-xl object-cover border shrink-0"
+                style={{ borderColor: 'var(--accent-border)' }}
+              />
+            )}
+
+            {renaming ? (
+              <form onSubmit={(e) => void handleSaveClusterName(e)} className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  autoFocus
+                  value={renameDraft}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  placeholder="Имя персонажа или @ник"
+                  className="px-2.5 py-1.5 rounded-xl border text-xs focus:outline-none w-48"
+                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--accent-border)', color: 'var(--text)' }}
+                />
+                <button
+                  type="submit"
+                  disabled={busyAction}
+                  className="w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer"
+                  style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                >
+                  <Check className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRenaming(false)}
+                  className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
+                  style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </form>
+            ) : (
+              <div className="min-w-0">
+                <div className="text-sm font-semibold truncate" style={{ color: 'var(--text)' }}>
+                  {activeCluster.name || 'Без имени'}
+                </div>
+                <div className="text-xs font-mono" style={{ color: 'var(--muted)' }}>
+                  {results.length} фото
+                </div>
+              </div>
+            )}
+          </div>
+
+          {isOwner && !renaming && (
+            <div className="flex items-center gap-1.5 relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setRenameDraft(activeCluster.name);
+                  setRenaming(true);
+                  setMerging(false);
+                }}
+                title="Переименовать"
+                aria-label="Переименовать персонажа"
+                className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
+                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
+              >
+                <Pencil className="w-3.5 h-3.5" />
+              </button>
+
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !merging;
+                    setMerging(next);
+                    setDetachMode(false);
+                    if (next && activeCluster) {
+                      setMergeCandidates(subjects.filter((s) => s.id !== activeCluster.id));
+                      api
+                        .getSimilarSubjects(activeCluster.id, {
+                          hidePrivate,
+                          includeHidden: isOwner && showHiddenSubjects,
+                        })
+                        .then((ranked) => setMergeCandidates(ranked))
+                        .catch(() => undefined);
+                    }
+                  }}
+                  title="Объединить с другим персонажем"
+                  aria-label="Объединить"
+                  className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
+                  style={{
+                    backgroundColor: merging ? 'var(--accent-soft)' : 'var(--surface-2)',
+                    borderColor: merging ? 'var(--accent-border)' : 'var(--border)',
+                    color: merging ? 'var(--accent)' : 'var(--text-secondary)',
+                  }}
+                >
+                  <GitMerge className="w-3.5 h-3.5" />
+                </button>
+
+                {merging && (
+                  <div
+                    className="absolute right-0 mt-2 w-64 max-h-72 overflow-y-auto rounded-2xl border p-2 shadow-2xl z-30 space-y-1"
+                    style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+                  >
+                    <div className="px-2 py-1 text-[11px] font-medium" style={{ color: 'var(--muted)' }}>
+                      Похожие группы (объединить с):
+                    </div>
+                    {mergeCandidates.map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => void handleMergeInto(s)}
+                        className="w-full flex items-center gap-2 p-1.5 rounded-xl text-left text-xs cursor-pointer transition-colors"
+                        style={{ color: 'var(--text)' }}
+                        onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--surface-2)')}
+                        onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                      >
+                        <img src={s.coverCropUrl} alt="" className="w-7 h-7 rounded-lg object-cover shrink-0" />
+                        <span className="truncate flex-1">{s.name || 'Без имени'}</span>
+                        {typeof s.similarity === 'number' && s.similarity > 0.2 && (
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md" style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}>
+                            {Math.round(s.similarity * 100)}%
+                          </span>
+                        )}
+                        <span className="text-[11px] font-mono" style={{ color: 'var(--muted)' }}>
+                          {s.photoCount}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setDetachMode((v) => !v);
+                  setMerging(false);
+                }}
+                title={detachMode ? 'Выйти из режима открепления' : 'Убрать лишние фото из этой группы'}
+                aria-label="Убрать лишние фото"
+                className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
+                style={{
+                  backgroundColor: detachMode ? 'var(--accent-soft)' : 'var(--surface-2)',
+                  borderColor: detachMode ? 'var(--accent-border)' : 'var(--border)',
+                  color: detachMode ? 'var(--accent)' : 'var(--text-secondary)',
+                }}
+              >
+                <Scissors className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleToggleHideCluster()}
+                title={activeCluster.isHidden ? 'Показать в списке' : 'Скрыть из списка'}
+                aria-label={activeCluster.isHidden ? 'Показать' : 'Скрыть'}
+                className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
+                style={{
+                  backgroundColor: activeCluster.isHidden ? 'var(--private-bg)' : 'var(--surface-2)',
+                  borderColor: activeCluster.isHidden ? 'var(--private-border)' : 'var(--border)',
+                  color: activeCluster.isHidden ? 'var(--private-text)' : 'var(--text-secondary)',
+                }}
+              >
+                {activeCluster.isHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Default Search Home: "Сьюты и люди" Clusters Showcase */}
+      {showSubjectsHome && (() => {
+        const primarySubjects = subjects.filter((s) => s.photoCount >= 2 || Boolean(s.name) || s.isHidden);
+        const singletonCount = subjects.length - primarySubjects.length;
+        const visibleSubjects =
+          showSingletons || primarySubjects.length === 0 ? subjects : primarySubjects;
+
+        return (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="inline-flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--text)' }}>
+              <PawPrint className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+              <span>Сьюты и люди</span>
+              {visibleSubjects.length > 0 && (
+                <span className="text-[11px] font-mono font-normal" style={{ color: 'var(--muted)' }}>
+                  {visibleSubjects.length}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-3">
+              {primarySubjects.length > 0 && singletonCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowSingletons((v) => !v)}
+                  className="text-xs cursor-pointer transition-colors"
+                  style={{ color: showSingletons ? 'var(--accent)' : 'var(--muted)' }}
+                >
+                  {showSingletons ? 'Скрыть одиночные' : `Ещё одиночные (${singletonCount})`}
+                </button>
+              )}
+
+              {isOwner && (
+                <button
+                  type="button"
+                  onClick={() => setShowHiddenSubjects((v) => !v)}
+                  className="text-xs cursor-pointer transition-colors"
+                  style={{ color: showHiddenSubjects ? 'var(--accent)' : 'var(--muted)' }}
+                >
+                  {showHiddenSubjects ? 'Скрыть скрытые' : 'Показать скрытые'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {loadingSubjects ? (
+            <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 gap-3">
+              {Array.from({ length: 8 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="aspect-square rounded-2xl border animate-pulse"
+                  style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+                />
+              ))}
+            </div>
+          ) : visibleSubjects.length === 0 ? (
+            <div
+              className="rounded-2xl border border-dashed py-12 px-6 flex flex-col items-center text-center gap-2.5"
+              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+            >
+              {isIndexingNow ? (
+                <>
+                  <Loader2 className="w-6 h-6 animate-spin" style={{ color: 'var(--accent)' }} />
+                  <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
+                    {status?.modelProgress || `Индексация фото: ${status?.indexedPhotos || 0} / ${status?.totalPhotos || 0}`}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <PawPrint className="w-6 h-6" style={{ color: 'var(--muted)' }} />
+                  <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
+                    Сьюты и лица появятся после индексации
+                  </div>
+                </>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-9 gap-2.5">
+              {visibleSubjects.map((sub) => (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => void openCluster(sub)}
+                  className={`group text-left space-y-1.5 cursor-pointer ${sub.isHidden ? 'opacity-50' : ''}`}
+                >
+                  <div
+                    className="relative aspect-square rounded-2xl overflow-hidden border transition-all"
+                    style={{
+                      backgroundColor: 'var(--surface-2)',
+                      borderColor: 'var(--border)',
+                    }}
+                  >
+                    <img
+                      src={sub.coverCropUrl}
+                      alt={sub.name || 'Персонаж'}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full h-full object-cover block transition-transform duration-300 group-hover:scale-105"
+                    />
+                    <span
+                      className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-medium bg-black/70 text-white"
+                    >
+                      {sub.photoCount}
+                    </span>
+                  </div>
+                  {sub.name && (
+                    <div className="text-xs font-medium truncate px-0.5" style={{ color: 'var(--text)' }}>
+                      {sub.name}
+                    </div>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+        );
+      })()}
+
+      {/* Detach hint banner when owner is cleaning a cluster */}
+      {activeCluster && detachMode && isOwner && (
+        <div
+          className="rounded-xl border px-3.5 py-2 flex items-center justify-between gap-2 text-xs"
+          style={{
+            backgroundColor: 'var(--accent-soft)',
+            borderColor: 'var(--accent-border)',
+            color: 'var(--accent)',
+          }}
+        >
+          <span>Нажмите на любое лишнее фото, чтобы открепить его от этого персонажа</span>
+          <button
+            type="button"
+            onClick={() => setDetachMode(false)}
+            className="font-medium underline cursor-pointer shrink-0"
+          >
+            Готово
+          </button>
+        </div>
+      )}
+
+      {/* Minimal Result Count Header for Text / Semantic / Facet Search */}
+      {hasSearched && !activeCluster && !similarSourcePhoto && !queryImagePreview && (
+        <div className="flex items-center justify-between gap-2 px-1 text-xs" style={{ color: 'var(--muted)' }}>
+          <span>
+            {searching ? 'Ищу...' : `Найдено: ${results.length}`}
+          </span>
+          {!searching && results.length > 0 && query.trim() && (
+            <span className="font-mono text-[11px]">
+              {mode === 'text' ? 'текст' : mode === 'semantic' ? 'по смыслу' : 'умный поиск'}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Search Results Grid */}
+      {(hasSearched || searching) && (
+        <PhotoGrid
+          photos={photosList}
+          loading={searching}
+          isOwner={isOwner}
+          canSelect={!detachMode}
+          showExifOverlay={showExifOverlay}
+          groupMode="flat"
+          selectedIds={selectedIds}
+          selectionMode={detachMode ? false : selectionMode}
+          onOpenPhoto={(photo) => {
+            if (detachMode && activeCluster && isOwner) {
+              void handleDetachPhoto(photo.id);
+            } else {
+              onOpenPhoto(photo);
+            }
+          }}
+          onToggleSelect={onToggleSelect}
+          onToggleSelectGroup={onToggleSelectGroup}
+          onToggleFavorite={onToggleFavorite}
+          emptyTitle="Ничего не найдено"
+          emptySubtitle=""
+        />
+      )}
+
+      {/* Owner Modal: Custom ONNX Models (YOLO11 / Re-ID) */}
+      {modelsModalOpen && isOwner && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+          onClick={() => setModelsModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border p-5 space-y-4 shadow-2xl"
+            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                <Cpu className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+                <span>Локальные ONNX-модели</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModelsModalOpen(false)}
+                aria-label="Закрыть"
+                className="w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer"
+                style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {(modelsStatus?.slots || []).map((s) => {
+                const title =
+                  s.slot === 'yolo'
+                    ? 'Детектор голов (YOLO11)'
+                    : s.slot === 'reid_adapter'
+                      ? 'Re-ID адаптер (1280d)'
+                      : 'MegaDescriptor Re-ID';
+                const isBusy = uploadingSlot === s.slot;
+                return (
+                  <div
+                    key={s.slot}
+                    className="rounded-xl border p-3 flex items-center justify-between gap-3"
+                    style={{
+                      backgroundColor: 'var(--surface-2)',
+                      borderColor: s.active ? 'var(--accent-border)' : 'var(--border)',
+                    }}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold" style={{ color: 'var(--text)' }}>
+                        {title}
+                      </div>
+                      <div className="text-[11px] truncate" style={{ color: s.active ? 'var(--accent)' : 'var(--muted)' }}>
+                        {s.engineLabel}
+                        {s.sizeMB ? ` · ${s.sizeMB} МБ` : ''}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={Boolean(uploadingSlot)}
+                        onClick={() => {
+                          pendingModelSlotRef.current = s.slot;
+                          modelFileInputRef.current?.click();
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border cursor-pointer"
+                        style={{
+                          backgroundColor: 'var(--surface)',
+                          borderColor: 'var(--border)',
+                          color: 'var(--text)',
+                        }}
+                      >
+                        {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                        <span>.onnx</span>
+                      </button>
+                      {s.active && (
+                        <button
+                          type="button"
+                          disabled={Boolean(uploadingSlot)}
+                          onClick={() => void handleRemoveModel(s.slot)}
+                          title="Сбросить на встроенную модель"
+                          aria-label="Сбросить"
+                          className="w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer"
+                          style={{
+                            backgroundColor: 'var(--surface)',
+                            borderColor: 'var(--border)',
+                            color: 'var(--muted)',
+                          }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <span className="text-[11px] font-mono" style={{ color: 'var(--muted)' }}>
+                data/models/custom/
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setModelsModalOpen(false);
+                  void handleTriggerReindex(true);
+                }}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+              >
+                Переиндексировать с новыми моделями
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

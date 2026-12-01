@@ -1,0 +1,33 @@
+# Stage 1: Build client & server
+FROM node:24-slim AS builder
+
+WORKDIR /app
+
+COPY package.json package-lock.json* ./
+RUN npm ci
+
+COPY . .
+RUN npm run build
+
+# Stage 2: Minimal production runtime (Debian glibc + libgomp1 for onnxruntime-node & sharp)
+FROM node:24-slim AS runner
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends libgomp1 ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+ENV NODE_ENV=production
+ENV PORT=3001
+ENV DATA_DIR=/app/data
+
+COPY package.json package-lock.json* ./
+RUN npm ci --omit=dev
+
+COPY --from=builder /app/dist ./dist
+
+RUN mkdir -p /app/data/uploads/originals /app/data/uploads/medium /app/data/uploads/thumbs /app/data/uploads/crops /app/data/models/custom
+
+EXPOSE 3001
+
+CMD ["node", "dist/server/server/index.js"]

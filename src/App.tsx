@@ -1,0 +1,1862 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  CalendarDays,
+  CalendarRange,
+  CheckSquare,
+  Download,
+  Link2Off,
+  Lock,
+  Moon,
+  Share2,
+  Sun,
+} from 'lucide-react';
+import { api } from './api';
+import { Header, type AboutSubTab, type MainTab } from './components/Header';
+import { Sidebar, type GallerySection } from './components/Sidebar';
+import { PhotoGrid, type GroupMode } from './components/PhotoGrid';
+import { SelectionBar } from './components/SelectionBar';
+import { AlbumsView } from './components/AlbumsView';
+import { SharesView } from './components/SharesView';
+import { ShareModal, type ShareTarget } from './components/ShareModal';
+import { MapView } from './components/MapView';
+import { SearchView, type SearchTrigger } from './components/SearchView';
+import { Lightbox } from './components/Lightbox';
+import { AboutPage } from './components/AboutPage';
+import { AboutEditorModal, type AboutEditorTab } from './components/AboutEditorModal';
+import { FursuitProfileView } from './components/FursuitProfileView';
+import { EventsView } from './components/EventsView';
+import { PhotosWithMeView } from './components/PhotosWithMeView';
+import { GuestPhotoSubmitModal } from './components/GuestPhotoSubmitModal';
+import { UploadModal, type UploadStartPayload } from './components/UploadModal';
+import { UploadProgressWidget, type UploadJobState } from './components/UploadProgressWidget';
+import { HiddenAuthModal } from './components/HiddenAuthModal';
+import { ToastStack, type ToastMessage } from './components/Toast';
+import type {
+  AboutProfile,
+  Album,
+  AuthStatus,
+  EventItem,
+  GalleryCounts,
+  Photo,
+  PhotoWithMe,
+  SharedCollection,
+  ShareSummary,
+} from '../shared/types';
+
+const FALLBACK_ABOUT: AboutProfile = {
+  siteName: 'фыр',
+  displayName: 'Фыр Фыр',
+  tagline: 'Личный фотоархив',
+  bio: '',
+  avatarUrl: null,
+  telegramHandle: '@dverka13',
+  discordTag: 'fyrfyr_tag',
+  gear: [],
+  fursuiter: {
+    characterName: 'Фыр Фыр',
+    species: '',
+    suitType: '',
+    maker: '',
+    makerUrl: '',
+    refSheetUrl: null,
+    suitPhotos: [],
+    allowedRules: ['Обнимашки', 'Фото со мной', 'Дай пять'],
+    forbiddenRules: ['Тянуть за хвост и уши', 'Подходить со спины', 'Вспышка в глаза'],
+    talksInSuit: 'quiet',
+    note: '',
+  },
+};
+
+interface ParsedRoute {
+  tab: MainTab;
+  aboutSubTab: AboutSubTab;
+  section: GallerySection;
+  isRoot: boolean;
+  albumId: string | null;
+  photoId: string | null;
+  shareToken: string | null;
+  shareColToken: string | null;
+}
+
+function parsePathname(pathname: string): ParsedRoute {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  const base: ParsedRoute = {
+    tab: 'gallery',
+    aboutSubTab: 'overview',
+    section: 'all',
+    isRoot: false,
+    albumId: null,
+    photoId: null,
+    shareToken: null,
+    shareColToken: null,
+  };
+  if (clean === '/') {
+    return { ...base, isRoot: true };
+  }
+  if (clean === '/photos') {
+    return { ...base, section: 'all' };
+  }
+  if (clean === '/about') {
+    return { ...base, tab: 'about', aboutSubTab: 'overview' };
+  }
+  if (clean === '/about/fursuit') {
+    return { ...base, tab: 'about', aboutSubTab: 'fursuit' };
+  }
+  if (clean === '/about/photos') {
+    return { ...base, tab: 'about', aboutSubTab: 'photos' };
+  }
+  if (clean === '/about/events') {
+    return { ...base, tab: 'about', aboutSubTab: 'events' };
+  }
+  if (clean === '/favorites') {
+    return { ...base, section: 'favorites' };
+  }
+  if (clean === '/albums') {
+    return { ...base, section: 'albums' };
+  }
+  if (clean.startsWith('/albums/')) {
+    const id = decodeURIComponent(clean.slice('/albums/'.length));
+    return { ...base, section: 'albums', albumId: id || null };
+  }
+  if (clean === '/map') {
+    return { ...base, section: 'map' };
+  }
+  if (clean === '/search') {
+    return { ...base, section: 'search' };
+  }
+  if (clean === '/private') {
+    return { ...base, section: 'private' };
+  }
+  if (clean === '/shares') {
+    return { ...base, section: 'shares' };
+  }
+  if (clean.startsWith('/photo/')) {
+    const id = decodeURIComponent(clean.slice('/photo/'.length));
+    return { ...base, photoId: id || null };
+  }
+  if (clean.startsWith('/s/')) {
+    const token = decodeURIComponent(clean.slice('/s/'.length));
+    return { ...base, shareToken: token || null };
+  }
+  if (clean.startsWith('/share/')) {
+    const rest = clean.slice('/share/'.length);
+    if (rest.endsWith('/about/fursuit')) {
+      const token = decodeURIComponent(rest.slice(0, -'/about/fursuit'.length));
+      return { ...base, tab: 'about', aboutSubTab: 'fursuit', shareColToken: token || null };
+    }
+    if (rest.endsWith('/about/photos')) {
+      const token = decodeURIComponent(rest.slice(0, -'/about/photos'.length));
+      return { ...base, tab: 'about', aboutSubTab: 'photos', shareColToken: token || null };
+    }
+    if (rest.endsWith('/about/events')) {
+      const token = decodeURIComponent(rest.slice(0, -'/about/events'.length));
+      return { ...base, tab: 'about', aboutSubTab: 'events', shareColToken: token || null };
+    }
+    if (rest.endsWith('/about')) {
+      const token = decodeURIComponent(rest.slice(0, -'/about'.length));
+      return { ...base, tab: 'about', aboutSubTab: 'overview', shareColToken: token || null };
+    }
+    const token = decodeURIComponent(rest);
+    return { ...base, shareColToken: token || null };
+  }
+  return base;
+}
+
+function sectionToPath(section: GallerySection): string {
+  if (section === 'favorites') return '/favorites';
+  if (section === 'albums') return '/albums';
+  if (section === 'map') return '/map';
+  if (section === 'search') return '/search';
+  if (section === 'private') return '/private';
+  if (section === 'shares') return '/shares';
+  return '/photos';
+}
+
+export default function App() {
+  const [pathname, setPathname] = useState<string>(() => window.location.pathname || '/');
+  const route = useMemo(() => parsePathname(pathname), [pathname]);
+
+  // Remember last non-photo path so "Назад" from a photo returns cleanly to the list/album/map
+  const returnPathRef = useRef<string>('/');
+
+  const navigate = useCallback((nextPath: string, replace = false) => {
+    const normalized = nextPath || '/';
+    if (!normalized.startsWith('/photo/') && !normalized.startsWith('/s/')) {
+      returnPathRef.current = normalized;
+    }
+    if (window.location.pathname !== normalized) {
+      if (replace) window.history.replaceState(null, '', normalized);
+      else window.history.pushState(null, '', normalized);
+    }
+    setPathname(normalized);
+  }, []);
+
+  useEffect(() => {
+    if (!pathname.startsWith('/photo/') && !pathname.startsWith('/s/')) {
+      returnPathRef.current = pathname;
+    }
+  }, [pathname]);
+
+  useEffect(() => {
+    function onPopState() {
+      setPathname(window.location.pathname || '/');
+    }
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const [searchTrigger, setSearchTrigger] = useState<SearchTrigger | null>(null);
+  const [searchActivePhotos, setSearchActivePhotos] = useState<Photo[]>([]);
+  const [groupMode, setGroupMode] = useState<GroupMode>('day');
+
+  // Selection state for batch actions (owner)
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [batchBusy, setBatchBusy] = useState(false);
+  const lastSelectedIdRef = useRef<string | null>(null);
+
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    const saved = localStorage.getItem('fyr_theme');
+    return saved === 'light' ? 'light' : 'dark';
+  });
+  const [showExifOverlay, setShowExifOverlay] = useState<boolean>(() => {
+    return localStorage.getItem('fyr_exif_overlay') === '1';
+  });
+
+  const [auth, setAuth] = useState<AuthStatus>({
+    isOwner: false,
+    telegramConfigured: false,
+    devAuthEnabled: false,
+    ownerName: 'Фыр Фыр',
+  });
+  const [authLoaded, setAuthLoaded] = useState(false);
+  const [hidePrivate, setHidePrivate] = useState(false);
+
+  const [about, setAbout] = useState<AboutProfile>(FALLBACK_ABOUT);
+  const [counts, setCounts] = useState<GalleryCounts>({ all: 0, favorites: 0, albums: 0, map: 0 });
+  const [photos, setPhotos] = useState<Photo[]>([]);
+  const [albums, setAlbums] = useState<Album[]>([]);
+  const [shares, setShares] = useState<ShareSummary[]>([]);
+  const [events, setEvents] = useState<EventItem[]>([]);
+  const [withMePhotos, setWithMePhotos] = useState<PhotoWithMe[]>([]);
+  const [pendingWithMePhotos, setPendingWithMePhotos] = useState<PhotoWithMe[]>([]);
+  const [selectedWithMeEventId, setSelectedWithMeEventId] = useState('');
+  const [loadingEvents, setLoadingEvents] = useState(false);
+  const [loadingWithMe, setLoadingWithMe] = useState(false);
+  const [submitWithMeOpen, setSubmitWithMeOpen] = useState(false);
+  const [submitWithMeInitialFiles, setSubmitWithMeInitialFiles] = useState<File[]>([]);
+  const [aboutEditorOpen, setAboutEditorOpen] = useState(false);
+  const [aboutEditorTab, setAboutEditorTab] = useState<AboutEditorTab>('profile');
+  const [loadingPhotos, setLoadingPhotos] = useState(true);
+  const [loadingAlbums, setLoadingAlbums] = useState(false);
+  const [loadingShares, setLoadingShares] = useState(false);
+
+  // Direct/shared photo fetched when opening /photo/:id or /s/:token directly
+  const [directPhoto, setDirectPhoto] = useState<Photo | null>(null);
+  // Shared album / selection fetched on /share/:token
+  const [sharedCollection, setSharedCollection] = useState<SharedCollection | null>(null);
+  const [loadingSharedCol, setLoadingSharedCol] = useState(false);
+  const [sharedColLightboxId, setSharedColLightboxId] = useState<string | null>(null);
+  const [sharePassword, setSharePassword] = useState('');
+  const [sharePasswordError, setSharePasswordError] = useState('');
+  const [unlockingShare, setUnlockingShare] = useState(false);
+
+  const [shareModalTarget, setShareModalTarget] = useState<ShareTarget | null>(null);
+
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadJob, setUploadJob] = useState<UploadJobState | null>(null);
+  const uploadDismissTimer = useRef<number | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const pushToast = useCallback((text: string, tone: 'neutral' | 'error' = 'neutral') => {
+    const id = `${Date.now()}-${Math.random()}`;
+    setToasts((prev) => [...prev, { id, text, tone }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3200);
+  }, []);
+
+  const effectiveSection: GallerySection =
+    route.tab === 'gallery' && route.isRoot && !auth.isOwner ? 'albums' : route.section;
+
+  const activeAlbum = useMemo(
+    () => (route.albumId ? albums.find((a) => a.id === route.albumId) || null : null),
+    [route.albumId, albums]
+  );
+
+  // Clear selection when route changes
+  useEffect(() => {
+    setSelectedIds(new Set());
+    setSelectionMode(false);
+    lastSelectedIdRef.current = null;
+  }, [route.tab, effectiveSection, route.albumId]);
+
+  // Redirect guests away from /private or /shares once auth is known
+  useEffect(() => {
+    if (authLoaded && !auth.isOwner && (route.section === 'private' || route.section === 'shares')) {
+      navigate('/', true);
+    }
+  }, [authLoaded, auth.isOwner, route.section, navigate]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    localStorage.setItem('fyr_theme', theme);
+  }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem('fyr_exif_overlay', showExifOverlay ? '1' : '0');
+  }, [showExifOverlay]);
+
+  useEffect(() => {
+    if (route.tab === 'about') {
+      if (route.aboutSubTab === 'fursuit') document.title = `${about.siteName} — персонаж`;
+      else if (route.aboutSubTab === 'photos') document.title = `${about.siteName} — фото со мной`;
+      else if (route.aboutSubTab === 'events') document.title = `${about.siteName} — ивенты`;
+      else document.title = `${about.siteName} — обо мне`;
+    } else if (effectiveSection === 'favorites') document.title = `${about.siteName} — избранное`;
+    else if (effectiveSection === 'albums') document.title = `${about.siteName} — альбомы`;
+    else if (effectiveSection === 'map') document.title = `${about.siteName} — карта`;
+    else if (effectiveSection === 'search') document.title = `${about.siteName} — поиск`;
+    else if (effectiveSection === 'private') document.title = `${about.siteName} — приватные`;
+    else document.title = `${about.siteName} — фотогалерея`;
+  }, [about.siteName, route.tab, route.aboutSubTab, effectiveSection]);
+
+  // Secret keyboard shortcut Alt+Shift+L (free in Edge/Chrome/Firefox, works on RU & EN layouts)
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyL') {
+        e.preventDefault();
+        if (!auth.isOwner) setAuthModalOpen(true);
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [auth.isOwner]);
+
+  const loadBootstrap = useCallback(async () => {
+    try {
+      const [authData, aboutData] = await Promise.all([api.getAuthStatus(), api.getAbout()]);
+      setAuth(authData);
+      setAbout(aboutData);
+    } catch {
+      pushToast('Не удалось подключиться к серверу', 'error');
+    } finally {
+      setAuthLoaded(true);
+    }
+  }, [pushToast]);
+
+  const loadCountsAndAlbums = useCallback(async () => {
+    setLoadingAlbums(true);
+    try {
+      const [c, a] = await Promise.all([api.getCounts(hidePrivate), api.getAlbums(hidePrivate)]);
+      setCounts(c);
+      setAlbums(a);
+    } finally {
+      setLoadingAlbums(false);
+    }
+  }, [hidePrivate]);
+
+  const loadPhotos = useCallback(async () => {
+    setLoadingPhotos(true);
+    try {
+      const data = await api.getPhotos({
+        section: route.albumId
+          ? 'all'
+          : effectiveSection === 'albums' || effectiveSection === 'search'
+            ? 'all'
+            : effectiveSection,
+        albumId: route.albumId || undefined,
+        hidePrivate,
+        sort: 'newest',
+      });
+      setPhotos(data);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Ошибка загрузки галереи', 'error');
+    } finally {
+      setLoadingPhotos(false);
+    }
+  }, [effectiveSection, route.albumId, hidePrivate, pushToast]);
+
+  const loadShares = useCallback(async () => {
+    if (!auth.isOwner) {
+      setShares([]);
+      return;
+    }
+    setLoadingShares(true);
+    try {
+      setShares(await api.listShares());
+    } finally {
+      setLoadingShares(false);
+    }
+  }, [auth.isOwner]);
+
+  const loadEvents = useCallback(async () => {
+    setLoadingEvents(true);
+    try {
+      setEvents(await api.getEvents());
+    } finally {
+      setLoadingEvents(false);
+    }
+  }, []);
+
+  const loadWithMe = useCallback(async () => {
+    setLoadingWithMe(true);
+    try {
+      const approved = await api.getWithMePhotos({
+        status: 'approved',
+        eventId: selectedWithMeEventId || undefined,
+      });
+      setWithMePhotos(approved);
+      if (auth.isOwner) {
+        const pending = await api.getWithMePhotos({ status: 'pending' });
+        setPendingWithMePhotos(pending);
+      } else {
+        setPendingWithMePhotos([]);
+      }
+    } finally {
+      setLoadingWithMe(false);
+    }
+  }, [auth.isOwner, selectedWithMeEventId]);
+
+  useEffect(() => {
+    void loadBootstrap();
+  }, [loadBootstrap]);
+
+  useEffect(() => {
+    void loadCountsAndAlbums();
+  }, [loadCountsAndAlbums, auth.isOwner]);
+
+  useEffect(() => {
+    if (route.tab === 'about') {
+      void loadEvents();
+      void loadWithMe();
+    }
+  }, [route.tab, loadEvents, loadWithMe]);
+
+  useEffect(() => {
+    if (route.tab === 'gallery' && route.section === 'shares' && auth.isOwner) {
+      void loadShares();
+    }
+  }, [route.tab, route.section, auth.isOwner, loadShares]);
+
+  useEffect(() => {
+    if (
+      route.tab === 'gallery' &&
+      !route.shareColToken &&
+      effectiveSection !== 'shares' &&
+      effectiveSection !== 'search' &&
+      (effectiveSection !== 'albums' || route.albumId)
+    ) {
+      void loadPhotos();
+    }
+  }, [route.tab, effectiveSection, route.albumId, route.shareColToken, loadPhotos, auth.isOwner]);
+
+  // Fetch shared album or multi-photo collection on /share/:token
+  useEffect(() => {
+    if (!route.shareColToken) {
+      setSharedCollection(null);
+      setSharedColLightboxId(null);
+      setSharePassword('');
+      setSharePasswordError('');
+      return;
+    }
+    let cancelled = false;
+    setLoadingSharedCol(true);
+    setSharePassword('');
+    setSharePasswordError('');
+    api
+      .getSharedCollection(route.shareColToken)
+      .then((data) => {
+        if (!cancelled) {
+          setSharedCollection(data);
+          if (!data.requiresPassword && data.kind === 'photo' && data.photos.length === 1 && route.tab === 'gallery') {
+            setSharedColLightboxId(data.photos[0].id);
+          }
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setSharedCollection(null);
+          pushToast(err instanceof Error ? err.message : 'Ссылка недействительна', 'error');
+          navigate('/', true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingSharedCol(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [route.shareColToken, navigate, pushToast]);
+
+  // Fetch single photo when opening /photo/:id or /s/:token directly
+  useEffect(() => {
+    let cancelled = false;
+    if (route.shareToken) {
+      api
+        .getSharedPhoto(route.shareToken)
+        .then((p) => {
+          if (!cancelled) setDirectPhoto(p);
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setDirectPhoto(null);
+            pushToast(err instanceof Error ? err.message : 'Ссылка недействительна', 'error');
+            navigate('/', true);
+          }
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (route.photoId) {
+      const inList =
+        searchActivePhotos.find((p) => p.id === route.photoId) ||
+        photos.find((p) => p.id === route.photoId);
+      if (inList) {
+        setDirectPhoto(inList);
+        return;
+      }
+      api
+        .getPhoto(route.photoId)
+        .then((p) => {
+          if (!cancelled) setDirectPhoto(p);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setDirectPhoto(null);
+            pushToast('Фотография не найдена или недоступна', 'error');
+            navigate('/', true);
+          }
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setDirectPhoto(null);
+  }, [route.photoId, route.shareToken, photos, navigate, pushToast]);
+
+  const currentLightboxPhoto = useMemo(() => {
+    if (route.shareColToken && route.tab === 'gallery' && sharedColLightboxId && sharedCollection) {
+      return sharedCollection.photos.find((p) => p.id === sharedColLightboxId) || null;
+    }
+    if (route.shareToken) return directPhoto;
+    if (route.photoId) {
+      return (
+        searchActivePhotos.find((p) => p.id === route.photoId) ||
+        photos.find((p) => p.id === route.photoId) ||
+        directPhoto
+      );
+    }
+    return null;
+  }, [route.photoId, route.shareToken, route.shareColToken, sharedColLightboxId, sharedCollection, searchActivePhotos, photos, directPhoto]);
+
+  function handleSelectSection(next: GallerySection) {
+    navigate(sectionToPath(next));
+  }
+
+  function handleOpenPhoto(photo: Photo) {
+    navigate(`/photo/${photo.id}`);
+  }
+
+  function handleCloseLightbox() {
+    navigate(returnPathRef.current || '/');
+  }
+
+  const activePhotoList = useMemo(() => {
+    if (route.shareColToken) return sharedCollection?.photos || [];
+    if (effectiveSection === 'search') return searchActivePhotos;
+    return photos;
+  }, [route.shareColToken, sharedCollection, effectiveSection, searchActivePhotos, photos]);
+
+  function handleToggleSelect(photo: Photo, shiftKey: boolean) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (shiftKey && lastSelectedIdRef.current) {
+        const idxA = activePhotoList.findIndex((p) => p.id === lastSelectedIdRef.current);
+        const idxB = activePhotoList.findIndex((p) => p.id === photo.id);
+        if (idxA >= 0 && idxB >= 0) {
+          const [start, end] = idxA < idxB ? [idxA, idxB] : [idxB, idxA];
+          for (let i = start; i <= end; i++) {
+            next.add(activePhotoList[i].id);
+          }
+          return next;
+        }
+      }
+      if (next.has(photo.id)) next.delete(photo.id);
+      else next.add(photo.id);
+      return next;
+    });
+    lastSelectedIdRef.current = photo.id;
+  }
+
+  function handleToggleSelectGroup(groupPhotos: Photo[]) {
+    if (groupPhotos.length === 0) return;
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      const allSelected = groupPhotos.every((p) => next.has(p.id));
+      if (allSelected) {
+        for (const p of groupPhotos) next.delete(p.id);
+      } else {
+        for (const p of groupPhotos) next.add(p.id);
+      }
+      return next;
+    });
+  }
+
+  const selectedPhotos = useMemo(
+    () => activePhotoList.filter((p) => selectedIds.has(p.id)),
+    [activePhotoList, selectedIds]
+  );
+
+  function handleDownloadList(list: Photo[]) {
+    if (list.length === 0) return;
+    if (list.length > 1) {
+      pushToast(`Скачивание: ${list.length}`);
+    }
+    list.forEach((p, i) => {
+      window.setTimeout(() => {
+        const a = document.createElement('a');
+        a.href = p.originalUrl;
+        a.download = `${p.title}.jpg`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }, i * 240);
+    });
+  }
+
+  async function handleBatchAction(payload: {
+    action: 'delete' | 'favorite' | 'private' | 'album' | 'place';
+    value?: boolean;
+    albumId?: string | null;
+    place?: string;
+    lat?: number | null;
+    lng?: number | null;
+  }) {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    setBatchBusy(true);
+    try {
+      const res = await api.batchPhotos({ ids, ...payload });
+      setSelectedIds(new Set());
+      setSelectionMode(false);
+      await Promise.all([loadCountsAndAlbums(), loadPhotos()]);
+
+      if (payload.action === 'delete') pushToast(`Удалено фотографий: ${res.affected}`);
+      else if (payload.action === 'favorite')
+        pushToast(payload.value ? `Добавлено в избранное: ${res.affected}` : `Убрано из избранного: ${res.affected}`);
+      else if (payload.action === 'private')
+        pushToast(payload.value ? `Переведено в приватные: ${res.affected}` : `Сделано публичными: ${res.affected}`);
+      else if (payload.action === 'album') pushToast(`Обновлён альбом для ${res.affected} фото`);
+      else if (payload.action === 'place') pushToast(`Обновлено место для ${res.affected} фото`);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Ошибка массового действия', 'error');
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
+  async function handleShareSelected() {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    if (auth.isOwner) {
+      setShareModalTarget({
+        kind: ids.length === 1 ? 'photo' : 'collection',
+        photoIds: ids,
+        label: ids.length === 1 ? 'Выбранное фото' : `Выбрано фото: ${ids.length}`,
+      });
+      return;
+    }
+    setBatchBusy(true);
+    try {
+      const res = await api.createCollectionShare(ids);
+      const fullUrl = `${window.location.origin}${res.path}`;
+      try {
+        await navigator.clipboard.writeText(fullUrl);
+        pushToast('Ссылка на подборку скопирована');
+      } catch {
+        pushToast(`Ссылка: ${fullUrl}`);
+      }
+      setSelectedIds(new Set());
+      setSelectionMode(false);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Не удалось создать ссылку', 'error');
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
+  async function handleShareAlbum(album: Album) {
+    if (auth.isOwner) {
+      setShareModalTarget({
+        kind: 'album',
+        albumId: album.id,
+        label: `Альбом «${album.name}»`,
+      });
+      return;
+    }
+    try {
+      const fullUrl = `${window.location.origin}/albums/${album.id}`;
+      await navigator.clipboard.writeText(fullUrl);
+      pushToast('Ссылка на альбом скопирована');
+    } catch {
+      pushToast('Не удалось скопировать ссылку', 'error');
+    }
+  }
+
+  async function handleUnlockShare(e: React.FormEvent) {
+    e.preventDefault();
+    if (!route.shareColToken || !sharePassword.trim() || unlockingShare) return;
+    setUnlockingShare(true);
+    setSharePasswordError('');
+    try {
+      const data = await api.unlockSharedCollection(route.shareColToken, sharePassword);
+      setSharedCollection(data);
+      setSharePassword('');
+      if (data.kind === 'photo' && data.photos.length === 1) {
+        setSharedColLightboxId(data.photos[0].id);
+      }
+    } catch (err) {
+      setSharePasswordError(err instanceof Error ? err.message : 'Неверный пароль');
+    } finally {
+      setUnlockingShare(false);
+    }
+  }
+
+  async function handleDeleteShare(share: ShareSummary) {
+    await api.deleteShare(share.token);
+    setShares((prev) => prev.filter((s) => s.token !== share.token));
+    await loadCountsAndAlbums();
+    pushToast('Ссылка удалена');
+  }
+
+  async function handleRevokeAlbumShare(album: Album) {
+    try {
+      await api.revokeAlbumShare(album.id);
+      setAlbums((prev) => prev.map((a) => (a.id === album.id ? { ...a, shareToken: null } : a)));
+      pushToast('Ссылка на альбом отозвана');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Не удалось отозвать ссылку', 'error');
+    }
+  }
+
+  async function handleAuthenticated() {
+    setAuthModalOpen(false);
+    setHidePrivate(false);
+    await loadBootstrap();
+    await loadCountsAndAlbums();
+    await loadPhotos();
+    if (route.tab === 'about') {
+      await Promise.all([loadEvents(), loadWithMe()]);
+    }
+    pushToast('Вход владельца выполнен');
+  }
+
+  async function handleLogout() {
+    await api.logout();
+    setAuth((prev) => ({ ...prev, isOwner: false }));
+    setHidePrivate(false);
+    setSelectedIds(new Set());
+    setSelectionMode(false);
+    if (route.section === 'private' || activeAlbum?.isPrivate || route.photoId) {
+      navigate('/', true);
+    }
+    await loadCountsAndAlbums();
+    await loadPhotos();
+    pushToast('Вы вышли из режима владельца');
+  }
+
+  async function handleToggleFavorite(photo: Photo) {
+    if (!auth.isOwner) return;
+    try {
+      const updated = await api.updatePhoto(photo.id, { isFavorite: !photo.isFavorite });
+      setPhotos((prev) => {
+        const mapped = prev.map((p) => (p.id === updated.id ? updated : p));
+        if (route.section === 'favorites' && !updated.isFavorite) {
+          return mapped.filter((p) => p.id !== updated.id);
+        }
+        return mapped;
+      });
+      void loadCountsAndAlbums();
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Ошибка обновления', 'error');
+    }
+  }
+
+  async function handleUpdatePhoto(
+    id: string,
+    patch: Partial<{
+      title: string;
+      description: string;
+      albumId: string | null;
+      place: string;
+      isFavorite: boolean;
+      isPrivate: boolean;
+      lat: number | null;
+      lng: number | null;
+    }>
+  ) {
+    const updated = await api.updatePhoto(id, patch);
+    setPhotos((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    if (directPhoto?.id === updated.id) setDirectPhoto(updated);
+    await loadCountsAndAlbums();
+    pushToast('Изменения сохранены');
+  }
+
+  async function handleSharePhoto(photo: Photo) {
+    if (auth.isOwner && !route.shareColToken && !route.shareToken) {
+      setShareModalTarget({
+        kind: 'photo',
+        photoIds: [photo.id],
+        label: photo.title,
+      });
+      return;
+    }
+    try {
+      const fullUrl = route.shareColToken
+        ? window.location.href
+        : `${window.location.origin}/photo/${photo.id}`;
+      await navigator.clipboard.writeText(fullUrl);
+      pushToast('Ссылка скопирована');
+    } catch {
+      pushToast('Не удалось скопировать ссылку', 'error');
+    }
+  }
+
+  async function handleRevokeShare(photo: Photo) {
+    try {
+      await api.revokeShareLink(photo.id);
+      setPhotos((prev) => prev.map((p) => (p.id === photo.id ? { ...p, shareToken: null } : p)));
+      if (directPhoto?.id === photo.id) setDirectPhoto({ ...directPhoto, shareToken: null });
+      pushToast('Секретная ссылка отозвана');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Не удалось отозвать ссылку', 'error');
+    }
+  }
+
+  async function handleCopyPhoto(photo: Photo) {
+    try {
+      const img = new window.Image();
+      img.crossOrigin = 'anonymous';
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error('load failed'));
+        img.src = photo.mediumUrl;
+      });
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('no canvas');
+      ctx.drawImage(img, 0, 0);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+      if (blob && 'ClipboardItem' in window && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        pushToast('Фотография скопирована в буфер обмена');
+        return;
+      }
+      throw new Error('clipboard image unsupported');
+    } catch {
+      try {
+        await navigator.clipboard.writeText(`${window.location.origin}/photo/${photo.id}`);
+        pushToast('Ссылка на фото скопирована в буфер обмена');
+      } catch {
+        pushToast('Не удалось скопировать фото', 'error');
+      }
+    }
+  }
+
+  async function handleDeletePhoto(id: string) {
+    await api.deletePhoto(id);
+    setPhotos((prev) => prev.filter((p) => p.id !== id));
+    await loadCountsAndAlbums();
+    pushToast('Фотография удалена');
+  }
+
+  function handleStartUpload(payload: UploadStartPayload) {
+    if (uploadDismissTimer.current) {
+      window.clearTimeout(uploadDismissTimer.current);
+      uploadDismissTimer.current = null;
+    }
+
+    const total = payload.files.length;
+    setUploadJob({
+      active: true,
+      total,
+      done: 0,
+      failed: 0,
+      currentFile: payload.files[0]?.name || '',
+      finished: false,
+    });
+
+    void (async () => {
+      let nextIdx = 0;
+      let done = 0;
+      let failed = 0;
+      const concurrency = Math.min(2, total);
+      const isSingle = total === 1;
+
+      async function worker() {
+        while (nextIdx < total) {
+          const file = payload.files[nextIdx++];
+          setUploadJob((prev) => (prev ? { ...prev, currentFile: file.name } : prev));
+          try {
+            const fd = new FormData();
+            fd.append('files', file);
+            if (payload.albumId) fd.append('albumId', payload.albumId);
+            if (payload.place) fd.append('place', payload.place);
+            if (isSingle && payload.title) fd.append('title', payload.title);
+            if (payload.lat !== null && payload.lng !== null) {
+              fd.append('lat', String(payload.lat));
+              fd.append('lng', String(payload.lng));
+            }
+            fd.append('isPrivate', String(payload.isPrivate));
+            fd.append('isFavorite', String(payload.isFavorite));
+
+            await api.uploadPhotos(fd);
+            done += 1;
+            setUploadJob((prev) => (prev ? { ...prev, done } : prev));
+            // Refresh gallery progressively every 4 photos for large batches
+            if (done % 4 === 0) {
+              void loadCountsAndAlbums();
+              void loadPhotos();
+            }
+          } catch {
+            failed += 1;
+            setUploadJob((prev) => (prev ? { ...prev, failed } : prev));
+          }
+        }
+      }
+
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+      setUploadJob({
+        active: false,
+        total,
+        done,
+        failed,
+        currentFile: '',
+        finished: true,
+      });
+
+      if (done > 0) {
+        await Promise.all([loadCountsAndAlbums(), loadPhotos()]);
+      }
+
+      if (failed === 0) {
+        uploadDismissTimer.current = window.setTimeout(() => {
+          setUploadJob((prev) => (prev?.finished ? null : prev));
+        }, 4000);
+      }
+    })();
+  }
+
+  async function handleCreateAlbum(payload: { name: string; description: string; isPrivate: boolean }): Promise<Album> {
+    const created = await api.createAlbum(payload);
+    await loadCountsAndAlbums();
+    pushToast(`Альбом «${payload.name}» создан`);
+    return created;
+  }
+
+  async function handleUpdateAlbum(
+    id: string,
+    payload: { name: string; description: string; isPrivate: boolean }
+  ) {
+    await api.updateAlbum(id, payload);
+    await loadCountsAndAlbums();
+    pushToast('Альбом обновлён');
+  }
+
+  async function handleSetAlbumCover(albumId: string, photoId: string) {
+    await api.updateAlbum(albumId, { coverPhotoId: photoId });
+    await loadCountsAndAlbums();
+    pushToast('Обложка альбома обновлена');
+  }
+
+  async function handleDeleteAlbum(album: Album) {
+    await api.deleteAlbum(album.id);
+    if (route.albumId === album.id) navigate('/albums');
+    await Promise.all([loadCountsAndAlbums(), loadPhotos()]);
+    pushToast(`Альбом «${album.name}» удалён`);
+  }
+
+  async function handleSaveAbout(next: AboutProfile) {
+    const saved = await api.saveAbout(next);
+    setAbout(saved);
+    pushToast('Страница «Обо мне» обновлена');
+  }
+
+  async function handleUploadAvatar(file: File) {
+    const saved = await api.uploadAvatar(file);
+    setAbout(saved);
+    pushToast('Аватар обновлён');
+  }
+
+  async function handleDeleteAvatar() {
+    const saved = await api.deleteAvatar();
+    setAbout(saved);
+    pushToast('Аватар удалён');
+  }
+
+  async function handleUploadRefSheet(file: File) {
+    const saved = await api.uploadRefSheet(file);
+    setAbout(saved);
+    pushToast('Референс обновлён');
+  }
+
+  async function handleDeleteRefSheet() {
+    const saved = await api.deleteRefSheet();
+    setAbout(saved);
+    pushToast('Референс удалён');
+  }
+
+  async function handleCreateEvent(payload: {
+    title: string;
+    location: string;
+    startDate: string;
+    endDate: string | null;
+    statusNote: string;
+    url: string;
+  }) {
+    await api.createEvent(payload);
+    await loadEvents();
+    pushToast(`Ивент «${payload.title}» добавлен`);
+  }
+
+  async function handleUpdateEvent(
+    id: string,
+    payload: {
+      title: string;
+      location: string;
+      startDate: string;
+      endDate: string | null;
+      statusNote: string;
+      url: string;
+    }
+  ) {
+    await api.updateEvent(id, payload);
+    await loadEvents();
+    pushToast('Ивент обновлён');
+  }
+
+  async function handleDeleteEvent(ev: EventItem) {
+    await api.deleteEvent(ev.id);
+    if (selectedWithMeEventId === ev.id) setSelectedWithMeEventId('');
+    await Promise.all([loadEvents(), loadWithMe()]);
+    pushToast(`Ивент «${ev.title}» удалён`);
+  }
+
+  async function handleWithMeSubmitted(count: number, wasAutoApproved: boolean) {
+    await Promise.all([loadWithMe(), loadEvents(), loadCountsAndAlbums()]);
+    if (wasAutoApproved) {
+      pushToast(`Добавлено фото: ${count}`);
+    } else {
+      pushToast(`Отправлено на проверку (${count} фото)`);
+    }
+  }
+
+  async function handleApproveWithMeOne(id: string) {
+    await api.approveWithMePhoto(id);
+    await Promise.all([loadWithMe(), loadEvents(), loadCountsAndAlbums()]);
+    pushToast('Фото опубликовано');
+  }
+
+  async function handleApproveWithMeBatch(batchId: string) {
+    const res = await api.approveWithMeBatch(batchId);
+    await Promise.all([loadWithMe(), loadEvents(), loadCountsAndAlbums()]);
+    pushToast(`Опубликовано фото: ${res.count}`);
+  }
+
+  async function handleRejectWithMeBatch(batchId: string) {
+    const res = await api.rejectWithMeBatch(batchId);
+    await Promise.all([loadWithMe(), loadEvents(), loadCountsAndAlbums()]);
+    pushToast(`Отклонено фото: ${res.count}`);
+  }
+
+  async function handleDeleteWithMeOne(id: string) {
+    await api.deleteWithMePhoto(id);
+    await Promise.all([loadWithMe(), loadEvents(), loadCountsAndAlbums()]);
+    pushToast('Фото удалено');
+  }
+
+  async function handleUpdateWithMeOne(
+    id: string,
+    patch: Partial<{
+      photographer: string;
+      photographerLink: string;
+      eventId: string | null;
+      caption: string;
+      takenAt: string | null;
+    }>
+  ): Promise<PhotoWithMe> {
+    const updated = await api.updateWithMePhoto(id, patch);
+    await Promise.all([loadWithMe(), loadEvents()]);
+    pushToast('Информация обновлена');
+    return updated;
+  }
+
+  const galleryHeader = useMemo(() => {
+    if (activeAlbum) {
+      return {
+        title: activeAlbum.name,
+        subtitle: activeAlbum.description || '',
+      };
+    }
+    if (route.section === 'favorites') {
+      return { title: 'Избранное', subtitle: '' };
+    }
+    if (route.section === 'private') {
+      return { title: 'Приватные', subtitle: '' };
+    }
+    return { title: 'Все фотографии', subtitle: '' };
+  }, [activeAlbum, route.section]);
+
+  const isIsolatedSharePage = Boolean(route.shareColToken || route.shareToken);
+
+  function handleDownloadAllShared() {
+    if (!sharedCollection || !sharedCollection.allowDownload || sharedCollection.photos.length === 0) return;
+    const list = sharedCollection.photos;
+    if (list.length > 1) {
+      pushToast(`Скачивание фото: ${list.length}`);
+    }
+    list.forEach((p, i) => {
+      window.setTimeout(() => {
+        const a = document.createElement('a');
+        a.href = p.originalUrl;
+        a.download = `${p.title}.jpg`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }, i * 260);
+    });
+  }
+
+  function openAboutEditor(initialTab: AboutEditorTab = 'profile') {
+    setAboutEditorTab(initialTab);
+    setAboutEditorOpen(true);
+  }
+
+  function renderAboutContent(isShareContext: boolean) {
+    const sharePrefix = isShareContext && route.shareColToken ? `/share/${encodeURIComponent(route.shareColToken)}` : '';
+    const effectiveOwner = auth.isOwner && !isShareContext;
+    if (route.aboutSubTab === 'fursuit') {
+      return (
+        <FursuitProfileView
+          profile={about}
+          photosWithMe={withMePhotos}
+          isOwner={effectiveOwner}
+          onBack={() => navigate(`${sharePrefix}/about`)}
+          onOpenEditor={(t) => openAboutEditor(t)}
+          onOpenAboutPhotos={() => {
+            setSelectedWithMeEventId('');
+            navigate(`${sharePrefix}/about/photos`);
+          }}
+          onOpenSubmitWithMe={() => setSubmitWithMeOpen(true)}
+          onCopySuccess={(msg) => pushToast(msg)}
+        />
+      );
+    }
+    if (route.aboutSubTab === 'events') {
+      return (
+        <EventsView
+          events={events}
+          loading={loadingEvents}
+          isOwner={effectiveOwner}
+          onCreateEvent={handleCreateEvent}
+          onUpdateEvent={handleUpdateEvent}
+          onDeleteEvent={handleDeleteEvent}
+          onOpenEventPhotos={(eventId) => {
+            setSelectedWithMeEventId(eventId);
+            navigate(`${sharePrefix}/about/photos`);
+          }}
+        />
+      );
+    }
+    if (route.aboutSubTab === 'photos') {
+      return (
+        <PhotosWithMeView
+          photos={withMePhotos}
+          pendingPhotos={effectiveOwner ? pendingWithMePhotos : []}
+          events={events}
+          selectedEventId={selectedWithMeEventId}
+          onSelectEventId={setSelectedWithMeEventId}
+          loading={loadingWithMe}
+          isOwner={effectiveOwner}
+          onBack={() => navigate(`${sharePrefix}/about`)}
+          onOpenSubmit={(droppedFiles?: File[]) => {
+            if (droppedFiles && droppedFiles.length > 0) {
+              setSubmitWithMeInitialFiles(droppedFiles);
+            }
+            setSubmitWithMeOpen(true);
+          }}
+          onCopySuccess={(msg) => pushToast(msg)}
+          onApproveOne={handleApproveWithMeOne}
+          onApproveBatch={handleApproveWithMeBatch}
+          onRejectBatch={handleRejectWithMeBatch}
+          onUpdateOne={handleUpdateWithMeOne}
+          onDeleteOne={handleDeleteWithMeOne}
+        />
+      );
+    }
+    return (
+      <AboutPage
+        profile={about}
+        events={events}
+        photosWithMe={withMePhotos}
+        isOwner={effectiveOwner}
+        onOpenEditor={(t) => openAboutEditor(t)}
+        onUploadAvatar={handleUploadAvatar}
+        onOpenFursuitPage={() => navigate(`${sharePrefix}/about/fursuit`)}
+        onOpenAboutPhotos={() => {
+          setSelectedWithMeEventId('');
+          navigate(`${sharePrefix}/about/photos`);
+        }}
+        onOpenAboutEvents={() => navigate(`${sharePrefix}/about/events`)}
+        onOpenSubmitWithMe={() => setSubmitWithMeOpen(true)}
+        onCopySuccess={(msg) => pushToast(msg)}
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col" style={{ backgroundColor: 'var(--bg)', color: 'var(--text)' }}>
+      {!isIsolatedSharePage && (
+        <Header
+          siteName={about.siteName}
+          ownerName={about.displayName}
+          avatarUrl={about.avatarUrl}
+          activeTab={route.tab}
+          aboutSubTab={route.aboutSubTab}
+          pendingWithMeCount={counts.pendingWithMe || pendingWithMePhotos.length}
+          onNavigatePath={(p) => navigate(p)}
+          isOwner={auth.isOwner}
+          hidePrivate={hidePrivate}
+          onToggleHidePrivate={() => setHidePrivate((v) => !v)}
+          onOpenUpload={() => setUploadOpen(true)}
+          onOpenHiddenAuth={() => setAuthModalOpen(true)}
+          onLogout={() => void handleLogout()}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          showExifOverlay={showExifOverlay}
+          onToggleExifOverlay={() => setShowExifOverlay((v) => !v)}
+        />
+      )}
+
+      {route.shareColToken ? (
+        <div className="flex-1 flex flex-col min-h-0">
+          {/* Compact pill header for shared link: stays scoped to this share + About */}
+          <div className="px-3 md:px-4 pt-3 sticky top-0 z-40">
+            <header
+              className="h-12 px-4 rounded-full border flex items-center justify-between backdrop-blur-md"
+              style={{
+                backgroundColor: 'var(--header-bg)',
+                borderColor: 'var(--border)',
+              }}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <a
+                  href={`/share/${encodeURIComponent(route.shareColToken)}`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate(`/share/${encodeURIComponent(route.shareColToken!)}`);
+                  }}
+                  className="text-sm font-semibold tracking-tight select-none shrink-0"
+                  style={{ color: 'var(--text)' }}
+                >
+                  {about.siteName}
+                </a>
+
+                <nav className="flex items-center gap-1 overflow-x-auto no-scrollbar" aria-label="Навигация">
+                  <a
+                    href={`/share/${encodeURIComponent(route.shareColToken)}`}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigate(`/share/${encodeURIComponent(route.shareColToken!)}`);
+                    }}
+                    className="px-3 py-1 rounded-full text-xs transition-colors cursor-pointer shrink-0"
+                    style={
+                      route.tab === 'gallery'
+                        ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)', fontWeight: 500 }
+                        : { color: 'var(--text-secondary)' }
+                    }
+                  >
+                    Галерея
+                  </a>
+                  <a
+                    href={`/share/${encodeURIComponent(route.shareColToken)}/about`}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigate(`/share/${encodeURIComponent(route.shareColToken!)}/about`);
+                    }}
+                    className="px-3 py-1 rounded-full text-xs transition-colors cursor-pointer shrink-0"
+                    style={
+                      route.tab === 'about'
+                        ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)', fontWeight: 500 }
+                        : { color: 'var(--text-secondary)' }
+                    }
+                  >
+                    Обо мне
+                  </a>
+
+                  {route.tab === 'about' && (
+                    <div
+                      className="hidden sm:flex items-center gap-0.5 pl-2 ml-1 border-l"
+                      style={{ borderColor: 'var(--border-strong)' }}
+                    >
+                      {(
+                        [
+                          { id: 'overview', label: 'Обзор', suffix: '/about' },
+                          { id: 'fursuit', label: 'Персонаж', suffix: '/about/fursuit' },
+                          { id: 'photos', label: 'Фото со мной', suffix: '/about/photos' },
+                          { id: 'events', label: 'Ивенты', suffix: '/about/events' },
+                        ] as Array<{ id: AboutSubTab; label: string; suffix: string }>
+                      ).map((item) => {
+                        const active = route.aboutSubTab === item.id;
+                        const href = `/share/${encodeURIComponent(route.shareColToken!)}${item.suffix}`;
+                        return (
+                          <a
+                            key={item.id}
+                            href={href}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              navigate(href);
+                            }}
+                            className="px-2.5 py-1 rounded-full text-xs transition-colors cursor-pointer shrink-0"
+                            style={
+                              active
+                                ? {
+                                    backgroundColor: 'var(--surface-2)',
+                                    color: 'var(--text)',
+                                    fontWeight: 500,
+                                  }
+                                : { color: 'var(--muted)' }
+                            }
+                          >
+                            {item.label}
+                          </a>
+                        );
+                      })}
+                    </div>
+                  )}
+                </nav>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {route.tab === 'gallery' &&
+                  sharedCollection &&
+                  !sharedCollection.requiresPassword &&
+                  sharedCollection.allowDownload &&
+                  sharedCollection.photos.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleDownloadAllShared}
+                      title="Скачать"
+                      aria-label="Скачать все фото"
+                      className="w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer"
+                      style={{ color: 'var(--text-secondary)' }}
+                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--surface-2)')}
+                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                    >
+                      <Download className="w-4 h-4" />
+                    </button>
+                  )}
+
+                <button
+                  type="button"
+                  onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+                  title="Сменить тему"
+                  aria-label="Сменить тему"
+                  className="w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer"
+                  style={{ color: 'var(--text-secondary)' }}
+                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--surface-2)')}
+                  onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                >
+                  {theme === 'dark' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+                </button>
+              </div>
+            </header>
+
+            {route.tab === 'about' && (
+              <div className="sm:hidden flex items-center gap-1 pt-2 px-1 overflow-x-auto no-scrollbar">
+                {(
+                  [
+                    { id: 'overview', label: 'Обзор', suffix: '/about' },
+                    { id: 'fursuit', label: 'Персонаж', suffix: '/about/fursuit' },
+                    { id: 'photos', label: 'Фото со мной', suffix: '/about/photos' },
+                    { id: 'events', label: 'Ивенты', suffix: '/about/events' },
+                  ] as Array<{ id: AboutSubTab; label: string; suffix: string }>
+                ).map((item) => {
+                  const active = route.aboutSubTab === item.id;
+                  const href = `/share/${encodeURIComponent(route.shareColToken!)}${item.suffix}`;
+                  return (
+                    <a
+                      key={item.id}
+                      href={href}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate(href);
+                      }}
+                      className="px-2.5 py-1 rounded-full text-xs border transition-colors cursor-pointer shrink-0"
+                      style={
+                        active
+                          ? {
+                              backgroundColor: 'var(--accent)',
+                              borderColor: 'var(--accent)',
+                              color: 'var(--accent-fg)',
+                              fontWeight: 500,
+                            }
+                          : {
+                              backgroundColor: 'var(--surface)',
+                              borderColor: 'var(--border)',
+                              color: 'var(--text-secondary)',
+                            }
+                      }
+                    >
+                      {item.label}
+                    </a>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {route.tab === 'about' ? (
+            <main className="flex-1 pb-12">{renderAboutContent(true)}</main>
+          ) : (
+            <main className="flex-1 w-full px-3 md:px-4 py-3 space-y-3">
+              {sharedCollection && !sharedCollection.requiresPassword && sharedCollection.description && (
+                <p className="text-sm px-1" style={{ color: 'var(--text-secondary)' }}>
+                  {sharedCollection.description}
+                </p>
+              )}
+
+              {sharedCollection?.requiresPassword ? (
+                <form
+                  onSubmit={(e) => void handleUnlockShare(e)}
+                  className="max-w-sm mx-auto mt-12 rounded-2xl border p-6 space-y-4"
+                  style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Lock className="w-5 h-5" style={{ color: 'var(--accent)' }} />
+                    <div className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                      Доступ по паролю
+                    </div>
+                  </div>
+                  {sharedCollection.description && (
+                    <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                      {sharedCollection.description}
+                    </p>
+                  )}
+                  <input
+                    type="password"
+                    autoFocus
+                    value={sharePassword}
+                    onChange={(e) => setSharePassword(e.target.value)}
+                    placeholder="Пароль"
+                    className="w-full px-3 py-2.5 rounded-xl border text-xs focus:outline-none"
+                    style={{
+                      backgroundColor: 'var(--surface-2)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--text)',
+                    }}
+                  />
+                  {sharePasswordError && (
+                    <div className="text-xs" style={{ color: 'var(--private-text)' }}>
+                      {sharePasswordError}
+                    </div>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={unlockingShare || !sharePassword.trim()}
+                    className="w-full py-2.5 rounded-full text-xs font-semibold cursor-pointer disabled:opacity-45"
+                    style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                  >
+                    {unlockingShare ? 'Проверяю...' : 'Открыть'}
+                  </button>
+                </form>
+              ) : (
+                <PhotoGrid
+                  photos={sharedCollection?.photos || []}
+                  loading={loadingSharedCol}
+                  isOwner={false}
+                  canSelect={sharedCollection?.allowDownload !== false}
+                  showExifOverlay={showExifOverlay && sharedCollection?.showMetadata !== false}
+                  groupMode="flat"
+                  selectedIds={selectedIds}
+                  selectionMode={selectionMode}
+                  onOpenPhoto={(p) => setSharedColLightboxId(p.id)}
+                  onToggleSelect={handleToggleSelect}
+                  onToggleFavorite={() => undefined}
+                  emptyTitle="Фотографий нет"
+                  emptySubtitle=""
+                />
+              )}
+            </main>
+          )}
+        </div>
+      ) : route.tab === 'about' ? (
+        <main className="flex-1 pb-12">{renderAboutContent(false)}</main>
+      ) : (
+        <div className="flex-1 flex min-w-0">
+          <Sidebar
+            section={effectiveSection}
+            onSelectSection={handleSelectSection}
+            counts={counts}
+            isOwner={auth.isOwner}
+          />
+
+          <main className="flex-1 min-w-0 px-3 md:px-5 py-3 pb-28 md:pb-16">
+            {effectiveSection === 'shares' && auth.isOwner ? (
+              <SharesView
+                shares={shares}
+                loading={loadingShares}
+                onCopyLink={(token) => {
+                  const full = `${window.location.origin}/share/${token}`;
+                  void navigator.clipboard.writeText(full).then(() => pushToast('Ссылка скопирована'));
+                }}
+                onOpenLink={(token) => navigate(`/share/${token}`)}
+                onDeleteShare={handleDeleteShare}
+              />
+            ) : effectiveSection === 'search' ? (
+              <SearchView
+                albums={albums}
+                isOwner={auth.isOwner}
+                hidePrivate={hidePrivate}
+                showExifOverlay={showExifOverlay}
+                selectedIds={selectedIds}
+                selectionMode={selectionMode}
+                externalTrigger={searchTrigger}
+                onConsumeTrigger={() => setSearchTrigger(null)}
+                onActivePhotosChange={setSearchActivePhotos}
+                onOpenPhoto={handleOpenPhoto}
+                onToggleSelect={handleToggleSelect}
+                onToggleSelectGroup={handleToggleSelectGroup}
+                onToggleFavorite={(p) => void handleToggleFavorite(p)}
+                onToast={pushToast}
+              />
+            ) : effectiveSection === 'albums' && !route.albumId ? (
+              <AlbumsView
+                albums={albums}
+                loading={loadingAlbums}
+                isOwner={auth.isOwner}
+                onOpenAlbum={(album) => navigate(`/albums/${album.id}`)}
+                onShareAlbum={handleShareAlbum}
+                onCreateAlbum={handleCreateAlbum}
+                onUpdateAlbum={handleUpdateAlbum}
+                onDeleteAlbum={handleDeleteAlbum}
+              />
+            ) : effectiveSection === 'map' && !route.albumId ? (
+              <MapView
+                photos={photos}
+                theme={theme}
+                onOpenPhoto={handleOpenPhoto}
+              />
+            ) : (
+              <div className="space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {route.albumId && (
+                      <button
+                        type="button"
+                        onClick={() => navigate('/albums')}
+                        className="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: 'var(--surface)',
+                          borderColor: 'var(--border)',
+                          color: 'var(--text)',
+                        }}
+                        aria-label="Назад к альбомам"
+                      >
+                        <ArrowLeft className="w-4 h-4" />
+                      </button>
+                    )}
+                    <div className="min-w-0">
+                      <h1 className="text-base font-semibold truncate" style={{ color: 'var(--text)' }}>
+                        {galleryHeader.title}
+                      </h1>
+                      {galleryHeader.subtitle && (
+                        <p className="text-xs mt-0.5 truncate" style={{ color: 'var(--muted)' }}>
+                          {galleryHeader.subtitle}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Toolbar: compact icon-only controls */}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {activeAlbum && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleShareAlbum(activeAlbum)}
+                          title="Поделиться альбомом"
+                          aria-label="Поделиться альбомом"
+                          className="w-8 h-8 rounded-xl border flex items-center justify-center transition-colors cursor-pointer"
+                          style={{
+                            backgroundColor: 'var(--surface)',
+                            borderColor: 'var(--border)',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          <Share2 className="w-3.5 h-3.5" />
+                        </button>
+                        {auth.isOwner && activeAlbum.isPrivate && activeAlbum.shareToken && (
+                          <button
+                            type="button"
+                            onClick={() => void handleRevokeAlbumShare(activeAlbum)}
+                            title="Отозвать ссылку на альбом"
+                            aria-label="Отозвать ссылку на альбом"
+                            className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
+                            style={{
+                              backgroundColor: 'var(--surface)',
+                              borderColor: 'var(--border)',
+                              color: 'var(--muted)',
+                            }}
+                          >
+                            <Link2Off className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </>
+                    )}
+
+                    {photos.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (selectionMode || selectedIds.size > 0) {
+                            setSelectionMode(false);
+                            setSelectedIds(new Set());
+                          } else {
+                            setSelectionMode(true);
+                          }
+                        }}
+                        title={selectionMode || selectedIds.size > 0 ? 'Завершить выбор' : 'Выбрать фото'}
+                        aria-label={selectionMode || selectedIds.size > 0 ? 'Завершить выбор' : 'Выбрать фото'}
+                        aria-pressed={selectionMode || selectedIds.size > 0}
+                        className="w-8 h-8 rounded-xl border flex items-center justify-center transition-colors cursor-pointer"
+                        style={
+                          selectionMode || selectedIds.size > 0
+                            ? {
+                                backgroundColor: 'var(--accent)',
+                                borderColor: 'var(--accent)',
+                                color: 'var(--accent-fg)',
+                              }
+                            : {
+                                backgroundColor: 'var(--surface)',
+                                borderColor: 'var(--border)',
+                                color: 'var(--text-secondary)',
+                              }
+                        }
+                      >
+                        <CheckSquare className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
+                    {/* Icon-only Grouping Control: По дням | По месяцам */}
+                    <div
+                      className="inline-flex p-0.5 rounded-xl border"
+                      style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+                      role="group"
+                      aria-label="Группировка фотографий"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setGroupMode('day')}
+                        title="По дням"
+                        aria-label="По дням"
+                        aria-pressed={groupMode === 'day'}
+                        className="w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer"
+                        style={
+                          groupMode === 'day'
+                            ? {
+                                backgroundColor: 'var(--accent-soft)',
+                                color: 'var(--text)',
+                              }
+                            : { color: 'var(--muted)' }
+                        }
+                      >
+                        <CalendarDays className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setGroupMode('month')}
+                        title="По месяцам"
+                        aria-label="По месяцам"
+                        aria-pressed={groupMode === 'month'}
+                        className="w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer"
+                        style={
+                          groupMode === 'month'
+                            ? {
+                                backgroundColor: 'var(--accent-soft)',
+                                color: 'var(--text)',
+                              }
+                            : { color: 'var(--muted)' }
+                        }
+                      >
+                        <CalendarRange className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <PhotoGrid
+                  photos={photos}
+                  loading={loadingPhotos}
+                  isOwner={auth.isOwner}
+                  showExifOverlay={showExifOverlay}
+                  groupMode={groupMode}
+                  selectedIds={selectedIds}
+                  selectionMode={selectionMode}
+                  onOpenPhoto={handleOpenPhoto}
+                  onToggleSelect={handleToggleSelect}
+                  onToggleSelectGroup={handleToggleSelectGroup}
+                  onToggleFavorite={(p) => void handleToggleFavorite(p)}
+                  emptyTitle={
+                    route.section === 'private' && hidePrivate
+                      ? 'Личные фото скрыты'
+                      : 'Фотографий пока нет'
+                  }
+                  emptySubtitle=""
+                />
+              </div>
+            )}
+          </main>
+        </div>
+      )}
+
+      {route.tab === 'gallery' && (
+        <SelectionBar
+          selectedPhotos={selectedPhotos}
+          totalCount={activePhotoList.length}
+          albums={albums}
+          theme={theme}
+          isOwner={auth.isOwner && !route.shareColToken}
+          canShare={!route.shareColToken}
+          allowDownload={route.shareColToken ? sharedCollection?.allowDownload !== false : true}
+          busy={batchBusy}
+          onSelectAll={() => setSelectedIds(new Set(activePhotoList.map((p) => p.id)))}
+          onClear={() => {
+            setSelectedIds(new Set());
+            setSelectionMode(false);
+          }}
+          onDownloadSelected={() => handleDownloadList(selectedPhotos)}
+          onShareSelected={handleShareSelected}
+          onCreateAlbum={handleCreateAlbum}
+          onBatchAction={handleBatchAction}
+        />
+      )}
+
+      <Lightbox
+        photos={route.shareColToken ? sharedCollection?.photos || [] : route.shareToken ? [] : activePhotoList}
+        currentPhoto={currentLightboxPhoto}
+        albums={albums}
+        theme={theme}
+        isOwner={auth.isOwner && !route.shareToken && !route.shareColToken}
+        allowDownload={route.shareColToken ? sharedCollection?.allowDownload !== false : true}
+        allowMetadata={route.shareColToken ? sharedCollection?.showMetadata !== false : true}
+        onFindSimilar={
+          !route.shareColToken && !route.shareToken
+            ? (p) => {
+                setSearchTrigger({ kind: 'similar', photo: p, ts: Date.now() });
+                navigate('/search');
+              }
+            : undefined
+        }
+        onOpenSubject={
+          !route.shareColToken && !route.shareToken
+            ? (clusterId) => {
+                setSearchTrigger({ kind: 'subject', clusterId, ts: Date.now() });
+                navigate('/search');
+              }
+            : undefined
+        }
+        onClose={() => {
+          if (route.shareColToken) {
+            setSharedColLightboxId(null);
+            if (sharedCollection?.kind === 'photo') navigate('/');
+          } else {
+            handleCloseLightbox();
+          }
+        }}
+        onNavigate={(id) => {
+          if (route.shareColToken) setSharedColLightboxId(id);
+          else navigate(`/photo/${id}`, true);
+        }}
+        onSharePhoto={handleSharePhoto}
+        onRevokeShare={handleRevokeShare}
+        onCopyPhoto={handleCopyPhoto}
+        onCreateAlbum={handleCreateAlbum}
+        onUpdatePhoto={handleUpdatePhoto}
+        onSetAlbumCover={handleSetAlbumCover}
+        onDeletePhoto={handleDeletePhoto}
+      />
+
+      <ShareModal
+        target={shareModalTarget}
+        onClose={() => setShareModalTarget(null)}
+        onCreated={() => {
+          void loadCountsAndAlbums();
+          if (route.section === 'shares') void loadShares();
+        }}
+        onCopySuccess={(msg) => pushToast(msg)}
+      />
+
+      <UploadModal
+        open={uploadOpen}
+        albums={albums}
+        theme={theme}
+        defaultAlbumId={route.albumId}
+        onClose={() => setUploadOpen(false)}
+        onCreateAlbum={handleCreateAlbum}
+        onStartUpload={handleStartUpload}
+      />
+
+      <GuestPhotoSubmitModal
+        open={submitWithMeOpen}
+        events={events}
+        isOwner={auth.isOwner}
+        initialFiles={submitWithMeInitialFiles}
+        onConsumeInitialFiles={() => setSubmitWithMeInitialFiles([])}
+        onClose={() => {
+          setSubmitWithMeOpen(false);
+          setSubmitWithMeInitialFiles([]);
+        }}
+        onSubmitted={handleWithMeSubmitted}
+      />
+
+      <AboutEditorModal
+        open={aboutEditorOpen}
+        initialTab={aboutEditorTab}
+        profile={about}
+        onClose={() => setAboutEditorOpen(false)}
+        onSaveProfile={handleSaveAbout}
+        onUploadAvatar={handleUploadAvatar}
+        onDeleteAvatar={handleDeleteAvatar}
+        onUploadRefSheet={handleUploadRefSheet}
+        onDeleteRefSheet={handleDeleteRefSheet}
+      />
+
+      <UploadProgressWidget
+        job={uploadJob}
+        onDismiss={() => setUploadJob(null)}
+      />
+
+      <HiddenAuthModal
+        open={authModalOpen}
+        auth={auth}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={() => void handleAuthenticated()}
+      />
+
+      <ToastStack
+        toasts={toasts}
+        offsetBottom={Boolean(uploadJob)}
+        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+      />
+    </div>
+  );
+}

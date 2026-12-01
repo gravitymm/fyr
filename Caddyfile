@@ -1,0 +1,13 @@
+# Замени your-domain.example на свой реальный домен.
+# Caddy автоматически выпустит и продлит SSL-сертификат Let's Encrypt.
+
+your-domain.example {
+    encode gzip zstd
+
+    # Загрузка тяжёлых фотографий без жёсткого лимита
+    request_body {
+        max_size 2GB
+    }
+
+    reverse_proxy fyr:3001
+}

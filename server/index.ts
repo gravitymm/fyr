@@ -1,0 +1,1317 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import express from 'express';
+import cookieParser from 'cookie-parser';
+import multer from 'multer';
+import { config } from './config.js';
+import {
+  attachAuth,
+  claimApprovedAuthRequest,
+  clearSession,
+  consumeMagicLoginCode,
+  createPushAuthRequest,
+  createSession,
+  getAuthRequest,
+  requireOwner,
+} from './auth.js';
+import {
+  approveWithMeBatch,
+  approveWithMePhoto,
+  createAlbum,
+  createCollectionShare,
+  createEvent,
+  createShareLink,
+  deleteAlbum,
+  deleteEvent,
+  deletePhotoRow,
+  deleteShareLink,
+  deleteWithMePhotoRow,
+  detachPhotoFromSubjectCluster,
+  ensureAlbumShareToken,
+  ensurePhotoShareToken,
+  getAboutProfile,
+  getCounts,
+  getDetectionForAccess,
+  getPhotoById,
+  getPhotoByShareToken,
+  getPhotoCropFilenames,
+  getPhotoRowForAccess,
+  getSearchFacets,
+  getShareRow,
+  getSharedCollection,
+  getWithMeBatchRows,
+  getWithMeRowForAccess,
+  isShareExpired,
+  listAlbums,
+  listEvents,
+  listPhotoDetections,
+  listPhotos,
+  listPhotosByCluster,
+  listShares,
+  listSimilarSubjectClusters,
+  listSubjectClusters,
+  listWithMePhotos,
+  mergeSubjectClusters,
+  rejectWithMeBatchRows,
+  revokeAlbumShareToken,
+  revokePhotoShareToken,
+  saveAboutProfile,
+  updateAlbum,
+  updateEvent,
+  updatePhoto,
+  updateSubjectCluster,
+  updateWithMePhoto,
+  verifySharePassword,
+} from './db.js';
+import { aiSearch } from './ai.js';
+import {
+  processAndSavePhoto,
+  processAndSaveWithMePhoto,
+  removeAvatarImage,
+  removePhotoFiles,
+  removeRefSheetImage,
+  removeSuitPhotoImage,
+  removeWithMePhotoFiles,
+  resolveMediaFile,
+  resolveWithMeMediaFile,
+  saveAvatarImage,
+  saveRefSheetImage,
+  saveSuitPhotoImage,
+} from './media.js';
+import {
+  sendLoginApprovalRequest,
+  sendWithMeSubmissionNotification,
+  startTelegramBot,
+  stopTelegramBot,
+} from './telegram.js';
+import type { AboutProfile, AuthStatus } from '../shared/types.js';
+
+const app = express();
+app.disable('x-powered-by');
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+app.use(express.json({ limit: '2mb' }));
+app.use(cookieParser());
+app.use(attachAuth);
+
+// Simple in-memory rate limit for auth request spam protection
+const authHits = new Map<string, number[]>();
+function checkAuthRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const windowMs = 60_000;
+  const recent = (authHits.get(ip) || []).filter((ts) => now - ts < windowMs);
+  if (recent.length >= 15) return false;
+  recent.push(now);
+  authHits.set(ip, recent);
+  return true;
+}
+
+const onnxUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, config.tmpDir),
+    filename: (_req, _file, cb) => {
+      cb(null, `${Date.now()}-${Math.random().toString(36).slice(2, 10)}.onnx`);
+    },
+  }),
+  limits: { fileSize: 350 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (!file.originalname.toLowerCase().endsWith('.onnx')) {
+      cb(new Error('Поддерживаются только файлы моделей .onnx'));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, config.tmpDir),
+    filename: (_req, file, cb) => {
+      const ext = path.extname(file.originalname).toLowerCase() || '.img';
+      cb(null, `${Date.now()}-${Math.random().toString(36).slice(2, 10)}${ext}`);
+    },
+  }),
+  fileFilter: (_req, file, cb) => {
+    const ok = /^image\/(jpeg|jpg|png|webp|avif)$/i.test(file.mimetype);
+    if (!ok) {
+      cb(new Error('Поддерживаются только изображения JPEG, PNG, WebP и AVIF'));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
+// ---- Auth Routes ----
+app.get('/api/auth/status', (req, res) => {
+  const about = getAboutProfile();
+  const payload: AuthStatus = {
+    isOwner: req.isOwner,
+    telegramConfigured: config.telegramConfigured,
+    devAuthEnabled: config.devAuthEnabled,
+    ownerName: about.displayName,
+  };
+  res.json(payload);
+});
+
+// Magic link entry from Telegram bot: /auth/tg?code=...
+app.get('/auth/tg', (req, res) => {
+  const code = typeof req.query.code === 'string' ? req.query.code : '';
+  if (!code || !consumeMagicLoginCode(code)) {
+    res.status(400).send('Ссылка для входа недействительна или устарела. Запросите новую команду /login у бота.');
+    return;
+  }
+  createSession(res, req.get('user-agent') || '');
+  res.redirect('/');
+});
+
+// Push login request from hidden modal -> sends inline confirmation to owner's TG bot
+app.post('/api/auth/request', async (req, res) => {
+  if (!checkAuthRateLimit(req.ip || 'local')) {
+    res.status(429).json({ error: 'Слишком много попыток входа. Попробуйте через минуту.' });
+    return;
+  }
+  if (!config.telegramConfigured) {
+    res.status(400).json({ error: 'Telegram-бот ещё не настроен в .env' });
+    return;
+  }
+  const authReq = createPushAuthRequest();
+  const ua = (req.get('user-agent') || '').slice(0, 80);
+  const sent = await sendLoginApprovalRequest(authReq.id, ua);
+  if (!sent) {
+    res.status(502).json({ error: 'Не удалось отправить запрос в Telegram. Проверьте токен бота и TELEGRAM_OWNER_ID.' });
+    return;
+  }
+  res.json({ id: authReq.id, status: authReq.status, expiresAt: authReq.expires_at });
+});
+
+app.get('/api/auth/request/:id', (req, res) => {
+  const authReq = getAuthRequest(req.params.id);
+  if (!authReq) {
+    res.status(404).json({ error: 'Запрос не найден' });
+    return;
+  }
+  res.json({ id: authReq.id, status: authReq.status });
+});
+
+app.post('/api/auth/request/:id/claim', (req, res) => {
+  const ok = claimApprovedAuthRequest(req.params.id);
+  if (!ok) {
+    res.status(403).json({ error: 'Запрос не подтверждён или уже использован' });
+    return;
+  }
+  createSession(res, req.get('user-agent') || '');
+  res.json({ ok: true });
+});
+
+// Local development login fallback (strictly controlled by DEV_AUTH_ENABLED)
+app.post('/api/auth/dev-login', (req, res) => {
+  if (!config.devAuthEnabled) {
+    res.status(403).json({ error: 'Локальный dev-вход отключён' });
+    return;
+  }
+  createSession(res, req.get('user-agent') || '');
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  clearSession(req, res);
+  res.json({ ok: true });
+});
+
+// Signed cookie helper for password-unlocked share links
+const SHARE_UNLOCK_COOKIE = 'fyr_unlocked_shares';
+
+function signShareList(tokens: string[]): string {
+  const payload = Buffer.from(JSON.stringify(tokens), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', config.sessionSecret).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function getUnlockedShareTokens(req: express.Request): Set<string> {
+  const raw = req.cookies?.[SHARE_UNLOCK_COOKIE];
+  if (typeof raw !== 'string') return new Set();
+  const [payload, sig] = raw.split('.');
+  if (!payload || !sig) return new Set();
+  const expected = crypto.createHmac('sha256', config.sessionSecret).update(payload).digest('base64url');
+  if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {
+    return new Set();
+  }
+  try {
+    const arr = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as string[];
+    return new Set(Array.isArray(arr) ? arr : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function addUnlockedShareToken(req: express.Request, res: express.Response, token: string): void {
+  const current = getUnlockedShareTokens(req);
+  current.add(token);
+  res.cookie(SHARE_UNLOCK_COOKIE, signShareList(Array.from(current).slice(-30)), {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: config.isSecureCookie,
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+    path: '/',
+  });
+}
+
+// ---- Avatar & With-Me Media Serving ----
+app.get('/api/media/avatar', (_req, res) => {
+  if (!fs.existsSync(config.avatarPath)) {
+    res.status(404).end();
+    return;
+  }
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.type('image/webp');
+  res.sendFile(path.basename(config.avatarPath), {
+    root: path.dirname(config.avatarPath),
+    dotfiles: 'allow',
+  });
+});
+
+app.get('/api/media/refsheet', (_req, res) => {
+  if (!fs.existsSync(config.refSheetPath)) {
+    res.status(404).end();
+    return;
+  }
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.type('image/webp');
+  res.sendFile(path.basename(config.refSheetPath), {
+    root: path.dirname(config.refSheetPath),
+    dotfiles: 'allow',
+  });
+});
+
+app.get('/api/media/suit-photos/:id', (req, res) => {
+  const safeId = String(req.params.id).replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!safeId) {
+    res.status(404).end();
+    return;
+  }
+  const filePath = path.join(config.suitPhotosDir, `${safeId}.webp`);
+  if (!fs.existsSync(filePath)) {
+    res.status(404).end();
+    return;
+  }
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.type('image/webp');
+  res.sendFile(path.basename(filePath), {
+    root: path.dirname(filePath),
+    dotfiles: 'allow',
+  });
+});
+
+app.get('/api/media/crops/:id', (req, res) => {
+  const det = getDetectionForAccess(String(req.params.id), req.isOwner);
+  if (!det) {
+    res.status(404).end();
+    return;
+  }
+  const filePath = path.join(config.cropsDir, det.cropFilename);
+  if (!fs.existsSync(filePath)) {
+    res.status(404).end();
+    return;
+  }
+  res.setHeader('Cache-Control', req.isOwner ? 'private, max-age=3600' : 'public, max-age=86400');
+  res.type('image/webp');
+  res.sendFile(path.basename(filePath), {
+    root: path.dirname(filePath),
+    dotfiles: 'allow',
+  });
+});
+
+app.get('/api/media/with-me/:variant/:id', (req, res) => {
+  const { variant, id } = req.params;
+  const row = getWithMeRowForAccess(id, req.isOwner);
+  if (!row) {
+    res.status(404).end();
+    return;
+  }
+  const resolved = resolveWithMeMediaFile(variant, row.id, row.filename);
+  if (!resolved || !fs.existsSync(resolved.filePath)) {
+    res.status(404).end();
+    return;
+  }
+  if (row.status === 'pending') {
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+  } else {
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  }
+  if (resolved.contentType) res.type(resolved.contentType);
+  else res.type(row.mime_type);
+  res.sendFile(path.basename(resolved.filePath), {
+    root: path.dirname(resolved.filePath),
+    dotfiles: 'allow',
+  });
+});
+
+// ---- Protected Media Serving ----
+app.get('/api/media/:variant/:id', (req, res) => {
+  const { variant, id } = req.params;
+  const shareToken = typeof req.query.share === 'string' ? req.query.share : undefined;
+  const shareColToken = typeof req.query.shareCol === 'string' ? req.query.shareCol : undefined;
+  const unlocked = shareColToken ? getUnlockedShareTokens(req) : undefined;
+  const row = getPhotoRowForAccess(id, req.isOwner, shareToken, shareColToken, unlocked, variant);
+  if (!row) {
+    res.status(404).end();
+    return;
+  }
+
+  const resolved = resolveMediaFile(variant, row.id, row.filename);
+  if (!resolved || !fs.existsSync(resolved.filePath)) {
+    res.status(404).end();
+    return;
+  }
+
+  const isPrivate = Boolean(row.is_private) || Boolean(row.album_is_private);
+  if (isPrivate) {
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+  } else {
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  }
+
+  if (resolved.contentType) {
+    res.type(resolved.contentType);
+  } else {
+    res.type(row.mime_type);
+  }
+  // Pass filename + root dir so dot-segments in parent paths (e.g. .gemini) never trigger Express 5 dotfile 400
+  res.sendFile(path.basename(resolved.filePath), {
+    root: path.dirname(resolved.filePath),
+    dotfiles: 'allow',
+  });
+});
+
+// ---- Gallery API ----
+app.get('/api/counts', (req, res) => {
+  const includePrivate = req.isOwner && req.query.hidePrivate !== '1';
+  res.json(getCounts(req.isOwner, includePrivate));
+});
+
+app.get('/api/photos', (req, res) => {
+  const includePrivate = req.isOwner && req.query.hidePrivate !== '1';
+  const section = typeof req.query.section === 'string' ? req.query.section : 'all';
+  const albumId = typeof req.query.albumId === 'string' ? req.query.albumId : undefined;
+  const search = typeof req.query.q === 'string' ? req.query.q : undefined;
+  const sort = req.query.sort === 'oldest' ? 'oldest' : 'newest';
+
+  res.json(
+    listPhotos({
+      isOwner: req.isOwner,
+      includePrivate,
+      section,
+      albumId,
+      search,
+      sort,
+    })
+  );
+});
+
+app.get('/api/photos/:id', (req, res) => {
+  const photo = getPhotoById(req.params.id, req.isOwner);
+  if (!photo) {
+    res.status(404).json({ error: 'Фото не найдено' });
+    return;
+  }
+  res.json(photo);
+});
+
+// Public/private photo share link lookup
+app.get('/api/share/:token', (req, res) => {
+  const photo = getPhotoByShareToken(String(req.params.token));
+  if (!photo) {
+    res.status(404).json({ error: 'Ссылка недействительна или фото удалено' });
+    return;
+  }
+  res.json(photo);
+});
+
+// Create share link (owner can share private or public; guests get direct public /photo/:id link)
+app.post('/api/photos/:id/share', (req, res) => {
+  const id = String(req.params.id);
+  const photo = getPhotoById(id, req.isOwner);
+  if (!photo) {
+    res.status(404).json({ error: 'Фото не найдено' });
+    return;
+  }
+  if (!photo.isPrivate) {
+    res.json({ path: `/photo/${photo.id}`, token: null });
+    return;
+  }
+  if (!req.isOwner) {
+    res.status(403).json({ error: 'Нет доступа' });
+    return;
+  }
+  const token = ensurePhotoShareToken(id);
+  if (!token) {
+    res.status(404).json({ error: 'Фото не найдено' });
+    return;
+  }
+  res.json({ path: `/s/${token}`, token });
+});
+
+app.delete('/api/photos/:id/share', requireOwner, (req, res) => {
+  revokePhotoShareToken(String(req.params.id));
+  res.json({ ok: true });
+});
+
+// Batch actions for selected photos (owner only)
+app.post('/api/photos/batch', requireOwner, async (req, res) => {
+  const body = req.body || {};
+  const ids: string[] = Array.isArray(body.ids) ? body.ids.filter((x: unknown) => typeof x === 'string') : [];
+  const action = typeof body.action === 'string' ? body.action : '';
+
+  if (ids.length === 0) {
+    res.status(400).json({ error: 'Не выбрано ни одной фотографии' });
+    return;
+  }
+
+  let affected = 0;
+  if (action === 'delete') {
+    for (const id of ids) {
+      const deleted = deletePhotoRow(id);
+      if (deleted) {
+        await removePhotoFiles(deleted.id, deleted.filename);
+        affected += 1;
+      }
+    }
+  } else if (action === 'favorite') {
+    const val = Boolean(body.value);
+    for (const id of ids) {
+      if (updatePhoto(id, { isFavorite: val })) affected += 1;
+    }
+  } else if (action === 'private') {
+    const val = Boolean(body.value);
+    for (const id of ids) {
+      if (updatePhoto(id, { isPrivate: val })) affected += 1;
+    }
+  } else if (action === 'album') {
+    const albumId = typeof body.albumId === 'string' && body.albumId ? body.albumId : null;
+    for (const id of ids) {
+      if (updatePhoto(id, { albumId })) affected += 1;
+    }
+  } else if (action === 'place') {
+    const place = typeof body.place === 'string' ? body.place.trim() : undefined;
+    const lat = body.lat === null || typeof body.lat === 'number' ? body.lat : undefined;
+    const lng = body.lng === null || typeof body.lng === 'number' ? body.lng : undefined;
+    for (const id of ids) {
+      if (updatePhoto(id, { place, lat, lng })) affected += 1;
+    }
+  } else {
+    res.status(400).json({ error: 'Неизвестное действие' });
+    return;
+  }
+
+  res.json({ ok: true, affected });
+});
+
+// Shared links management (owner) & public viewing
+app.get('/api/shares', requireOwner, (_req, res) => {
+  res.json(listShares());
+});
+
+app.post('/api/shares', requireOwner, (req, res) => {
+  try {
+    const body = req.body || {};
+    const kind = body.kind;
+    if (kind !== 'photo' && kind !== 'album' && kind !== 'collection') {
+      res.status(400).json({ error: 'Некорректный тип ссылки' });
+      return;
+    }
+    const { token } = createShareLink({
+      kind,
+      albumId: typeof body.albumId === 'string' ? body.albumId : null,
+      photoIds: Array.isArray(body.photoIds) ? body.photoIds.filter((x: unknown) => typeof x === 'string') : [],
+      customSlug: typeof body.customSlug === 'string' ? body.customSlug : undefined,
+      password: typeof body.password === 'string' ? body.password : undefined,
+      description: typeof body.description === 'string' ? body.description : undefined,
+      expiresAt: typeof body.expiresAt === 'string' ? body.expiresAt : null,
+      showMetadata: body.showMetadata !== false,
+      allowDownload: body.allowDownload !== false,
+    });
+    res.status(201).json({ token, path: `/share/${token}` });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Не удалось создать ссылку' });
+  }
+});
+
+app.delete('/api/shares/:token', requireOwner, (req, res) => {
+  const ok = deleteShareLink(String(req.params.token));
+  if (!ok) {
+    res.status(404).json({ error: 'Ссылка не найдена' });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+app.get('/api/shares/:token', (req, res) => {
+  const token = String(req.params.token);
+  const unlocked = getUnlockedShareTokens(req).has(token);
+  const result = getSharedCollection(token, { isOwner: req.isOwner, unlocked });
+  if (result.status === 'not_found') {
+    res.status(404).json({ error: 'Ссылка не найдена или удалена' });
+    return;
+  }
+  if (result.status === 'expired') {
+    res.status(410).json({ error: 'Срок действия ссылки истёк' });
+    return;
+  }
+  res.json(result.data);
+});
+
+app.post('/api/shares/:token/unlock', (req, res) => {
+  const token = String(req.params.token);
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const share = getShareRow(token);
+  if (!share) {
+    res.status(404).json({ error: 'Ссылка не найдена' });
+    return;
+  }
+  if (isShareExpired(share)) {
+    res.status(410).json({ error: 'Срок действия ссылки истёк' });
+    return;
+  }
+  if (share.password_hash && !verifySharePassword(password, share.password_hash)) {
+    res.status(403).json({ error: 'Неверный пароль' });
+    return;
+  }
+  addUnlockedShareToken(req, res, token);
+  const result = getSharedCollection(token, { isOwner: req.isOwner, unlocked: true });
+  if (result.status !== 'ok') {
+    res.status(404).json({ error: 'Ссылка не найдена' });
+    return;
+  }
+  res.json(result.data);
+});
+
+app.post('/api/shares/collection', (req, res) => {
+  const rawIds: string[] = Array.isArray(req.body?.ids)
+    ? req.body.ids.filter((x: unknown) => typeof x === 'string')
+    : [];
+  const uniqueIds = Array.from(new Set(rawIds)).slice(0, 200);
+  // Strictly enforce visibility: guests can ONLY share public photos
+  const allowedIds = req.isOwner
+    ? uniqueIds.filter((id) => Boolean(getPhotoRowForAccess(id, true)))
+    : uniqueIds.filter((id) => Boolean(getPhotoRowForAccess(id, false)));
+
+  if (allowedIds.length === 0) {
+    res.status(400).json({ error: 'Выберите хотя бы одно доступное фото' });
+    return;
+  }
+  const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 120) : '';
+  const { token } = createCollectionShare(allowedIds, title);
+  res.status(201).json({ path: `/share/${token}`, token });
+});
+
+app.post('/api/albums/:id/share', (req, res) => {
+  const id = String(req.params.id);
+  const all = listAlbums(req.isOwner, req.isOwner);
+  const album = all.find((a) => a.id === id);
+  if (!album) {
+    res.status(404).json({ error: 'Альбом не найден' });
+    return;
+  }
+  if (!album.isPrivate) {
+    res.json({ path: `/albums/${album.id}`, token: null });
+    return;
+  }
+  if (!req.isOwner) {
+    res.status(403).json({ error: 'Нет доступа' });
+    return;
+  }
+  const token = ensureAlbumShareToken(album.id);
+  if (!token) {
+    res.status(404).json({ error: 'Альбом не найден' });
+    return;
+  }
+  res.json({ path: `/share/${token}`, token });
+});
+
+app.delete('/api/albums/:id/share', requireOwner, (req, res) => {
+  revokeAlbumShareToken(String(req.params.id));
+  res.json({ ok: true });
+});
+
+app.post('/api/photos/upload', requireOwner, upload.array('files'), async (req, res) => {
+  try {
+    const files = (req.files as Express.Multer.File[]) || [];
+    if (files.length === 0) {
+      res.status(400).json({ error: 'Выберите хотя бы одно изображение' });
+      return;
+    }
+
+    const albumId = typeof req.body.albumId === 'string' && req.body.albumId ? req.body.albumId : null;
+    const isPrivate = req.body.isPrivate === 'true' || req.body.isPrivate === '1';
+    const isFavorite = req.body.isFavorite === 'true' || req.body.isFavorite === '1';
+    const place = typeof req.body.place === 'string' ? req.body.place.trim() : '';
+    const customTitle = typeof req.body.title === 'string' ? req.body.title.trim() : '';
+    const latRaw = typeof req.body.lat === 'string' && req.body.lat.trim() !== '' ? Number(req.body.lat) : null;
+    const lngRaw = typeof req.body.lng === 'string' && req.body.lng.trim() !== '' ? Number(req.body.lng) : null;
+    const hasCustomCoords =
+      latRaw !== null && lngRaw !== null && Number.isFinite(latRaw) && Number.isFinite(lngRaw);
+
+    const saved = [];
+    for (const file of files) {
+      // Fix latin1 filename encoding from multipart headers when UTF-8 Cyrillic is sent
+      const decodedName = Buffer.from(file.originalname, 'latin1').toString('utf8');
+      const photo = await processAndSavePhoto(file.path, decodedName, file.mimetype, {
+        title: files.length === 1 && customTitle ? customTitle : undefined,
+        albumId,
+        place,
+        isPrivate,
+        isFavorite,
+        overrideExif: hasCustomCoords ? { lat: Number(latRaw.toFixed(6)), lng: Number(lngRaw.toFixed(6)) } : undefined,
+      });
+      saved.push(photo);
+      aiSearch.enqueuePhoto(photo.id);
+    }
+
+    res.status(201).json(saved);
+  } catch (err) {
+    // Cleanup any remaining temp files on failure
+    const files = (req.files as Express.Multer.File[]) || [];
+    for (const file of files) {
+      if (file.path) fs.unlink(file.path, () => undefined);
+    }
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Ошибка загрузки' });
+  }
+});
+
+app.patch('/api/photos/:id', requireOwner, (req, res) => {
+  const body = req.body || {};
+  const id = String(req.params.id);
+  const updated = updatePhoto(id, {
+    title: typeof body.title === 'string' ? body.title : undefined,
+    description: typeof body.description === 'string' ? body.description : undefined,
+    albumId: body.albumId === null || typeof body.albumId === 'string' ? body.albumId : undefined,
+    place: typeof body.place === 'string' ? body.place : undefined,
+    isFavorite: typeof body.isFavorite === 'boolean' ? body.isFavorite : undefined,
+    isPrivate: typeof body.isPrivate === 'boolean' ? body.isPrivate : undefined,
+    lat: body.lat === null || typeof body.lat === 'number' ? body.lat : undefined,
+    lng: body.lng === null || typeof body.lng === 'number' ? body.lng : undefined,
+    takenAt: body.takenAt === null || typeof body.takenAt === 'string' ? body.takenAt : undefined,
+  });
+
+  if (!updated) {
+    res.status(404).json({ error: 'Фото не найдено' });
+    return;
+  }
+  res.json(updated);
+});
+
+app.delete('/api/photos/:id', requireOwner, async (req, res) => {
+  const id = String(req.params.id);
+  const cropFiles = getPhotoCropFilenames(id);
+  const deleted = deletePhotoRow(id);
+  if (!deleted) {
+    res.status(404).json({ error: 'Фото не найдено' });
+    return;
+  }
+  await removePhotoFiles(deleted.id, deleted.filename);
+  for (const fn of cropFiles) {
+    fs.unlink(path.join(config.cropsDir, fn), () => undefined);
+  }
+  res.json({ ok: true });
+});
+
+// ---- Albums API ----
+app.get('/api/albums', (req, res) => {
+  const includePrivate = req.isOwner && req.query.hidePrivate !== '1';
+  res.json(listAlbums(req.isOwner, includePrivate));
+});
+
+app.post('/api/albums', requireOwner, (req, res) => {
+  const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+  if (!name) {
+    res.status(400).json({ error: 'Введите название альбома' });
+    return;
+  }
+  const album = createAlbum({
+    name,
+    description: typeof req.body?.description === 'string' ? req.body.description : '',
+    isPrivate: Boolean(req.body?.isPrivate),
+  });
+  res.status(201).json(album);
+});
+
+app.patch('/api/albums/:id', requireOwner, (req, res) => {
+  const body = req.body || {};
+  const id = String(req.params.id);
+  const updated = updateAlbum(id, {
+    name: typeof body.name === 'string' ? body.name : undefined,
+    description: typeof body.description === 'string' ? body.description : undefined,
+    isPrivate: typeof body.isPrivate === 'boolean' ? body.isPrivate : undefined,
+    coverPhotoId: body.coverPhotoId === null || typeof body.coverPhotoId === 'string' ? body.coverPhotoId : undefined,
+  });
+  if (!updated) {
+    res.status(404).json({ error: 'Альбом не найден' });
+    return;
+  }
+  res.json(updated);
+});
+
+app.delete('/api/albums/:id', requireOwner, (req, res) => {
+  const id = String(req.params.id);
+  if (!deleteAlbum(id)) {
+    res.status(404).json({ error: 'Альбом не найден' });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+// ---- About Profile, Avatar & Refsheet API ----
+app.get('/api/about', (_req, res) => {
+  const profile = getAboutProfile();
+  if (profile.avatarUrl && !fs.existsSync(config.avatarPath)) {
+    profile.avatarUrl = null;
+  }
+  if (profile.fursuiter.refSheetUrl?.startsWith('/api/media/refsheet') && !fs.existsSync(config.refSheetPath)) {
+    profile.fursuiter.refSheetUrl = null;
+  }
+  profile.fursuiter.suitPhotos = profile.fursuiter.suitPhotos.filter((u) => {
+    const m = u.match(/^\/api\/media\/suit-photos\/([a-zA-Z0-9_-]+)$/);
+    if (!m) return true;
+    return fs.existsSync(path.join(config.suitPhotosDir, `${m[1]}.webp`));
+  });
+  res.json(profile);
+});
+
+app.put('/api/about', requireOwner, (req, res) => {
+  const body = req.body as Partial<AboutProfile>;
+  const current = getAboutProfile();
+  const inF = body.fursuiter;
+  const cleanStringList = (arr: unknown, fallback: string[]) =>
+    Array.isArray(arr)
+      ? arr
+          .filter((x): x is string => typeof x === 'string')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(0, 40)
+      : fallback;
+
+  const next: AboutProfile = {
+    siteName: typeof body.siteName === 'string' && body.siteName.trim() ? body.siteName.trim() : current.siteName,
+    displayName:
+      typeof body.displayName === 'string' && body.displayName.trim() ? body.displayName.trim() : current.displayName,
+    tagline: typeof body.tagline === 'string' ? body.tagline.trim() : current.tagline,
+    bio: typeof body.bio === 'string' ? body.bio.trim() : current.bio,
+    avatarUrl: current.avatarUrl,
+    telegramHandle:
+      typeof body.telegramHandle === 'string' && body.telegramHandle.trim()
+        ? body.telegramHandle.trim()
+        : current.telegramHandle,
+    discordTag: typeof body.discordTag === 'string' ? body.discordTag.trim() : current.discordTag,
+    gear: Array.isArray(body.gear) ? body.gear : current.gear,
+    fursuiter: {
+      characterName:
+        typeof inF?.characterName === 'string' ? inF.characterName.trim() : current.fursuiter.characterName,
+      species: typeof inF?.species === 'string' ? inF.species.trim() : current.fursuiter.species,
+      suitType: typeof inF?.suitType === 'string' ? inF.suitType.trim() : current.fursuiter.suitType,
+      maker: typeof inF?.maker === 'string' ? inF.maker.trim() : current.fursuiter.maker,
+      makerUrl: typeof inF?.makerUrl === 'string' ? inF.makerUrl.trim() : current.fursuiter.makerUrl,
+      refSheetUrl: current.fursuiter.refSheetUrl,
+      suitPhotos: current.fursuiter.suitPhotos,
+      allowedRules: cleanStringList(inF?.allowedRules, current.fursuiter.allowedRules),
+      forbiddenRules: cleanStringList(inF?.forbiddenRules, current.fursuiter.forbiddenRules),
+      talksInSuit:
+        inF?.talksInSuit === 'yes' || inF?.talksInSuit === 'quiet' || inF?.talksInSuit === 'no'
+          ? inF.talksInSuit
+          : current.fursuiter.talksInSuit,
+      note: typeof inF?.note === 'string' ? inF.note.trim() : current.fursuiter.note,
+    },
+  };
+  res.json(saveAboutProfile(next));
+});
+
+app.post('/api/about/avatar', requireOwner, upload.single('avatar'), async (req, res) => {
+  try {
+    if (!req.file) {
+      res.status(400).json({ error: 'Выберите изображение для аватарки' });
+      return;
+    }
+    const avatarUrl = await saveAvatarImage(req.file.path);
+    const current = getAboutProfile();
+    const saved = saveAboutProfile({ ...current, avatarUrl });
+    res.json(saved);
+  } catch (err) {
+    if (req.file?.path) fs.unlink(req.file.path, () => undefined);
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Ошибка загрузки аватарки' });
+  }
+});
+
+app.delete('/api/about/avatar', requireOwner, async (_req, res) => {
+  await removeAvatarImage();
+  const current = getAboutProfile();
+  const saved = saveAboutProfile({ ...current, avatarUrl: null });
+  res.json(saved);
+});
+
+app.post('/api/about/refsheet', requireOwner, upload.single('refsheet'), async (req, res) => {
+  try {
+    if (!req.file) {
+      res.status(400).json({ error: 'Выберите изображение референса' });
+      return;
+    }
+    const refSheetUrl = await saveRefSheetImage(req.file.path);
+    const current = getAboutProfile();
+    const saved = saveAboutProfile({
+      ...current,
+      fursuiter: { ...current.fursuiter, refSheetUrl },
+    });
+    res.json(saved);
+  } catch (err) {
+    if (req.file?.path) fs.unlink(req.file.path, () => undefined);
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Ошибка загрузки референса' });
+  }
+});
+
+app.delete('/api/about/refsheet', requireOwner, async (_req, res) => {
+  await removeRefSheetImage();
+  const current = getAboutProfile();
+  const saved = saveAboutProfile({
+    ...current,
+    fursuiter: { ...current.fursuiter, refSheetUrl: null },
+  });
+  res.json(saved);
+});
+
+app.post('/api/about/suit-photos', requireOwner, upload.array('photos', 20), async (req, res) => {
+  const files = (req.files as Express.Multer.File[]) || [];
+  try {
+    if (files.length === 0) {
+      res.status(400).json({ error: 'Выберите хотя бы одно изображение' });
+      return;
+    }
+    const addedUrls: string[] = [];
+    for (const file of files) {
+      const url = await saveSuitPhotoImage(file.path);
+      addedUrls.push(url);
+    }
+    const current = getAboutProfile();
+    const saved = saveAboutProfile({
+      ...current,
+      fursuiter: {
+        ...current.fursuiter,
+        suitPhotos: [...current.fursuiter.suitPhotos, ...addedUrls],
+      },
+    });
+    res.json(saved);
+  } catch (err) {
+    for (const file of files) {
+      if (file.path) fs.unlink(file.path, () => undefined);
+    }
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Ошибка загрузки фото в сьюте' });
+  }
+});
+
+app.delete('/api/about/suit-photos/:id', requireOwner, async (req, res) => {
+  const safeId = String(req.params.id).replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!safeId) {
+    res.status(400).json({ error: 'Некорректный ID фото' });
+    return;
+  }
+  await removeSuitPhotoImage(safeId);
+  const targetUrl = `/api/media/suit-photos/${safeId}`;
+  const current = getAboutProfile();
+  const saved = saveAboutProfile({
+    ...current,
+    fursuiter: {
+      ...current.fursuiter,
+      suitPhotos: current.fursuiter.suitPhotos.filter((u) => u !== targetUrl),
+    },
+  });
+  res.json(saved);
+});
+
+// ---- Events API ("Где встретить" / "Где был") ----
+app.get('/api/events', (_req, res) => {
+  res.json(listEvents());
+});
+
+app.post('/api/events', requireOwner, (req, res) => {
+  const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+  const startDate = typeof req.body?.startDate === 'string' ? req.body.startDate.trim() : '';
+  if (!title || !startDate) {
+    res.status(400).json({ error: 'Укажите название и дату ивента' });
+    return;
+  }
+  const item = createEvent({
+    title,
+    location: typeof req.body?.location === 'string' ? req.body.location : '',
+    startDate,
+    endDate: typeof req.body?.endDate === 'string' ? req.body.endDate : null,
+    statusNote: typeof req.body?.statusNote === 'string' ? req.body.statusNote : '',
+    url: typeof req.body?.url === 'string' ? req.body.url : '',
+  });
+  res.status(201).json(item);
+});
+
+app.patch('/api/events/:id', requireOwner, (req, res) => {
+  const id = String(req.params.id);
+  const body = req.body || {};
+  const updated = updateEvent(id, {
+    title: typeof body.title === 'string' ? body.title : undefined,
+    location: typeof body.location === 'string' ? body.location : undefined,
+    startDate: typeof body.startDate === 'string' ? body.startDate : undefined,
+    endDate: body.endDate === null || typeof body.endDate === 'string' ? body.endDate : undefined,
+    statusNote: typeof body.statusNote === 'string' ? body.statusNote : undefined,
+    url: typeof body.url === 'string' ? body.url : undefined,
+  });
+  if (!updated) {
+    res.status(404).json({ error: 'Ивент не найден' });
+    return;
+  }
+  res.json(updated);
+});
+
+app.delete('/api/events/:id', requireOwner, (req, res) => {
+  if (!deleteEvent(String(req.params.id))) {
+    res.status(404).json({ error: 'Ивент не найден' });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+// ---- Photos With Me API ("Фото со мной" + гостевая отправка до 50 фото + модерация) ----
+const guestBatchNotified = new Set<string>();
+
+app.get('/api/with-me', (req, res) => {
+  const status = req.query.status === 'pending' ? 'pending' : 'approved';
+  const eventId = typeof req.query.eventId === 'string' && req.query.eventId ? req.query.eventId : undefined;
+  res.json(listWithMePhotos({ isOwner: req.isOwner, status, eventId }));
+});
+
+app.post('/api/with-me/upload', upload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) {
+      res.status(400).json({ error: 'Выберите изображение' });
+      return;
+    }
+    const batchId =
+      typeof req.body?.batchId === 'string' && req.body.batchId.trim()
+        ? req.body.batchId.trim().slice(0, 64)
+        : crypto.randomUUID().slice(0, 16);
+
+    // Enforce 50-photo limit per guest submission batch
+    if (!req.isOwner) {
+      const existingInBatch = getWithMeBatchRows(batchId).length;
+      if (existingInBatch >= 50) {
+        fs.unlink(req.file.path, () => undefined);
+        res.status(400).json({ error: 'Максимум 50 фото за одну отправку' });
+        return;
+      }
+    }
+
+    const photographer = typeof req.body?.photographer === 'string' ? req.body.photographer.trim() : '';
+    const photographerLink =
+      typeof req.body?.photographerLink === 'string' ? req.body.photographerLink.trim() : '';
+    const eventId = typeof req.body?.eventId === 'string' && req.body.eventId.trim() ? req.body.eventId.trim() : null;
+    const caption = typeof req.body?.caption === 'string' ? req.body.caption.trim() : '';
+    const stripGeo = req.body?.stripGeo !== 'false' && req.body?.stripGeo !== '0';
+
+    const decodedName = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
+    const saved = await processAndSaveWithMePhoto(req.file.path, decodedName, req.file.mimetype, {
+      batchId,
+      photographer,
+      photographerLink,
+      eventId,
+      caption,
+      stripGeo,
+      status: req.isOwner ? 'approved' : 'pending',
+    });
+
+    res.status(201).json(saved);
+  } catch (err) {
+    if (req.file?.path) fs.unlink(req.file.path, () => undefined);
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Ошибка загрузки' });
+  }
+});
+
+app.post('/api/with-me/batches/:batchId/notify', async (req, res) => {
+  const batchId = String(req.params.batchId);
+  if (req.isOwner) {
+    res.json({ ok: true, notified: false });
+    return;
+  }
+  if (guestBatchNotified.has(batchId)) {
+    res.json({ ok: true, notified: true });
+    return;
+  }
+  guestBatchNotified.add(batchId);
+  const notified = await sendWithMeSubmissionNotification(batchId);
+  res.json({ ok: true, notified });
+});
+
+app.post('/api/with-me/:id/approve', requireOwner, (req, res) => {
+  const approved = approveWithMePhoto(String(req.params.id));
+  if (!approved) {
+    res.status(404).json({ error: 'Фото не найдено' });
+    return;
+  }
+  res.json(approved);
+});
+
+app.patch('/api/with-me/:id', requireOwner, (req, res) => {
+  const body = req.body || {};
+  const updated = updateWithMePhoto(String(req.params.id), {
+    photographer: typeof body.photographer === 'string' ? body.photographer : undefined,
+    photographerLink: typeof body.photographerLink === 'string' ? body.photographerLink : undefined,
+    eventId: body.eventId === null || typeof body.eventId === 'string' ? body.eventId : undefined,
+    caption: typeof body.caption === 'string' ? body.caption : undefined,
+    takenAt: body.takenAt === null || typeof body.takenAt === 'string' ? body.takenAt : undefined,
+  });
+  if (!updated) {
+    res.status(404).json({ error: 'Фото не найдено' });
+    return;
+  }
+  res.json(updated);
+});
+
+app.post('/api/with-me/batches/:batchId/approve', requireOwner, (req, res) => {
+  const count = approveWithMeBatch(String(req.params.batchId));
+  res.json({ ok: true, count });
+});
+
+app.post('/api/with-me/batches/:batchId/reject', requireOwner, async (req, res) => {
+  const removed = rejectWithMeBatchRows(String(req.params.batchId));
+  await Promise.all(removed.map((r) => removeWithMePhotoFiles(r.id, r.filename)));
+  res.json({ ok: true, count: removed.length });
+});
+
+app.delete('/api/with-me/:id', requireOwner, async (req, res) => {
+  const deleted = deleteWithMePhotoRow(String(req.params.id));
+  if (!deleted) {
+    res.status(404).json({ error: 'Фото не найдено' });
+    return;
+  }
+  await removeWithMePhotoFiles(deleted.id, deleted.filename);
+  res.json({ ok: true });
+});
+
+// ---- AI Smart Search, Visual Search ("Найти по фото") & Fursuit/People Clusters ----
+app.get('/api/search/status', (_req, res) => {
+  res.json(aiSearch.getStatus());
+});
+
+app.get('/api/search/facets', (req, res) => {
+  const hidePrivate = req.query.hidePrivate === '1' || req.query.hidePrivate === 'true';
+  res.json(getSearchFacets({ isOwner: req.isOwner, hidePrivate }));
+});
+
+app.get('/api/search/query', async (req, res) => {
+  try {
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    const modeRaw = typeof req.query.mode === 'string' ? req.query.mode : 'auto';
+    const mode = modeRaw === 'text' || modeRaw === 'semantic' ? modeRaw : 'auto';
+    const albumId = typeof req.query.albumId === 'string' && req.query.albumId ? req.query.albumId : undefined;
+    const camera = typeof req.query.camera === 'string' && req.query.camera ? req.query.camera : undefined;
+    const lens = typeof req.query.lens === 'string' && req.query.lens ? req.query.lens : undefined;
+    const hidePrivate = req.query.hidePrivate === '1' || req.query.hidePrivate === 'true';
+
+    const items = await aiSearch.searchSmartText(q, {
+      isOwner: req.isOwner,
+      hidePrivate,
+      mode,
+      albumId,
+      camera,
+      lens,
+    });
+    res.json(items);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Ошибка поиска' });
+  }
+});
+
+app.post('/api/search/by-image', upload.single('image'), async (req, res) => {
+  const filePath = req.file?.path;
+  try {
+    if (!filePath) {
+      res.status(400).json({ error: 'Выберите изображение для поиска' });
+      return;
+    }
+    const hidePrivate = req.body?.hidePrivate === '1' || req.body?.hidePrivate === 'true';
+    const items = await aiSearch.searchByImageFile(filePath, {
+      isOwner: req.isOwner,
+      hidePrivate,
+    });
+    res.json(items);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Ошибка поиска по фото' });
+  } finally {
+    if (filePath) fs.unlink(filePath, () => undefined);
+  }
+});
+
+app.get('/api/search/similar/:photoId', async (req, res) => {
+  try {
+    const photoId = String(req.params.photoId);
+    if (!getPhotoRowForAccess(photoId, req.isOwner)) {
+      res.status(404).json({ error: 'Фото не найдено' });
+      return;
+    }
+    const hidePrivate = req.query.hidePrivate === '1' || req.query.hidePrivate === 'true';
+    const items = await aiSearch.findSimilarToPhoto(photoId, {
+      isOwner: req.isOwner,
+      hidePrivate,
+    });
+    res.json(items);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Ошибка поиска похожих фото' });
+  }
+});
+
+app.get('/api/subjects', (req, res) => {
+  const hidePrivate = req.query.hidePrivate === '1' || req.query.hidePrivate === 'true';
+  const includeHidden = req.isOwner && (req.query.includeHidden === '1' || req.query.includeHidden === 'true');
+  res.json(listSubjectClusters({ isOwner: req.isOwner, hidePrivate, includeHidden }));
+});
+
+app.get('/api/subjects/:id/photos', (req, res) => {
+  const hidePrivate = req.query.hidePrivate === '1' || req.query.hidePrivate === 'true';
+  res.json(listPhotosByCluster(String(req.params.id), { isOwner: req.isOwner, hidePrivate }));
+});
+
+app.get('/api/photos/:id/subjects', (req, res) => {
+  res.json(listPhotoDetections(String(req.params.id), req.isOwner));
+});
+
+app.patch('/api/subjects/:id', requireOwner, (req, res) => {
+  const updated = updateSubjectCluster(String(req.params.id), {
+    name: typeof req.body?.name === 'string' ? req.body.name : undefined,
+    isHidden: typeof req.body?.isHidden === 'boolean' ? req.body.isHidden : undefined,
+  });
+  if (!updated) {
+    res.status(404).json({ error: 'Персонаж не найден' });
+    return;
+  }
+  res.json(updated);
+});
+
+app.get('/api/subjects/:id/similar', requireOwner, (req, res) => {
+  const hidePrivate = req.query.hidePrivate === '1';
+  const includeHidden = req.query.includeHidden === '1';
+  res.json(
+    listSimilarSubjectClusters(String(req.params.id || ''), {
+      isOwner: true,
+      hidePrivate,
+      includeHidden,
+    })
+  );
+});
+
+app.post('/api/subjects/merge', requireOwner, (req, res) => {
+  const sourceId = typeof req.body?.sourceId === 'string' ? req.body.sourceId : '';
+  const targetId = typeof req.body?.targetId === 'string' ? req.body.targetId : '';
+  if (!mergeSubjectClusters(sourceId, targetId)) {
+    res.status(400).json({ error: 'Не удалось объединить группы' });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+app.delete('/api/subjects/:id/photos/:photoId', requireOwner, (req, res) => {
+  const clusterId = String(req.params.id || '');
+  const photoId = String(req.params.photoId || '');
+  if (!detachPhotoFromSubjectCluster(clusterId, photoId)) {
+    res.status(404).json({ error: 'Фото не найдено в этой группе' });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+app.post('/api/search/reindex', requireOwner, async (req, res) => {
+  const full = Boolean(req.body?.full);
+  const queued = full ? await aiSearch.triggerFullReindex() : aiSearch.enqueueAllUnindexed();
+  res.json({ ok: true, queued, status: aiSearch.getStatus() });
+});
+
+app.post('/api/search/recluster', requireOwner, (req, res) => {
+  const thresholdRaw = typeof req.body?.threshold === 'number' ? req.body.threshold : undefined;
+  const threshold =
+    thresholdRaw !== undefined && Number.isFinite(thresholdRaw)
+      ? Math.min(0.85, Math.max(0.25, thresholdRaw))
+      : undefined;
+  const result = aiSearch.recluster(threshold);
+  res.json({ ok: true, ...result });
+});
+
+app.get('/api/search/models', requireOwner, (_req, res) => {
+  res.json(aiSearch.getCustomModelsStatus());
+});
+
+app.post('/api/search/models/:slot', requireOwner, onnxUpload.single('model'), async (req, res) => {
+  const filePath = req.file?.path;
+  try {
+    const slot = String(req.params.slot || '');
+    if (slot !== 'yolo' && slot !== 'reid_adapter' && slot !== 'mega') {
+      res.status(400).json({ error: 'Некорректный слот модели (yolo | reid_adapter | mega)' });
+      return;
+    }
+    if (!filePath) {
+      res.status(400).json({ error: 'Выберите .onnx файл модели' });
+      return;
+    }
+    const status = await aiSearch.installCustomModel(slot, filePath);
+    res.json(status);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Ошибка установки модели' });
+  } finally {
+    if (filePath) fs.unlink(filePath, () => undefined);
+  }
+});
+
+app.delete('/api/search/models/:slot', requireOwner, async (req, res) => {
+  const slot = String(req.params.slot || '');
+  if (slot !== 'yolo' && slot !== 'reid_adapter' && slot !== 'mega') {
+    res.status(400).json({ error: 'Некорректный слот модели' });
+    return;
+  }
+  const status = await aiSearch.removeCustomModel(slot);
+  res.json(status);
+});
+
+// Error handler (including multer file size/type errors)
+app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const message = err instanceof Error ? err.message : 'Внутренняя ошибка сервера';
+  res.status(400).json({ error: message });
+});
+
+// Serve built client in production
+if (fs.existsSync(config.clientDistDir)) {
+  app.use(express.static(config.clientDistDir, { dotfiles: 'allow' }));
+  app.get('/{*splat}', (req, res, next) => {
+    if (req.path.startsWith('/api/') || req.path.startsWith('/auth/')) {
+      next();
+      return;
+    }
+    res.sendFile('index.html', { root: config.clientDistDir, dotfiles: 'allow' });
+  });
+}
+
+const server = app.listen(config.port, () => {
+  console.log(`[fyr] Server listening on http://localhost:${config.port}`);
+  startTelegramBot();
+  // Kick off background indexing of any unindexed photos cleanly after server boot
+  setTimeout(() => {
+    const queued = aiSearch.enqueueAllUnindexed();
+    if (queued > 0) {
+      console.log(`[ai] Queued ${queued} unindexed photo(s) for background indexing`);
+    }
+  }, 1500);
+});
+
+process.on('SIGINT', () => {
+  stopTelegramBot();
+  server.close(() => process.exit(0));
+});
+process.on('SIGTERM', () => {
+  stopTelegramBot();
+  server.close(() => process.exit(0));
+});

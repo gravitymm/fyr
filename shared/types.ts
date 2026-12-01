@@ -1,0 +1,204 @@
+export interface Photo {
+  id: string;
+  title: string;
+  description: string;
+  albumId: string | null;
+  albumName: string | null;
+  place: string;
+  isFavorite: boolean;
+  isPrivate: boolean;
+  shareToken: string | null;
+  width: number;
+  height: number;
+  camera: string | null;
+  lens: string | null;
+  focalLength: string | null;
+  aperture: string | null;
+  shutterSpeed: string | null;
+  iso: number | null;
+  takenAt: string | null;
+  lat: number | null;
+  lng: number | null;
+  createdAt: string;
+  thumbUrl: string;
+  mediumUrl: string;
+  originalUrl: string;
+}
+
+export interface Album {
+  id: string;
+  name: string;
+  description: string;
+  isPrivate: boolean;
+  shareToken: string | null;
+  coverPhotoId: string | null;
+  coverUrl: string | null;
+  photoCount: number;
+  createdAt: string;
+}
+
+export interface SharedCollection {
+  token: string;
+  kind: 'photo' | 'album' | 'collection';
+  title: string;
+  description: string;
+  requiresPassword?: boolean;
+  showMetadata: boolean;
+  allowDownload: boolean;
+  expiresAt: string | null;
+  photos: Photo[];
+  createdAt: string;
+}
+
+export interface ShareSummary {
+  token: string;
+  kind: 'photo' | 'album' | 'collection';
+  title: string;
+  description: string;
+  photoCount: number;
+  coverUrl: string | null;
+  hasPassword: boolean;
+  expiresAt: string | null;
+  isExpired: boolean;
+  showMetadata: boolean;
+  allowDownload: boolean;
+  createdAt: string;
+}
+
+export interface GalleryCounts {
+  all: number;
+  favorites: number;
+  albums: number;
+  map: number;
+  private?: number;
+  shares?: number;
+  pendingWithMe?: number;
+}
+
+export interface AuthStatus {
+  isOwner: boolean;
+  telegramConfigured: boolean;
+  devAuthEnabled: boolean;
+  ownerName: string;
+}
+
+export interface GearItem {
+  id: string;
+  category: string;
+  name: string;
+  detail: string;
+}
+
+export type InteractionRule = 'yes' | 'ask' | 'no';
+export type TalksInSuitRule = 'yes' | 'quiet' | 'no';
+
+export interface FursuiterInfo {
+  characterName: string;
+  species: string;
+  suitType: string;
+  maker: string;
+  makerUrl: string;
+  refSheetUrl: string | null;
+  suitPhotos: string[];
+  allowedRules: string[];
+  forbiddenRules: string[];
+  talksInSuit: TalksInSuitRule;
+  note: string;
+}
+
+export interface AboutProfile {
+  siteName: string;
+  displayName: string;
+  tagline: string;
+  bio: string;
+  avatarUrl: string | null;
+  telegramHandle: string;
+  discordTag: string;
+  gear: GearItem[];
+  fursuiter: FursuiterInfo;
+}
+
+export interface EventItem {
+  id: string;
+  title: string;
+  location: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string | null;
+  statusNote: string;
+  url: string;
+  isPast: boolean;
+  photoCount: number;
+  createdAt: string;
+}
+
+export interface PhotoWithMe {
+  id: string;
+  batchId: string | null;
+  photographer: string;
+  photographerLink: string;
+  eventId: string | null;
+  eventTitle: string | null;
+  caption: string;
+  stripGeo: boolean;
+  status: 'pending' | 'approved';
+  width: number;
+  height: number;
+  takenAt: string | null;
+  createdAt: string;
+  thumbUrl: string;
+  mediumUrl: string;
+  originalUrl: string;
+}
+
+export interface SubjectCluster {
+  id: string;
+  name: string;
+  isHidden: boolean;
+  coverCropUrl: string;
+  photoCount: number;
+  createdAt: string;
+}
+
+export interface PhotoSubjectDetection {
+  id: string;
+  photoId: string;
+  clusterId: string | null;
+  clusterName: string;
+  cropUrl: string;
+  box: { x: number; y: number; w: number; h: number };
+  score: number;
+}
+
+export interface SearchResultItem {
+  photo: Photo;
+  score: number;
+  matchReason: 'text' | 'semantic' | 'visual' | 'subject';
+}
+
+export interface SearchIndexStatus {
+  totalPhotos: number;
+  indexedPhotos: number;
+  pendingPhotos: number;
+  clustersCount: number;
+  detectionsCount: number;
+  isIndexing: boolean;
+  currentPhotoId: string | null;
+  modelsReady: boolean;
+  modelProgress: string | null;
+  lastError: string | null;
+}
+
+export type CustomModelSlot = 'yolo' | 'reid_adapter' | 'mega';
+
+export interface CustomModelSlotInfo {
+  slot: CustomModelSlot;
+  filename: string;
+  active: boolean;
+  engineLabel: string;
+  sizeMB: number | null;
+  updatedAt: string | null;
+}
+
+export interface CustomModelsStatus {
+  slots: CustomModelSlotInfo[];
+}

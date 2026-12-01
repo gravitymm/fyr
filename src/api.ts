@@ -1,0 +1,541 @@
+import type {
+  AboutProfile,
+  Album,
+  AuthStatus,
+  CustomModelSlot,
+  CustomModelsStatus,
+  EventItem,
+  GalleryCounts,
+  Photo,
+  PhotoSubjectDetection,
+  PhotoWithMe,
+  SearchIndexStatus,
+  SearchResultItem,
+  SharedCollection,
+  ShareSummary,
+  SubjectCluster,
+} from '../shared/types';
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    credentials: 'include',
+    ...init,
+  });
+  if (!res.ok) {
+    let msg = `Ошибка ${res.status}`;
+    try {
+      const data = (await res.json()) as { error?: string };
+      if (data?.error) msg = data.error;
+    } catch {
+      // ignore
+    }
+    throw new Error(msg);
+  }
+  return (await res.json()) as T;
+}
+
+export const api = {
+  getAuthStatus: () => request<AuthStatus>('/api/auth/status'),
+
+  createPushAuth: () =>
+    request<{ id: string; status: string; expiresAt: string }>('/api/auth/request', {
+      method: 'POST',
+    }),
+
+  pollPushAuth: (id: string) =>
+    request<{ id: string; status: 'pending' | 'approved' | 'denied' | 'consumed' }>(`/api/auth/request/${id}`),
+
+  claimPushAuth: (id: string) =>
+    request<{ ok: boolean }>(`/api/auth/request/${id}/claim`, {
+      method: 'POST',
+    }),
+
+  devLogin: () => request<{ ok: boolean }>('/api/auth/dev-login', { method: 'POST' }),
+
+  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+
+  getCounts: (hidePrivate: boolean) =>
+    request<GalleryCounts>(`/api/counts${hidePrivate ? '?hidePrivate=1' : ''}`),
+
+  getPhotos: (params: {
+    section?: string;
+    albumId?: string;
+    q?: string;
+    hidePrivate?: boolean;
+    sort?: 'newest' | 'oldest';
+  }) => {
+    const sp = new URLSearchParams();
+    if (params.section) sp.set('section', params.section);
+    if (params.albumId) sp.set('albumId', params.albumId);
+    if (params.q && params.q.trim()) sp.set('q', params.q.trim());
+    if (params.hidePrivate) sp.set('hidePrivate', '1');
+    if (params.sort) sp.set('sort', params.sort);
+    const qs = sp.toString();
+    return request<Photo[]>(`/api/photos${qs ? `?${qs}` : ''}`);
+  },
+
+  getPhoto: (id: string) => request<Photo>(`/api/photos/${id}`),
+
+  getSharedPhoto: (token: string) => request<Photo>(`/api/share/${encodeURIComponent(token)}`),
+
+  createShareLink: (id: string) =>
+    request<{ path: string; token: string | null }>(`/api/photos/${id}/share`, {
+      method: 'POST',
+    }),
+
+  revokeShareLink: (id: string) =>
+    request<{ ok: boolean }>(`/api/photos/${id}/share`, {
+      method: 'DELETE',
+    }),
+
+  batchPhotos: (payload: {
+    ids: string[];
+    action: 'delete' | 'favorite' | 'private' | 'album' | 'place';
+    value?: boolean;
+    albumId?: string | null;
+    place?: string;
+    lat?: number | null;
+    lng?: number | null;
+  }) =>
+    request<{ ok: boolean; affected: number }>('/api/photos/batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  listShares: () => request<ShareSummary[]>('/api/shares'),
+
+  createShare: (payload: {
+    kind: 'photo' | 'album' | 'collection';
+    albumId?: string | null;
+    photoIds?: string[];
+    customSlug?: string;
+    password?: string;
+    description?: string;
+    expiresAt?: string | null;
+    showMetadata: boolean;
+    allowDownload: boolean;
+  }) =>
+    request<{ token: string; path: string }>('/api/shares', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  deleteShare: (token: string) =>
+    request<{ ok: boolean }>(`/api/shares/${encodeURIComponent(token)}`, {
+      method: 'DELETE',
+    }),
+
+  getSharedCollection: (token: string) =>
+    request<SharedCollection>(`/api/shares/${encodeURIComponent(token)}`),
+
+  unlockSharedCollection: (token: string, password: string) =>
+    request<SharedCollection>(`/api/shares/${encodeURIComponent(token)}/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    }),
+
+  createCollectionShare: (ids: string[], title?: string) =>
+    request<{ path: string; token: string }>('/api/shares/collection', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids, title }),
+    }),
+
+  shareAlbum: (albumId: string) =>
+    request<{ path: string; token: string | null }>(`/api/albums/${albumId}/share`, {
+      method: 'POST',
+    }),
+
+  revokeAlbumShare: (albumId: string) =>
+    request<{ ok: boolean }>(`/api/albums/${albumId}/share`, {
+      method: 'DELETE',
+    }),
+
+  uploadPhotos: async (formData: FormData): Promise<Photo[]> => {
+    const res = await fetch('/api/photos/upload', {
+      method: 'POST',
+      credentials: 'include',
+      body: formData,
+    });
+    if (!res.ok) {
+      let msg = `Ошибка загрузки (${res.status})`;
+      try {
+        const data = (await res.json()) as { error?: string };
+        if (data?.error) msg = data.error;
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    return (await res.json()) as Photo[];
+  },
+
+  updatePhoto: (
+    id: string,
+    patch: Partial<{
+      title: string;
+      description: string;
+      albumId: string | null;
+      place: string;
+      isFavorite: boolean;
+      isPrivate: boolean;
+      lat: number | null;
+      lng: number | null;
+    }>
+  ) =>
+    request<Photo>(`/api/photos/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    }),
+
+  deletePhoto: (id: string) =>
+    request<{ ok: boolean }>(`/api/photos/${id}`, {
+      method: 'DELETE',
+    }),
+
+  getAlbums: (hidePrivate: boolean) =>
+    request<Album[]>(`/api/albums${hidePrivate ? '?hidePrivate=1' : ''}`),
+
+  createAlbum: (payload: { name: string; description?: string; isPrivate?: boolean }) =>
+    request<Album>('/api/albums', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  updateAlbum: (
+    id: string,
+    patch: Partial<{ name: string; description: string; isPrivate: boolean; coverPhotoId: string | null }>
+  ) =>
+    request<Album>(`/api/albums/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    }),
+
+  deleteAlbum: (id: string) =>
+    request<{ ok: boolean }>(`/api/albums/${id}`, {
+      method: 'DELETE',
+    }),
+
+  getAbout: () => request<AboutProfile>('/api/about'),
+
+  saveAbout: (profile: AboutProfile) =>
+    request<AboutProfile>('/api/about', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(profile),
+    }),
+
+  uploadAvatar: async (file: File): Promise<AboutProfile> => {
+    const fd = new FormData();
+    fd.append('avatar', file);
+    const res = await fetch('/api/about/avatar', {
+      method: 'POST',
+      credentials: 'include',
+      body: fd,
+    });
+    if (!res.ok) {
+      let msg = `Ошибка ${res.status}`;
+      try {
+        const d = (await res.json()) as { error?: string };
+        if (d.error) msg = d.error;
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    return (await res.json()) as AboutProfile;
+  },
+
+  deleteAvatar: () => request<AboutProfile>('/api/about/avatar', { method: 'DELETE' }),
+
+  uploadRefSheet: async (file: File): Promise<AboutProfile> => {
+    const fd = new FormData();
+    fd.append('refsheet', file);
+    const res = await fetch('/api/about/refsheet', {
+      method: 'POST',
+      credentials: 'include',
+      body: fd,
+    });
+    if (!res.ok) {
+      let msg = `Ошибка ${res.status}`;
+      try {
+        const d = (await res.json()) as { error?: string };
+        if (d.error) msg = d.error;
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    return (await res.json()) as AboutProfile;
+  },
+
+  deleteRefSheet: () => request<AboutProfile>('/api/about/refsheet', { method: 'DELETE' }),
+
+  uploadSuitPhotos: async (files: File[]): Promise<AboutProfile> => {
+    const fd = new FormData();
+    for (const f of files) fd.append('photos', f);
+    const res = await fetch('/api/about/suit-photos', {
+      method: 'POST',
+      credentials: 'include',
+      body: fd,
+    });
+    if (!res.ok) {
+      let msg = `Ошибка ${res.status}`;
+      try {
+        const d = (await res.json()) as { error?: string };
+        if (d.error) msg = d.error;
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    return (await res.json()) as AboutProfile;
+  },
+
+  deleteSuitPhoto: (id: string) =>
+    request<AboutProfile>(`/api/about/suit-photos/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  getEvents: () => request<EventItem[]>('/api/events'),
+
+  createEvent: (payload: {
+    title: string;
+    location?: string;
+    startDate: string;
+    endDate?: string | null;
+    statusNote?: string;
+    url?: string;
+  }) =>
+    request<EventItem>('/api/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  updateEvent: (
+    id: string,
+    patch: Partial<{
+      title: string;
+      location: string;
+      startDate: string;
+      endDate: string | null;
+      statusNote: string;
+      url: string;
+    }>
+  ) =>
+    request<EventItem>(`/api/events/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    }),
+
+  deleteEvent: (id: string) => request<{ ok: boolean }>(`/api/events/${id}`, { method: 'DELETE' }),
+
+  getWithMePhotos: (params?: { status?: 'approved' | 'pending'; eventId?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.status) sp.set('status', params.status);
+    if (params?.eventId) sp.set('eventId', params.eventId);
+    const qs = sp.toString();
+    return request<PhotoWithMe[]>(`/api/with-me${qs ? `?${qs}` : ''}`);
+  },
+
+  uploadWithMePhoto: async (formData: FormData): Promise<PhotoWithMe> => {
+    const res = await fetch('/api/with-me/upload', {
+      method: 'POST',
+      credentials: 'include',
+      body: formData,
+    });
+    if (!res.ok) {
+      let msg = `Ошибка загрузки (${res.status})`;
+      try {
+        const d = (await res.json()) as { error?: string };
+        if (d.error) msg = d.error;
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    return (await res.json()) as PhotoWithMe;
+  },
+
+  notifyWithMeBatch: (batchId: string) =>
+    request<{ ok: boolean; notified: boolean }>(`/api/with-me/batches/${encodeURIComponent(batchId)}/notify`, {
+      method: 'POST',
+    }),
+
+  approveWithMePhoto: (id: string) =>
+    request<PhotoWithMe>(`/api/with-me/${id}/approve`, { method: 'POST' }),
+
+  updateWithMePhoto: (
+    id: string,
+    patch: Partial<{
+      photographer: string;
+      photographerLink: string;
+      eventId: string | null;
+      caption: string;
+      takenAt: string | null;
+    }>
+  ) =>
+    request<PhotoWithMe>(`/api/with-me/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    }),
+
+  approveWithMeBatch: (batchId: string) =>
+    request<{ ok: boolean; count: number }>(`/api/with-me/batches/${encodeURIComponent(batchId)}/approve`, {
+      method: 'POST',
+    }),
+
+  rejectWithMeBatch: (batchId: string) =>
+    request<{ ok: boolean; count: number }>(`/api/with-me/batches/${encodeURIComponent(batchId)}/reject`, {
+      method: 'POST',
+    }),
+
+  deleteWithMePhoto: (id: string) => request<{ ok: boolean }>(`/api/with-me/${id}`, { method: 'DELETE' }),
+
+  getSearchStatus: () => request<SearchIndexStatus>('/api/search/status'),
+
+  getSearchFacets: (hidePrivate: boolean) =>
+    request<{ cameras: string[]; lenses: string[]; places: string[] }>(
+      `/api/search/facets${hidePrivate ? '?hidePrivate=1' : ''}`
+    ),
+
+  searchSmart: (params: {
+    q?: string;
+    mode?: 'auto' | 'text' | 'semantic';
+    albumId?: string;
+    camera?: string;
+    lens?: string;
+    hidePrivate?: boolean;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params.q) sp.set('q', params.q);
+    if (params.mode && params.mode !== 'auto') sp.set('mode', params.mode);
+    if (params.albumId) sp.set('albumId', params.albumId);
+    if (params.camera) sp.set('camera', params.camera);
+    if (params.lens) sp.set('lens', params.lens);
+    if (params.hidePrivate) sp.set('hidePrivate', '1');
+    return request<SearchResultItem[]>(`/api/search/query?${sp.toString()}`);
+  },
+
+  searchByImage: async (file: File, hidePrivate: boolean): Promise<SearchResultItem[]> => {
+    const fd = new FormData();
+    fd.append('image', file);
+    if (hidePrivate) fd.append('hidePrivate', '1');
+    const res = await fetch('/api/search/by-image', {
+      method: 'POST',
+      credentials: 'include',
+      body: fd,
+    });
+    if (!res.ok) {
+      let msg = `Ошибка поиска (${res.status})`;
+      try {
+        const d = (await res.json()) as { error?: string };
+        if (d.error) msg = d.error;
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    return (await res.json()) as SearchResultItem[];
+  },
+
+  findSimilarPhotos: (photoId: string, hidePrivate: boolean) =>
+    request<SearchResultItem[]>(
+      `/api/search/similar/${encodeURIComponent(photoId)}${hidePrivate ? '?hidePrivate=1' : ''}`
+    ),
+
+  getSubjects: (params?: { hidePrivate?: boolean; includeHidden?: boolean }) => {
+    const sp = new URLSearchParams();
+    if (params?.hidePrivate) sp.set('hidePrivate', '1');
+    if (params?.includeHidden) sp.set('includeHidden', '1');
+    const qs = sp.toString();
+    return request<SubjectCluster[]>(`/api/subjects${qs ? `?${qs}` : ''}`);
+  },
+
+  getSubjectPhotos: (clusterId: string, hidePrivate: boolean) =>
+    request<Photo[]>(
+      `/api/subjects/${encodeURIComponent(clusterId)}/photos${hidePrivate ? '?hidePrivate=1' : ''}`
+    ),
+
+  getPhotoSubjects: (photoId: string) =>
+    request<PhotoSubjectDetection[]>(`/api/photos/${encodeURIComponent(photoId)}/subjects`),
+
+  updateSubject: (id: string, patch: { name?: string; isHidden?: boolean }) =>
+    request<SubjectCluster>(`/api/subjects/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    }),
+
+  mergeSubjects: (sourceId: string, targetId: string) =>
+    request<{ ok: boolean }>('/api/subjects/merge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sourceId, targetId }),
+    }),
+
+  getSimilarSubjects: (clusterId: string, opts?: { hidePrivate?: boolean; includeHidden?: boolean }) => {
+    const qs = new URLSearchParams();
+    if (opts?.hidePrivate) qs.set('hidePrivate', '1');
+    if (opts?.includeHidden) qs.set('includeHidden', '1');
+    const q = qs.toString();
+    return request<Array<SubjectCluster & { similarity: number }>>(
+      `/api/subjects/${encodeURIComponent(clusterId)}/similar${q ? `?${q}` : ''}`
+    );
+  },
+
+  triggerReindex: (full = false) =>
+    request<{ ok: boolean; queued: number; status: SearchIndexStatus }>('/api/search/reindex', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ full }),
+    }),
+
+  reclusterSubjects: (threshold?: number) =>
+    request<{ ok: boolean; clusters: number }>('/api/search/recluster', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threshold }),
+    }),
+
+  detachPhotoFromSubject: (clusterId: string, photoId: string) =>
+    request<{ ok: boolean }>(
+      `/api/subjects/${encodeURIComponent(clusterId)}/photos/${encodeURIComponent(photoId)}`,
+      { method: 'DELETE' }
+    ),
+
+  getAiModels: () => request<CustomModelsStatus>('/api/search/models'),
+
+  uploadAiModel: async (slot: CustomModelSlot, file: File): Promise<CustomModelsStatus> => {
+    const fd = new FormData();
+    fd.append('model', file);
+    const res = await fetch(`/api/search/models/${encodeURIComponent(slot)}`, {
+      method: 'POST',
+      credentials: 'include',
+      body: fd,
+    });
+    if (!res.ok) {
+      let msg = `Ошибка загрузки модели (${res.status})`;
+      try {
+        const d = (await res.json()) as { error?: string };
+        if (d.error) msg = d.error;
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    return (await res.json()) as CustomModelsStatus;
+  },
+
+  deleteAiModel: (slot: CustomModelSlot) =>
+    request<CustomModelsStatus>(`/api/search/models/${encodeURIComponent(slot)}`, {
+      method: 'DELETE',
+    }),
+};
