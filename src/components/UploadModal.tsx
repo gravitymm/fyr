@@ -282,7 +282,7 @@ export function UploadModal({
             Перетащи фото или архивы сюда
           </div>
           <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-            JPG, PNG, WEBP, AVIF · архивы .zip, .7z, .rar, .tar, .tgz (до 2 ГБ)
+            JPG, PNG, WEBP, AVIF · архивы .zip, .7z, .rar, .tar, .tgz (до 50 ГБ)
           </div>
           <input
             ref={inputRef}

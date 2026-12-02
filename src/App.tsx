@@ -29,7 +29,11 @@ import { EventsView } from './components/EventsView';
 import { PhotosWithMeView } from './components/PhotosWithMeView';
 import { GuestPhotoSubmitModal } from './components/GuestPhotoSubmitModal';
 import { UploadModal, isArchiveFile, type UploadStartPayload } from './components/UploadModal';
-import { UploadProgressWidget, type UploadJobState } from './components/UploadProgressWidget';
+import {
+  UploadProgressWidget,
+  type UploadItemState,
+  type UploadJobState,
+} from './components/UploadProgressWidget';
 import { HiddenAuthModal } from './components/HiddenAuthModal';
 import { ToastStack, type ToastMessage } from './components/Toast';
 import type {
@@ -884,33 +888,98 @@ export default function App() {
       uploadDismissTimer.current = null;
     }
 
-    const imageFiles = payload.files.filter((f) => !isArchiveFile(f));
-    const archiveFiles = payload.files.filter((f) => isArchiveFile(f));
+    const imageEntries = payload.files
+      .filter((f) => !isArchiveFile(f))
+      .map((file, i) => ({ id: `img-${Date.now()}-${i}`, file }));
+    const archiveEntries = payload.files
+      .filter((f) => isArchiveFile(f))
+      .map((file, i) => ({ id: `arch-${Date.now()}-${i}`, file }));
 
-    let totalUnits = imageFiles.length + archiveFiles.length;
+    let totalUnits = imageEntries.length + archiveEntries.length;
     let doneUnits = 0;
     let failedUnits = 0;
+    const totalBytes = payload.files.reduce((acc, f) => acc + f.size, 0);
+    const startedAt = Date.now();
 
-    setUploadJob({
-      active: true,
-      total: totalUnits,
-      done: 0,
-      failed: 0,
-      currentFile: payload.files[0]?.name || '',
-      finished: false,
-    });
+    // Mutable local map synced into React state so concurrent workers & archive polling stay consistent
+    const baseItems: UploadItemState[] = [
+      ...imageEntries.map(({ id, file }) => ({
+        id,
+        name: file.name,
+        kind: 'photo' as const,
+        sizeBytes: file.size,
+        loadedBytes: 0,
+        pct: 0,
+        status: 'queued' as const,
+      })),
+      ...archiveEntries.map(({ id, file }) => ({
+        id,
+        name: file.name,
+        kind: 'archive' as const,
+        sizeBytes: file.size,
+        loadedBytes: 0,
+        pct: 0,
+        status: 'queued' as const,
+      })),
+    ];
+
+    const archiveChildItems = new Map<string, UploadItemState[]>();
+    const itemById = new Map<string, UploadItemState>(baseItems.map((it) => [it.id, it]));
+    let lastCurrentFile = payload.files[0]?.name || '';
+    let activeBytesPerSec = 0;
+
+    function buildItemsList(): UploadItemState[] {
+      const out: UploadItemState[] = [];
+      for (const base of baseItems) {
+        out.push({ ...base });
+        if (base.kind === 'archive') {
+          const children = archiveChildItems.get(base.id);
+          if (children && children.length > 0) {
+            for (const c of children) out.push({ ...c });
+          }
+        }
+      }
+      return out;
+    }
+
+    function syncJobState(finished = false) {
+      let loadedBytes = 0;
+      for (const base of baseItems) {
+        loadedBytes += Math.min(base.sizeBytes, base.loadedBytes);
+      }
+      setUploadJob({
+        active: !finished,
+        total: totalUnits,
+        done: doneUnits,
+        failed: failedUnits,
+        currentFile: finished ? '' : lastCurrentFile,
+        finished,
+        startedAt,
+        totalBytes,
+        loadedBytes,
+        bytesPerSec: finished ? 0 : activeBytesPerSec,
+        items: buildItemsList(),
+      });
+    }
+
+    syncJobState(false);
 
     void (async () => {
       // 1. Upload regular image files first
-      if (imageFiles.length > 0) {
+      if (imageEntries.length > 0) {
         let nextIdx = 0;
-        const concurrency = Math.min(2, imageFiles.length);
-        const isSingleImage = imageFiles.length === 1 && archiveFiles.length === 0;
+        const concurrency = Math.min(2, imageEntries.length);
+        const isSingleImage = imageEntries.length === 1 && archiveEntries.length === 0;
 
         async function worker() {
-          while (nextIdx < imageFiles.length) {
-            const file = imageFiles[nextIdx++];
-            setUploadJob((prev) => (prev ? { ...prev, currentFile: file.name } : prev));
+          while (nextIdx < imageEntries.length) {
+            const { id, file } = imageEntries[nextIdx++];
+            const item = itemById.get(id)!;
+            lastCurrentFile = file.name;
+            item.status = 'uploading';
+            item.pct = 0;
+            syncJobState(false);
+
             try {
               const fd = new FormData();
               fd.append('files', file);
@@ -923,17 +992,39 @@ export default function App() {
               }
               fd.append('isPrivate', String(payload.isPrivate));
               fd.append('isFavorite', String(payload.isFavorite));
+              fd.append('deferIndex', 'true');
 
-              await api.uploadPhotos(fd);
+              await api.uploadPhotos(fd, (prog) => {
+                item.loadedBytes = Math.min(file.size, prog.loaded);
+                item.pct = prog.pct;
+                item.bytesPerSec = prog.bytesPerSec;
+                activeBytesPerSec = prog.bytesPerSec;
+                if (prog.pct >= 100) {
+                  item.status = 'processing';
+                  item.stageLabel = 'Обработка...';
+                }
+                syncJobState(false);
+              });
+
+              item.loadedBytes = file.size;
+              item.pct = 100;
+              item.bytesPerSec = 0;
+              item.stageLabel = undefined;
+              item.status = 'done';
               doneUnits += 1;
-              setUploadJob((prev) => (prev ? { ...prev, total: totalUnits, done: doneUnits } : prev));
+              syncJobState(false);
+
               if (doneUnits % 4 === 0) {
                 void loadCountsAndAlbums();
                 void loadPhotos();
               }
-            } catch {
+            } catch (err) {
+              item.status = 'error';
+              item.bytesPerSec = 0;
+              item.stageLabel = undefined;
+              item.error = err instanceof Error ? err.message : 'Ошибка загрузки';
               failedUnits += 1;
-              setUploadJob((prev) => (prev ? { ...prev, failed: failedUnits } : prev));
+              syncJobState(false);
             }
           }
         }
@@ -942,20 +1033,18 @@ export default function App() {
       }
 
       // 2. Upload & poll owner archive files sequentially
-      for (const archFile of archiveFiles) {
+      for (const { id: archId, file: archFile } of archiveEntries) {
+        const archItem = itemById.get(archId)!;
         const baseDoneBeforeArchive = doneUnits;
         const baseFailedBeforeArchive = failedUnits;
         let archiveTotalReplaced = false;
         let lastRefreshDone = 0;
 
-        setUploadJob((prev) =>
-          prev
-            ? {
-                ...prev,
-                currentFile: `Отправка архива ${archFile.name}...`,
-              }
-            : prev
-        );
+        archItem.status = 'uploading';
+        archItem.pct = 0;
+        archItem.stageLabel = 'Отправка 0%';
+        lastCurrentFile = `Отправка архива ${archFile.name}...`;
+        syncJobState(false);
 
         try {
           const started = await api.uploadArchive(
@@ -967,36 +1056,84 @@ export default function App() {
               lng: payload.lng,
               isPrivate: payload.isPrivate,
               isFavorite: payload.isFavorite,
+              deferIndex: true,
             },
-            (pct) => {
-              setUploadJob((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      currentFile: `Отправка архива ${archFile.name} (${pct}%)...`,
-                    }
-                  : prev
-              );
+            (prog) => {
+              archItem.loadedBytes = prog.loaded;
+              archItem.pct = prog.pct;
+              archItem.bytesPerSec = prog.bytesPerSec;
+              archItem.stageLabel = prog.pct < 100 ? `Отправка ${prog.pct}%` : 'Запуск распаковки...';
+              activeBytesPerSec = prog.bytesPerSec;
+              lastCurrentFile = `Отправка архива ${archFile.name} (${prog.pct}%)...`;
+              syncJobState(false);
             }
           );
+
+          archItem.loadedBytes = archFile.size;
+          archItem.bytesPerSec = 0;
+          activeBytesPerSec = 0;
+
           let curJob = started;
 
-          while (curJob.status === 'extracting' || curJob.status === 'processing') {
+          const applyArchiveJobSnapshot = () => {
             if (curJob.total > 0 && !archiveTotalReplaced) {
-              // Replace the 1 placeholder unit for this archive with its real photo count
               totalUnits = totalUnits - 1 + curJob.total;
               archiveTotalReplaced = true;
             }
             doneUnits = baseDoneBeforeArchive + curJob.done;
             failedUnits = baseFailedBeforeArchive + curJob.failed;
-            setUploadJob({
-              active: true,
-              total: totalUnits,
-              done: doneUnits,
-              failed: failedUnits,
-              currentFile: curJob.currentFile || `Распаковка ${archFile.name}...`,
-              finished: false,
-            });
+
+            if (curJob.status === 'extracting') {
+              archItem.status = 'extracting';
+              archItem.pct = 100;
+              archItem.stageLabel = 'Распаковка архива...';
+            } else if (curJob.status === 'processing') {
+              archItem.status = 'processing';
+              archItem.pct = curJob.total > 0 ? Math.round(((curJob.done + curJob.failed) / curJob.total) * 100) : 0;
+              archItem.stageLabel = `Импорт ${curJob.done + curJob.failed} / ${curJob.total}`;
+            } else if (curJob.status === 'done') {
+              archItem.status = curJob.failed > 0 && curJob.done === 0 ? 'error' : 'done';
+              archItem.pct = 100;
+              archItem.stageLabel =
+                curJob.failed > 0
+                  ? `${curJob.done} готово, ошибок: ${curJob.failed}`
+                  : `Готово · ${curJob.done} фото`;
+            } else if (curJob.status === 'error') {
+              archItem.status = 'error';
+              archItem.stageLabel = 'Ошибка';
+              archItem.error = curJob.error || `Ошибка распаковки ${archFile.name}`;
+            }
+
+            if (Array.isArray(curJob.items) && curJob.items.length > 0) {
+              archiveChildItems.set(
+                archId,
+                curJob.items.map((child, idx) => {
+                  const dir = child.relativePath.includes('/')
+                    ? child.relativePath.slice(0, child.relativePath.lastIndexOf('/'))
+                    : '';
+                  return {
+                    id: `${archId}-item-${idx}`,
+                    name: child.name,
+                    subtitle: dir || archFile.name,
+                    kind: 'archive-photo' as const,
+                    parentArchiveName: archFile.name,
+                    sizeBytes: child.sizeBytes,
+                    loadedBytes: child.status === 'done' ? child.sizeBytes : 0,
+                    pct: child.status === 'done' ? 100 : child.status === 'processing' ? 50 : 0,
+                    status: child.status === 'pending' ? 'queued' : child.status,
+                    error: child.error,
+                  };
+                })
+              );
+            }
+
+            lastCurrentFile = curJob.currentFile || `Распаковка ${archFile.name}...`;
+            syncJobState(false);
+          };
+
+          applyArchiveJobSnapshot();
+
+          while (curJob.status === 'extracting' || curJob.status === 'processing') {
             if (curJob.done - lastRefreshDone >= 6) {
               lastRefreshDone = curJob.done;
               void loadCountsAndAlbums();
@@ -1004,42 +1141,30 @@ export default function App() {
             }
             await new Promise((r) => window.setTimeout(r, 650));
             curJob = await api.getArchiveJob(started.id);
+            applyArchiveJobSnapshot();
           }
-
-          if (curJob.total > 0 && !archiveTotalReplaced) {
-            totalUnits = totalUnits - 1 + curJob.total;
-            archiveTotalReplaced = true;
-          }
-          doneUnits = baseDoneBeforeArchive + curJob.done;
-          failedUnits = baseFailedBeforeArchive + curJob.failed;
 
           if (curJob.status === 'error') {
             if (!archiveTotalReplaced) failedUnits += 1;
             pushToast(curJob.error || `Ошибка распаковки ${archFile.name}`, 'error');
           }
         } catch (err) {
+          archItem.status = 'error';
+          archItem.bytesPerSec = 0;
+          archItem.stageLabel = 'Ошибка';
+          archItem.error = err instanceof Error ? err.message : `Ошибка загрузки ${archFile.name}`;
           failedUnits += 1;
-          pushToast(err instanceof Error ? err.message : `Ошибка загрузки ${archFile.name}`, 'error');
+          pushToast(archItem.error, 'error');
+          syncJobState(false);
         }
       }
 
-      setUploadJob({
-        active: false,
-        total: totalUnits,
-        done: doneUnits,
-        failed: failedUnits,
-        currentFile: '',
-        finished: true,
-      });
+      syncJobState(true);
 
       if (doneUnits > 0) {
         await Promise.all([loadCountsAndAlbums(), loadPhotos()]);
-      }
-
-      if (failedUnits === 0) {
-        uploadDismissTimer.current = window.setTimeout(() => {
-          setUploadJob((prev) => (prev?.finished ? null : prev));
-        }, 4000);
+        // Start AI indexing strictly AFTER all photos and archives finish uploading
+        void api.triggerReindex(false).catch(() => undefined);
       }
     })();
   }

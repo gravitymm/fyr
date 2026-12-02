@@ -2516,6 +2516,63 @@ export function detachPhotoFromSubjectCluster(clusterId: string, photoId: string
   return true;
 }
 
+export function deleteSubjectDetection(
+  detectionId: string
+): { cropFilename: string; clusterId: string | null } | null {
+  const row = db
+    .prepare('SELECT crop_filename, cluster_id FROM subject_detections WHERE id = ?')
+    .get(detectionId) as { crop_filename: string; cluster_id: string | null } | undefined;
+  if (!row) return null;
+
+  db.prepare('DELETE FROM subject_detections WHERE id = ?').run(detectionId);
+  if (row.cluster_id) {
+    recomputeClusterCentroid(row.cluster_id);
+  }
+  cleanupEmptyClusters();
+  return { cropFilename: row.crop_filename, clusterId: row.cluster_id };
+}
+
+export function deletePhotoDetectionsInCluster(
+  clusterId: string,
+  photoId: string
+): { cropFilenames: string[]; deletedCount: number } {
+  const rows = db
+    .prepare('SELECT crop_filename FROM subject_detections WHERE cluster_id = ? AND photo_id = ?')
+    .all(clusterId, photoId) as unknown as Array<{ crop_filename: string }>;
+  if (rows.length === 0) return { cropFilenames: [], deletedCount: 0 };
+
+  db.prepare('DELETE FROM subject_detections WHERE cluster_id = ? AND photo_id = ?').run(
+    clusterId,
+    photoId
+  );
+  recomputeClusterCentroid(clusterId);
+  cleanupEmptyClusters();
+  return {
+    cropFilenames: rows.map((r) => r.crop_filename),
+    deletedCount: rows.length,
+  };
+}
+
+export function deleteSubjectCluster(
+  clusterId: string
+): { cropFilenames: string[]; deletedCount: number } | null {
+  const exists = db
+    .prepare('SELECT id FROM subject_clusters WHERE id = ?')
+    .get(clusterId) as { id: string } | undefined;
+  if (!exists) return null;
+
+  const rows = db
+    .prepare('SELECT crop_filename FROM subject_detections WHERE cluster_id = ?')
+    .all(clusterId) as unknown as Array<{ crop_filename: string }>;
+
+  db.prepare('DELETE FROM subject_detections WHERE cluster_id = ?').run(clusterId);
+  db.prepare('DELETE FROM subject_clusters WHERE id = ?').run(clusterId);
+  return {
+    cropFilenames: rows.map((r) => r.crop_filename),
+    deletedCount: rows.length,
+  };
+}
+
 export function getAccessibleEmbeddings(options: {
   isOwner: boolean;
   hidePrivate: boolean;

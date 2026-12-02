@@ -24,8 +24,11 @@ import {
   createShareLink,
   deleteAlbum,
   deleteEvent,
+  deletePhotoDetectionsInCluster,
   deletePhotoRow,
   deleteShareLink,
+  deleteSubjectCluster,
+  deleteSubjectDetection,
   deleteWithMePhotoRow,
   detachPhotoFromSubjectCluster,
   ensureAlbumShareToken,
@@ -148,7 +151,7 @@ const archiveUpload = multer({
       cb(null, `arch-${Date.now()}-${Math.random().toString(36).slice(2, 10)}${ext}`);
     },
   }),
-  limits: { fileSize: 2 * 1024 * 1024 * 1024 },
+  limits: { fileSize: 50 * 1024 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     const decoded = Buffer.from(file.originalname, 'latin1').toString('utf8');
     if (!isSupportedArchiveName(decoded)) {
@@ -687,6 +690,8 @@ app.post('/api/photos/upload', requireOwner, upload.array('files'), async (req, 
     const hasCustomCoords =
       latRaw !== null && lngRaw !== null && Number.isFinite(latRaw) && Number.isFinite(lngRaw);
 
+    const deferIndex = req.body.deferIndex === 'true' || req.body.deferIndex === '1';
+
     const saved = [];
     for (const file of files) {
       // Fix latin1 filename encoding from multipart headers when UTF-8 Cyrillic is sent
@@ -700,7 +705,9 @@ app.post('/api/photos/upload', requireOwner, upload.array('files'), async (req, 
         overrideExif: hasCustomCoords ? { lat: Number(latRaw.toFixed(6)), lng: Number(lngRaw.toFixed(6)) } : undefined,
       });
       saved.push(photo);
-      aiSearch.enqueuePhoto(photo.id);
+      if (!deferIndex) {
+        aiSearch.enqueuePhoto(photo.id);
+      }
     }
 
     res.status(201).json(saved);
@@ -731,12 +738,15 @@ app.post('/api/photos/upload-archive', requireOwner, archiveUpload.single('archi
     const hasCustomCoords =
       latRaw !== null && lngRaw !== null && Number.isFinite(latRaw) && Number.isFinite(lngRaw);
 
+    const deferIndex = req.body.deferIndex === 'true' || req.body.deferIndex === '1';
+
     const job = startArchiveImportJob(req.file.path, decodedName, {
       albumId,
       place,
       isPrivate,
       isFavorite,
       overrideExif: hasCustomCoords ? { lat: Number(latRaw.toFixed(6)), lng: Number(lngRaw.toFixed(6)) } : undefined,
+      deferIndex,
     });
     res.status(202).json(job);
   } catch (err) {
@@ -757,7 +767,7 @@ app.get('/api/photos/archive-jobs/:jobId', requireOwner, (req, res) => {
 // ---- Owner-Only Chunked Uploads (bypasses 100 MB proxy / Cloudflare request limits) ----
 const rawChunkParser = express.raw({
   type: 'application/octet-stream',
-  limit: '20mb',
+  limit: '25mb',
 });
 
 app.post('/api/uploads/init', requireOwner, async (req, res) => {
@@ -777,7 +787,7 @@ app.post('/api/uploads/init', requireOwner, async (req, res) => {
       res.status(400).json({ error: 'Поддерживаются архивы .zip, .7z, .rar, .tar, .tgz' });
       return;
     }
-    const maxSize = kind === 'model' ? 400 * 1024 * 1024 : 2 * 1024 * 1024 * 1024;
+    const maxSize = kind === 'model' ? 400 * 1024 * 1024 : 50 * 1024 * 1024 * 1024;
     const result = await initChunkedUpload(kind, filename, totalSize, maxSize);
     res.json(result);
   } catch (err) {
@@ -822,12 +832,15 @@ app.post('/api/photos/upload-archive/from-upload', requireOwner, (req, res) => {
     const hasCustomCoords =
       latRaw !== null && lngRaw !== null && Number.isFinite(latRaw) && Number.isFinite(lngRaw);
 
+    const deferIndex = Boolean(req.body.deferIndex);
+
     const job = startArchiveImportJob(consumed.filePath, consumed.originalName, {
       albumId,
       place,
       isPrivate,
       isFavorite,
       overrideExif: hasCustomCoords ? { lat: Number(latRaw.toFixed(6)), lng: Number(lngRaw.toFixed(6)) } : undefined,
+      deferIndex,
     });
     res.status(202).json(job);
   } catch (err) {
@@ -1375,6 +1388,44 @@ app.delete('/api/subjects/:id/photos/:photoId', requireOwner, (req, res) => {
     res.status(404).json({ error: 'Фото не найдено в этой группе' });
     return;
   }
+  res.json({ ok: true });
+});
+
+app.delete('/api/subjects/:id/photos/:photoId/crop', requireOwner, (req, res) => {
+  const clusterId = String(req.params.id || '');
+  const photoId = String(req.params.photoId || '');
+  const removed = deletePhotoDetectionsInCluster(clusterId, photoId);
+  if (removed.deletedCount === 0) {
+    res.status(404).json({ error: 'Кроп не найден в этой группе' });
+    return;
+  }
+  for (const fn of removed.cropFilenames) {
+    fs.unlink(path.join(config.cropsDir, fn), () => undefined);
+  }
+  res.json({ ok: true, deletedCount: removed.deletedCount });
+});
+
+app.delete('/api/subjects/:id', requireOwner, (req, res) => {
+  const clusterId = String(req.params.id || '');
+  const removed = deleteSubjectCluster(clusterId);
+  if (!removed) {
+    res.status(404).json({ error: 'Группа не найдена' });
+    return;
+  }
+  for (const fn of removed.cropFilenames) {
+    fs.unlink(path.join(config.cropsDir, fn), () => undefined);
+  }
+  res.json({ ok: true, deletedCount: removed.deletedCount });
+});
+
+app.delete('/api/detections/:id', requireOwner, (req, res) => {
+  const detectionId = String(req.params.id || '');
+  const removed = deleteSubjectDetection(detectionId);
+  if (!removed) {
+    res.status(404).json({ error: 'Кроп не найден' });
+    return;
+  }
+  fs.unlink(path.join(config.cropsDir, removed.cropFilename), () => undefined);
   res.json({ ok: true });
 });
 

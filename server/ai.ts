@@ -65,6 +65,18 @@ class AiSearchService {
   private modelProgress: string | null = null;
   private lastError: string | null = null;
   private textVecCache = new Map<string, Float32Array>();
+  private uploadHoldCount = 0;
+
+  public beginUploadHold(): void {
+    this.uploadHoldCount += 1;
+  }
+
+  public endUploadHold(): void {
+    this.uploadHoldCount = Math.max(0, this.uploadHoldCount - 1);
+    if (this.uploadHoldCount === 0 && this.queue.length > 0) {
+      void this.drainQueue();
+    }
+  }
 
   private async getQuerySemanticVector(query: string): Promise<Float32Array> {
     const key = query.trim().toLocaleLowerCase('ru-RU');
@@ -202,12 +214,12 @@ class AiSearchService {
   }
 
   private async drainQueue(): Promise<void> {
-    if (this.isProcessingQueue) return;
+    if (this.isProcessingQueue || this.uploadHoldCount > 0) return;
     this.isProcessingQueue = true;
     let indexedInBatch = 0;
 
     try {
-      while (this.queue.length > 0) {
+      while (this.queue.length > 0 && this.uploadHoldCount === 0) {
         const photoId = this.queue.shift()!;
         this.queuedSet.delete(photoId);
         this.currentPhotoId = photoId;

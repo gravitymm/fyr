@@ -15,7 +15,7 @@ export interface ChunkedUploadSession {
   updatedAt: number;
 }
 
-export const CHUNK_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB per chunk (safely below 100 MB proxy/CF limits)
+export const CHUNK_SIZE_BYTES = 16 * 1024 * 1024; // 16 MB per chunk (safely below 100 MB proxy/CF limits)
 const SESSION_TTL_MS = 30 * 60 * 1000;
 
 const sessions = new Map<string, ChunkedUploadSession>();
@@ -41,8 +41,11 @@ export async function initChunkedUpload(
     throw new Error('Пустой файл');
   }
   if (totalSize > maxSize) {
-    const maxMb = Math.round(maxSize / (1024 * 1024));
-    throw new Error(`Файл слишком большой (максимум ${maxMb} МБ)`);
+    const label =
+      maxSize >= 1024 * 1024 * 1024
+        ? `${Math.round(maxSize / (1024 * 1024 * 1024))} ГБ`
+        : `${Math.round(maxSize / (1024 * 1024))} МБ`;
+    throw new Error(`Файл слишком большой (максимум ${label})`);
   }
 
   const id = crypto.randomUUID().replace(/-/g, '');

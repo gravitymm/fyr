@@ -34,10 +34,37 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+export interface UploadProgressInfo {
+  loaded: number;
+  total: number;
+  pct: number;
+  bytesPerSec: number;
+}
+
+export interface ArchiveJobItem {
+  name: string;
+  relativePath: string;
+  sizeBytes: number;
+  status: 'pending' | 'processing' | 'done' | 'error';
+  error?: string;
+}
+
+export interface ArchiveJobResponse {
+  id: string;
+  archiveName: string;
+  status: 'extracting' | 'processing' | 'done' | 'error';
+  total: number;
+  done: number;
+  failed: number;
+  currentFile: string;
+  error: string | null;
+  items: ArchiveJobItem[];
+}
+
 async function uploadFileInChunks(
   file: File,
   kind: 'model' | 'archive',
-  onProgress?: (pct: number) => void
+  onProgress?: (info: UploadProgressInfo) => void
 ): Promise<string> {
   const init = await request<{ uploadId: string; chunkSize: number }>('/api/uploads/init', {
     method: 'POST',
@@ -50,9 +77,10 @@ async function uploadFileInChunks(
   });
 
   const { uploadId, chunkSize } = init;
+  const startedAt = performance.now();
   try {
     let offset = 0;
-    onProgress?.(0);
+    onProgress?.({ loaded: 0, total: file.size, pct: 0, bytesPerSec: 0 });
     while (offset < file.size) {
       const end = Math.min(file.size, offset + chunkSize);
       const slice = file.slice(offset, end);
@@ -76,7 +104,13 @@ async function uploadFileInChunks(
         throw new Error(msg);
       }
       offset = end;
-      onProgress?.(Math.min(100, Math.round((offset / file.size) * 100)));
+      const elapsedSec = Math.max(0.05, (performance.now() - startedAt) / 1000);
+      onProgress?.({
+        loaded: offset,
+        total: file.size,
+        pct: Math.min(100, Math.round((offset / file.size) * 100)),
+        bytesPerSec: Math.round(offset / elapsedSec),
+      });
     }
     return uploadId;
   } catch (err) {
@@ -208,23 +242,65 @@ export const api = {
       method: 'DELETE',
     }),
 
-  uploadPhotos: async (formData: FormData): Promise<Photo[]> => {
-    const res = await fetch('/api/photos/upload', {
-      method: 'POST',
-      credentials: 'include',
-      body: formData,
-    });
-    if (!res.ok) {
-      let msg = `Ошибка загрузки (${res.status})`;
-      try {
-        const data = (await res.json()) as { error?: string };
-        if (data?.error) msg = data.error;
-      } catch {
-        // ignore
+  uploadPhotos: async (
+    formData: FormData,
+    onProgress?: (info: UploadProgressInfo) => void
+  ): Promise<Photo[]> => {
+    if (!onProgress) {
+      const res = await fetch('/api/photos/upload', {
+        method: 'POST',
+        credentials: 'include',
+        body: formData,
+      });
+      if (!res.ok) {
+        let msg = `Ошибка загрузки (${res.status})`;
+        try {
+          const data = (await res.json()) as { error?: string };
+          if (data?.error) msg = data.error;
+        } catch {
+          // ignore
+        }
+        throw new Error(msg);
       }
-      throw new Error(msg);
+      return (await res.json()) as Photo[];
     }
-    return (await res.json()) as Photo[];
+
+    return new Promise<Photo[]>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      const startedAt = performance.now();
+      xhr.open('POST', '/api/photos/upload');
+      xhr.withCredentials = true;
+      xhr.upload.onprogress = (ev) => {
+        if (!ev.lengthComputable || ev.total <= 0) return;
+        const elapsedSec = Math.max(0.05, (performance.now() - startedAt) / 1000);
+        onProgress({
+          loaded: ev.loaded,
+          total: ev.total,
+          pct: Math.min(100, Math.round((ev.loaded / ev.total) * 100)),
+          bytesPerSec: Math.round(ev.loaded / elapsedSec),
+        });
+      };
+      xhr.onerror = () => reject(new Error('Сетевая ошибка при загрузке файла'));
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            resolve(JSON.parse(xhr.responseText) as Photo[]);
+          } catch {
+            reject(new Error('Некорректный ответ сервера'));
+          }
+          return;
+        }
+        let msg = `Ошибка загрузки (${xhr.status})`;
+        try {
+          const data = JSON.parse(xhr.responseText) as { error?: string };
+          if (data?.error) msg = data.error;
+        } catch {
+          // ignore
+        }
+        reject(new Error(msg));
+      };
+      xhr.send(formData);
+    });
   },
 
   uploadArchive: async (
@@ -236,20 +312,12 @@ export const api = {
       lng?: number | null;
       isPrivate?: boolean;
       isFavorite?: boolean;
+      deferIndex?: boolean;
     },
-    onProgress?: (pct: number) => void
-  ): Promise<{
-    id: string;
-    archiveName: string;
-    status: 'extracting' | 'processing' | 'done' | 'error';
-    total: number;
-    done: number;
-    failed: number;
-    currentFile: string;
-    error: string | null;
-  }> => {
+    onProgress?: (info: UploadProgressInfo) => void
+  ): Promise<ArchiveJobResponse> => {
     const uploadId = await uploadFileInChunks(file, 'archive', onProgress);
-    return request('/api/photos/upload-archive/from-upload', {
+    return request<ArchiveJobResponse>('/api/photos/upload-archive/from-upload', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -260,21 +328,13 @@ export const api = {
         lng: meta.lng ?? null,
         isPrivate: Boolean(meta.isPrivate),
         isFavorite: Boolean(meta.isFavorite),
+        deferIndex: Boolean(meta.deferIndex),
       }),
     });
   },
 
   getArchiveJob: (jobId: string) =>
-    request<{
-      id: string;
-      archiveName: string;
-      status: 'extracting' | 'processing' | 'done' | 'error';
-      total: number;
-      done: number;
-      failed: number;
-      currentFile: string;
-      error: string | null;
-    }>(`/api/photos/archive-jobs/${encodeURIComponent(jobId)}`),
+    request<ArchiveJobResponse>(`/api/photos/archive-jobs/${encodeURIComponent(jobId)}`),
 
   updatePhoto: (
     id: string,
@@ -614,6 +674,24 @@ export const api = {
       { method: 'DELETE' }
     ),
 
+  deletePhotoCropFromSubject: (clusterId: string, photoId: string) =>
+    request<{ ok: boolean; deletedCount: number }>(
+      `/api/subjects/${encodeURIComponent(clusterId)}/photos/${encodeURIComponent(photoId)}/crop`,
+      { method: 'DELETE' }
+    ),
+
+  deleteSubject: (clusterId: string) =>
+    request<{ ok: boolean; deletedCount: number }>(
+      `/api/subjects/${encodeURIComponent(clusterId)}`,
+      { method: 'DELETE' }
+    ),
+
+  deleteDetection: (detectionId: string) =>
+    request<{ ok: boolean }>(
+      `/api/detections/${encodeURIComponent(detectionId)}`,
+      { method: 'DELETE' }
+    ),
+
   getAiModels: () => request<CustomModelsStatus>('/api/search/models'),
 
   uploadAiModel: async (
@@ -621,7 +699,7 @@ export const api = {
     file: File,
     onProgress?: (pct: number) => void
   ): Promise<CustomModelsStatus> => {
-    const uploadId = await uploadFileInChunks(file, 'model', onProgress);
+    const uploadId = await uploadFileInChunks(file, 'model', (info) => onProgress?.(info.pct));
     return request<CustomModelsStatus>(`/api/search/models/${encodeURIComponent(slot)}/from-upload`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

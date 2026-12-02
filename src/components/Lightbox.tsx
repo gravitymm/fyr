@@ -983,29 +983,57 @@ export function Lightbox({
                     {detectedSubjects.map((sub) => {
                       const isActive = hoveredSubjectId === sub.id;
                       return (
-                        <button
+                        <div
                           key={sub.id}
-                          type="button"
                           onMouseEnter={() => setHoveredSubjectId(sub.id)}
                           onMouseLeave={() => setHoveredSubjectId((cur) => (cur === sub.id ? null : cur))}
-                          onFocus={() => setHoveredSubjectId(sub.id)}
-                          onBlur={() => setHoveredSubjectId((cur) => (cur === sub.id ? null : cur))}
-                          onClick={() => {
-                            if (sub.clusterId && onOpenSubject) {
-                              onOpenSubject(sub.clusterId);
-                            }
-                          }}
-                          className={`inline-flex items-center gap-2 pr-2.5 pl-1 py-1 rounded-full border transition-colors cursor-pointer ${
+                          className={`inline-flex items-center gap-1 rounded-full border transition-colors ${
                             isActive
                               ? 'border-sky-400/80 bg-sky-500/15 text-white'
                               : 'border-zinc-800 bg-zinc-950/75 hover:border-zinc-600'
                           }`}
                         >
-                          <img src={sub.cropUrl} alt="" className="w-7 h-7 rounded-full object-cover shrink-0" />
-                          <span className="text-xs text-zinc-200 max-w-[120px] truncate">
-                            {sub.clusterName || 'Персонаж'}
-                          </span>
-                        </button>
+                          <button
+                            type="button"
+                            onFocus={() => setHoveredSubjectId(sub.id)}
+                            onBlur={() => setHoveredSubjectId((cur) => (cur === sub.id ? null : cur))}
+                            onClick={() => {
+                              if (sub.clusterId && onOpenSubject) {
+                                onOpenSubject(sub.clusterId);
+                              }
+                            }}
+                            className={`inline-flex items-center gap-2 pl-1 py-1 cursor-pointer ${
+                              isOwner ? 'pr-1' : 'pr-2.5'
+                            }`}
+                          >
+                            <img src={sub.cropUrl} alt="" className="w-7 h-7 rounded-full object-cover shrink-0" />
+                            <span className="text-xs text-zinc-200 max-w-[120px] truncate">
+                              {sub.clusterName || 'Персонаж'}
+                            </span>
+                          </button>
+                          {isOwner && (
+                            <button
+                              type="button"
+                              title="Удалить этот кроп"
+                              aria-label="Удалить этот кроп"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void (async () => {
+                                  try {
+                                    await api.deleteDetection(sub.id);
+                                    setDetectedSubjects((prev) => prev.filter((item) => item.id !== sub.id));
+                                    setHoveredSubjectId((cur) => (cur === sub.id ? null : cur));
+                                  } catch {
+                                    // ignore
+                                  }
+                                })();
+                              }}
+                              className="w-6 h-6 mr-1 rounded-full flex items-center justify-center text-zinc-400 hover:text-red-400 hover:bg-red-500/15 transition-colors cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       );
                     })}
                   </div>

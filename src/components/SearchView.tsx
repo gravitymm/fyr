@@ -110,6 +110,7 @@ export function SearchView({
   const [merging, setMerging] = useState(false);
   const [mergeCandidates, setMergeCandidates] = useState<Array<SubjectCluster & { similarity?: number }>>([]);
   const [detachMode, setDetachMode] = useState(false);
+  const [deleteCropMode, setDeleteCropMode] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
 
   // Owner custom ONNX models modal
@@ -169,6 +170,7 @@ export function SearchView({
     setRenaming(false);
     setMerging(false);
     setDetachMode(false);
+    setDeleteCropMode(false);
     if (queryImagePreview) {
       URL.revokeObjectURL(queryImagePreview);
       setQueryImagePreview(null);
@@ -396,6 +398,52 @@ export function SearchView({
       onToast('Фото откреплено от этого персонажа');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Ошибка открепления', 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleDeletePhotoCrop(photoId: string) {
+    if (!activeCluster || busyAction) return;
+    setBusyAction(true);
+    try {
+      await api.deletePhotoCropFromSubject(activeCluster.id, photoId);
+      const remaining = results.filter((r) => r.photo.id !== photoId);
+      setResults(remaining);
+      await loadSubjectsAndStatus();
+      onToast('Кроп удалён');
+      if (remaining.length === 0) {
+        setDeleteCropMode(false);
+        handleResetAll();
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Ошибка удаления кропа', 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleDeleteCluster(cluster: SubjectCluster) {
+    if (busyAction) return;
+    const ok = await confirm({
+      title: `Удалить все кропы «${cluster.name || 'без имени'}»?`,
+      description: `Будут удалены только распознанные кропы этой группы (${cluster.photoCount} фото). Сами фотографии в галерее останутся нетронутыми.`,
+      confirmLabel: 'Удалить кропы',
+      danger: true,
+    });
+    if (!ok) return;
+    setBusyAction(true);
+    try {
+      await api.deleteSubject(cluster.id);
+      if (activeCluster?.id === cluster.id) {
+        setDeleteCropMode(false);
+        setDetachMode(false);
+        handleResetAll();
+      }
+      await loadSubjectsAndStatus();
+      onToast('Кропы группы удалены');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Ошибка удаления кропов', 'error');
     } finally {
       setBusyAction(false);
     }
@@ -1019,10 +1067,11 @@ export function SearchView({
                 type="button"
                 onClick={() => {
                   setDetachMode((v) => !v);
+                  setDeleteCropMode(false);
                   setMerging(false);
                 }}
-                title={detachMode ? 'Выйти из режима открепления' : 'Убрать лишние фото из этой группы'}
-                aria-label="Убрать лишние фото"
+                title={detachMode ? 'Выйти из режима открепления' : 'Открепить фото в отдельную группу'}
+                aria-label="Открепить фото"
                 className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
                 style={{
                   backgroundColor: detachMode ? 'var(--accent-soft)' : 'var(--surface-2)',
@@ -1031,6 +1080,25 @@ export function SearchView({
                 }}
               >
                 <Scissors className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteCropMode((v) => !v);
+                  setDetachMode(false);
+                  setMerging(false);
+                }}
+                title={deleteCropMode ? 'Выйти из режима удаления кропов' : 'Удалять отдельные кропы по клику'}
+                aria-label="Удалить кропы по клику"
+                className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
+                style={{
+                  backgroundColor: deleteCropMode ? 'var(--private-bg)' : 'var(--surface-2)',
+                  borderColor: deleteCropMode ? 'var(--private-border)' : 'var(--border)',
+                  color: deleteCropMode ? 'var(--private-text)' : 'var(--text-secondary)',
+                }}
+              >
+                <X className="w-3.5 h-3.5" />
               </button>
 
               <button
@@ -1046,6 +1114,22 @@ export function SearchView({
                 }}
               >
                 {activeCluster.isHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+              </button>
+
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => void handleDeleteCluster(activeCluster)}
+                title="Удалить все кропы этой группы (фото останутся)"
+                aria-label="Удалить все кропы группы"
+                className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--surface-2)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--private-text)',
+                }}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
@@ -1131,38 +1215,56 @@ export function SearchView({
           ) : (
             <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-9 gap-2.5">
               {visibleSubjects.map((sub) => (
-                <button
+                <div
                   key={sub.id}
-                  type="button"
-                  onClick={() => void openCluster(sub)}
-                  className={`group text-left space-y-1.5 cursor-pointer ${sub.isHidden ? 'opacity-50' : ''}`}
+                  className={`group relative text-left space-y-1.5 ${sub.isHidden ? 'opacity-50' : ''}`}
                 >
-                  <div
-                    className="relative aspect-square rounded-2xl overflow-hidden border transition-all"
-                    style={{
-                      backgroundColor: 'var(--surface-2)',
-                      borderColor: 'var(--border)',
-                    }}
+                  <button
+                    type="button"
+                    onClick={() => void openCluster(sub)}
+                    className="w-full text-left space-y-1.5 cursor-pointer"
                   >
-                    <img
-                      src={sub.coverCropUrl}
-                      alt={sub.name || 'Персонаж'}
-                      loading="lazy"
-                      decoding="async"
-                      className="w-full h-full object-cover block transition-transform duration-300 group-hover:scale-105"
-                    />
-                    <span
-                      className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-medium bg-black/70 text-white"
+                    <div
+                      className="relative aspect-square rounded-2xl overflow-hidden border transition-all"
+                      style={{
+                        backgroundColor: 'var(--surface-2)',
+                        borderColor: 'var(--border)',
+                      }}
                     >
-                      {sub.photoCount}
-                    </span>
-                  </div>
-                  {sub.name && (
-                    <div className="text-xs font-medium truncate px-0.5" style={{ color: 'var(--text)' }}>
-                      {sub.name}
+                      <img
+                        src={sub.coverCropUrl}
+                        alt={sub.name || 'Персонаж'}
+                        loading="lazy"
+                        decoding="async"
+                        className="w-full h-full object-cover block transition-transform duration-300 group-hover:scale-105"
+                      />
+                      <span
+                        className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-medium bg-black/70 text-white"
+                      >
+                        {sub.photoCount}
+                      </span>
                     </div>
+                    {sub.name && (
+                      <div className="text-xs font-medium truncate px-0.5" style={{ color: 'var(--text)' }}>
+                        {sub.name}
+                      </div>
+                    )}
+                  </button>
+                  {isOwner && (
+                    <button
+                      type="button"
+                      title="Удалить кропы этой группы"
+                      aria-label="Удалить кропы группы"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDeleteCluster(sub);
+                      }}
+                      className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/70 text-white/85 hover:bg-red-600 hover:text-white flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
                   )}
-                </button>
+                </div>
               ))}
             </div>
           )}
@@ -1170,20 +1272,27 @@ export function SearchView({
         );
       })()}
 
-      {/* Detach hint banner when owner is cleaning a cluster */}
-      {activeCluster && detachMode && isOwner && (
+      {/* Detach / Delete-crop hint banner when owner is cleaning a cluster */}
+      {activeCluster && (detachMode || deleteCropMode) && isOwner && (
         <div
           className="rounded-xl border px-3.5 py-2 flex items-center justify-between gap-2 text-xs"
           style={{
-            backgroundColor: 'var(--accent-soft)',
-            borderColor: 'var(--accent-border)',
-            color: 'var(--accent)',
+            backgroundColor: deleteCropMode ? 'var(--private-bg)' : 'var(--accent-soft)',
+            borderColor: deleteCropMode ? 'var(--private-border)' : 'var(--accent-border)',
+            color: deleteCropMode ? 'var(--private-text)' : 'var(--accent)',
           }}
         >
-          <span>Нажмите на любое лишнее фото, чтобы открепить его от этого персонажа</span>
+          <span>
+            {deleteCropMode
+              ? 'Нажмите на фото, чтобы удалить его кроп из этой группы (само фото в галерее останется)'
+              : 'Нажмите на любое лишнее фото, чтобы открепить его от этого персонажа'}
+          </span>
           <button
             type="button"
-            onClick={() => setDetachMode(false)}
+            onClick={() => {
+              setDetachMode(false);
+              setDeleteCropMode(false);
+            }}
             className="font-medium underline cursor-pointer shrink-0"
           >
             Готово
@@ -1211,13 +1320,15 @@ export function SearchView({
           photos={photosList}
           loading={searching}
           isOwner={isOwner}
-          canSelect={!detachMode}
+          canSelect={!detachMode && !deleteCropMode}
           showExifOverlay={showExifOverlay}
           groupMode="flat"
           selectedIds={selectedIds}
-          selectionMode={detachMode ? false : selectionMode}
+          selectionMode={detachMode || deleteCropMode ? false : selectionMode}
           onOpenPhoto={(photo) => {
-            if (detachMode && activeCluster && isOwner) {
+            if (deleteCropMode && activeCluster && isOwner) {
+              void handleDeletePhotoCrop(photo.id);
+            } else if (detachMode && activeCluster && isOwner) {
               void handleDetachPhoto(photo.id);
             } else {
               onOpenPhoto(photo);

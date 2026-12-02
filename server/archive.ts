@@ -2,16 +2,21 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { spawn } from 'node:child_process';
 import { config } from './config.js';
 import { processAndSavePhoto, type SavePhotoOptions } from './media.js';
 import { aiSearch } from './ai.js';
 
-const execFileAsync = promisify(execFile);
-
 export const ALLOWED_ARCHIVE_EXTS = new Set(['.zip', '.7z', '.rar', '.tar', '.tgz', '.gz']);
 const ALLOWED_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.avif']);
+
+export interface ArchiveItemStatus {
+  name: string;
+  relativePath: string;
+  sizeBytes: number;
+  status: 'pending' | 'processing' | 'done' | 'error';
+  error?: string;
+}
 
 export interface ArchiveJobStatus {
   id: string;
@@ -22,6 +27,7 @@ export interface ArchiveJobStatus {
   failed: number;
   currentFile: string;
   error: string | null;
+  items: ArchiveItemStatus[];
   createdAt: number;
 }
 
@@ -61,15 +67,18 @@ function mimeFromExt(ext: string): string {
 }
 
 async function runCmd(cmd: string, args: string[]): Promise<boolean> {
-  try {
-    await execFileAsync(cmd, args, {
-      maxBuffer: 16 * 1024 * 1024,
-      windowsHide: true,
-    });
-    return true;
-  } catch {
-    return false;
-  }
+  return new Promise<boolean>((resolve) => {
+    try {
+      const child = spawn(cmd, args, {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      child.on('error', () => resolve(false));
+      child.on('close', (code) => resolve(code === 0));
+    } catch {
+      resolve(false);
+    }
+  });
 }
 
 async function extractArchiveToDir(archivePath: string, originalName: string, outDir: string): Promise<void> {
@@ -128,8 +137,10 @@ async function extractArchiveToDir(archivePath: string, originalName: string, ou
   throw new Error(`Не удалось распаковать архив «${originalName}». Поддерживаются .zip, .7z, .tar, .tgz (.rar при наличии 7z/unrar).`);
 }
 
-async function collectImageFiles(rootDir: string): Promise<Array<{ fullPath: string; displayName: string }>> {
-  const results: Array<{ fullPath: string; displayName: string }> = [];
+async function collectImageFiles(
+  rootDir: string
+): Promise<Array<{ fullPath: string; displayName: string; relativePath: string; sizeBytes: number }>> {
+  const results: Array<{ fullPath: string; displayName: string; relativePath: string; sizeBytes: number }> = [];
   const resolvedRoot = path.resolve(rootDir);
 
   async function walk(dir: string) {
@@ -146,7 +157,15 @@ async function collectImageFiles(rootDir: string): Promise<Array<{ fullPath: str
       } else if (ent.isFile()) {
         const ext = path.extname(ent.name).toLowerCase();
         if (ALLOWED_IMAGE_EXTS.has(ext)) {
-          results.push({ fullPath: full, displayName: ent.name });
+          let sizeBytes = 0;
+          try {
+            const st = await fs.stat(full);
+            sizeBytes = st.size;
+          } catch {
+            // ignore
+          }
+          const relativePath = path.relative(resolvedRoot, full).split(path.sep).join('/');
+          results.push({ fullPath: full, displayName: ent.name, relativePath, sizeBytes });
         }
       }
     }
@@ -159,7 +178,7 @@ async function collectImageFiles(rootDir: string): Promise<Array<{ fullPath: str
 export function startArchiveImportJob(
   archivePath: string,
   originalName: string,
-  photoOptions: SavePhotoOptions
+  photoOptions: SavePhotoOptions & { deferIndex?: boolean }
 ): ArchiveJobStatus {
   pruneOldJobs();
   const job: ArchiveJobStatus = {
@@ -171,13 +190,17 @@ export function startArchiveImportJob(
     failed: 0,
     currentFile: `Распаковка ${originalName}...`,
     error: null,
+    items: [],
     createdAt: Date.now(),
   };
   archiveJobs.set(job.id, job);
 
   const extractDir = path.join(config.tmpDir, `arch-${job.id}`);
+  const deferIndex = Boolean(photoOptions.deferIndex);
 
   void (async () => {
+    const savedPhotoIds: string[] = [];
+    aiSearch.beginUploadHold();
     try {
       await extractArchiveToDir(archivePath, originalName, extractDir);
       const images = await collectImageFiles(extractDir);
@@ -190,9 +213,18 @@ export function startArchiveImportJob(
 
       job.status = 'processing';
       job.total = images.length;
+      job.items = images.map((img) => ({
+        name: img.displayName,
+        relativePath: img.relativePath,
+        sizeBytes: img.sizeBytes,
+        status: 'pending',
+      }));
 
-      for (const img of images) {
-        job.currentFile = img.displayName;
+      for (let i = 0; i < images.length; i++) {
+        const img = images[i];
+        const item = job.items[i];
+        job.currentFile = img.relativePath;
+        item.status = 'processing';
         try {
           const ext = path.extname(img.displayName).toLowerCase();
           const saved = await processAndSavePhoto(img.fullPath, img.displayName, mimeFromExt(ext), {
@@ -202,9 +234,12 @@ export function startArchiveImportJob(
             isFavorite: photoOptions.isFavorite,
             overrideExif: photoOptions.overrideExif,
           });
-          aiSearch.enqueuePhoto(saved.id);
+          savedPhotoIds.push(saved.id);
+          item.status = 'done';
           job.done += 1;
-        } catch {
+        } catch (err) {
+          item.status = 'error';
+          item.error = err instanceof Error ? err.message : 'Ошибка обработки фото';
           job.failed += 1;
         }
       }
@@ -218,6 +253,12 @@ export function startArchiveImportJob(
     } finally {
       await fs.unlink(archivePath).catch(() => undefined);
       await fs.rm(extractDir, { recursive: true, force: true }).catch(() => undefined);
+      aiSearch.endUploadHold();
+      if (!deferIndex) {
+        for (const id of savedPhotoIds) {
+          aiSearch.enqueuePhoto(id);
+        }
+      }
     }
   })();
 
