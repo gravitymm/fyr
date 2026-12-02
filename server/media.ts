@@ -1,11 +1,61 @@
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import sharp from 'sharp';
 import exifr from 'exifr';
 import { config } from './config.js';
-import { insertPhoto, insertWithMePhoto } from './db.js';
+import {
+  findPhotoByFileHash,
+  insertPhoto,
+  insertWithMePhoto,
+  listPhotosWithoutFileHash,
+  setPhotoFileHash,
+} from './db.js';
 import type { Photo, PhotoWithMe } from '../shared/types.js';
+
+export class DuplicatePhotoError extends Error {
+  public readonly code = 'DUPLICATE_PHOTO';
+  public readonly existingId: string;
+  public readonly existingTitle: string;
+
+  constructor(existingId: string, existingTitle: string) {
+    super('Уже есть в галерее (дубликат)');
+    this.name = 'DuplicatePhotoError';
+    this.existingId = existingId;
+    this.existingTitle = existingTitle;
+  }
+}
+
+export async function computeFileSha256(input: Buffer | string): Promise<string> {
+  if (Buffer.isBuffer(input)) {
+    return crypto.createHash('sha256').update(input).digest('hex');
+  }
+  return new Promise<string>((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fsSync.createReadStream(input);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', reject);
+    stream.on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
+export async function backfillMissingPhotoHashes(): Promise<number> {
+  const rows = listPhotosWithoutFileHash();
+  let updated = 0;
+  for (const row of rows) {
+    const filePath = path.join(config.originalsDir, row.filename);
+    if (!fsSync.existsSync(filePath)) continue;
+    try {
+      const hash = await computeFileSha256(filePath);
+      setPhotoFileHash(row.id, hash);
+      updated += 1;
+    } catch {
+      // ignore missing/corrupt files
+    }
+  }
+  return updated;
+}
 
 function formatShutter(exposureTime?: number): string | null {
   if (!exposureTime || !Number.isFinite(exposureTime) || exposureTime <= 0) return null;
@@ -65,6 +115,15 @@ export async function processAndSavePhoto(
   mimeType: string,
   options: SavePhotoOptions = {}
 ): Promise<Photo> {
+  const fileHash = await computeFileSha256(input);
+  const duplicate = findPhotoByFileHash(fileHash);
+  if (duplicate) {
+    if (typeof input === 'string') {
+      await fs.unlink(input).catch(() => undefined);
+    }
+    throw new DuplicatePhotoError(duplicate.id, duplicate.title);
+  }
+
   const id = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
   const ext = extensionFromMime(mimeType, originalName);
   const filename = `${id}${ext}`;
@@ -205,6 +264,7 @@ export async function processAndSavePhoto(
     takenAt,
     lat,
     lng,
+    fileHash,
   });
 }
 

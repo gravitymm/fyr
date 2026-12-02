@@ -80,12 +80,16 @@ db.exec(`
   );
 `);
 
-// Safe migration: add share_token column to photos if missing
+// Safe migration: add share_token & file_hash columns to photos if missing
 const photoCols = db.prepare('PRAGMA table_info(photos)').all() as Array<{ name: string }>;
 if (!photoCols.some((c) => c.name === 'share_token')) {
   db.exec('ALTER TABLE photos ADD COLUMN share_token TEXT');
 }
+if (!photoCols.some((c) => c.name === 'file_hash')) {
+  db.exec('ALTER TABLE photos ADD COLUMN file_hash TEXT');
+}
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_photos_share_token ON photos(share_token) WHERE share_token IS NOT NULL');
+db.exec('CREATE INDEX IF NOT EXISTS idx_photos_file_hash ON photos(file_hash) WHERE file_hash IS NOT NULL');
 
 // Safe migration: shares table for photos, albums & multi-photo collections
 db.exec(`
@@ -835,6 +839,7 @@ export function insertPhoto(data: {
   takenAt?: string | null;
   lat?: number | null;
   lng?: number | null;
+  fileHash?: string | null;
   createdAt?: string;
 }): Photo {
   const createdAt = data.createdAt || new Date().toISOString();
@@ -843,8 +848,8 @@ export function insertPhoto(data: {
       id, filename, original_name, mime_type, title, description,
       album_id, place, is_favorite, is_private, width, height,
       camera, lens, focal_length, aperture, shutter_speed, iso,
-      taken_at, lat, lng, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      taken_at, lat, lng, file_hash, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     data.id,
     data.filename,
@@ -867,9 +872,43 @@ export function insertPhoto(data: {
     data.takenAt ?? null,
     data.lat ?? null,
     data.lng ?? null,
+    data.fileHash ?? null,
     createdAt
   );
   return getPhotoById(data.id, true)!;
+}
+
+export function findPhotoByFileHash(
+  fileHash: string
+): { id: string; title: string; filename: string } | null {
+  if (!fileHash) return null;
+  const row = db
+    .prepare('SELECT id, title, filename FROM photos WHERE file_hash = ? LIMIT 1')
+    .get(fileHash) as { id: string; title: string; filename: string } | undefined;
+  return row ?? null;
+}
+
+export function findExistingFileHashes(hashes: string[]): string[] {
+  const clean = Array.from(
+    new Set(hashes.filter((h) => typeof h === 'string' && /^[a-f0-9]{64}$/i.test(h)).map((h) => h.toLowerCase()))
+  ).slice(0, 2000);
+  if (clean.length === 0) return [];
+  const existing: string[] = [];
+  const stmt = db.prepare('SELECT 1 FROM photos WHERE file_hash = ? LIMIT 1');
+  for (const h of clean) {
+    if (stmt.get(h)) existing.push(h);
+  }
+  return existing;
+}
+
+export function listPhotosWithoutFileHash(): Array<{ id: string; filename: string }> {
+  return db
+    .prepare("SELECT id, filename FROM photos WHERE file_hash IS NULL OR file_hash = ''")
+    .all() as unknown as Array<{ id: string; filename: string }>;
+}
+
+export function setPhotoFileHash(id: string, fileHash: string): void {
+  db.prepare('UPDATE photos SET file_hash = ? WHERE id = ?').run(fileHash, id);
 }
 
 export function updatePhoto(

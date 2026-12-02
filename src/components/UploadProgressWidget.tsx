@@ -5,13 +5,21 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
   FileArchive,
   Image as ImageIcon,
   Loader2,
   X,
 } from 'lucide-react';
 
-export type UploadItemStatus = 'queued' | 'uploading' | 'extracting' | 'processing' | 'done' | 'error';
+export type UploadItemStatus =
+  | 'queued'
+  | 'uploading'
+  | 'extracting'
+  | 'processing'
+  | 'done'
+  | 'skipped'
+  | 'error';
 
 export interface UploadItemState {
   id: string;
@@ -32,6 +40,7 @@ export interface UploadJobState {
   active: boolean;
   total: number;
   done: number;
+  skipped: number;
   failed: number;
   currentFile: string;
   finished: boolean;
@@ -47,7 +56,7 @@ interface UploadProgressWidgetProps {
   onDismiss: () => void;
 }
 
-type FilterTab = 'all' | 'active' | 'done' | 'error';
+type FilterTab = 'all' | 'active' | 'done' | 'skipped' | 'error';
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 КБ';
@@ -87,18 +96,23 @@ function itemStatusText(item: UploadItemState): string {
       return 'Обработка...';
     case 'done':
       return 'Готово';
+    case 'skipped':
+      return 'Дубликат';
     case 'error':
       return 'Ошибка';
   }
 }
 
 function sortPriority(item: UploadItemState): number {
-  if (item.kind === 'archive' && item.status !== 'done' && item.status !== 'error') return 0;
+  if (item.kind === 'archive' && item.status !== 'done' && item.status !== 'skipped' && item.status !== 'error') {
+    return 0;
+  }
   if (item.status === 'uploading' || item.status === 'extracting' || item.status === 'processing') return 1;
   if (item.status === 'error') return 2;
   if (item.kind === 'archive') return 3;
   if (item.status === 'queued') return 4;
-  return 5;
+  if (item.status === 'skipped') return 5;
+  return 6;
 }
 
 export function UploadProgressWidget({ job, onDismiss }: UploadProgressWidgetProps) {
@@ -110,22 +124,26 @@ export function UploadProgressWidget({ job, onDismiss }: UploadProgressWidgetPro
     const items = job?.items || [];
     let activeCount = 0;
     let doneCount = 0;
+    let skippedCount = 0;
     let errorCount = 0;
     for (const it of items) {
       if (it.status === 'done') doneCount += 1;
+      else if (it.status === 'skipped') skippedCount += 1;
       else if (it.status === 'error') errorCount += 1;
       else activeCount += 1;
     }
-    return { total: items.length, activeCount, doneCount, errorCount };
+    return { total: items.length, activeCount, doneCount, skippedCount, errorCount };
   }, [job?.items]);
 
   const filteredItems = useMemo(() => {
     const items = job?.items || [];
     let list = items;
     if (filter === 'active') {
-      list = items.filter((it) => it.status !== 'done' && it.status !== 'error');
+      list = items.filter((it) => it.status !== 'done' && it.status !== 'skipped' && it.status !== 'error');
     } else if (filter === 'done') {
       list = items.filter((it) => it.status === 'done');
+    } else if (filter === 'skipped') {
+      list = items.filter((it) => it.status === 'skipped');
     } else if (filter === 'error') {
       list = items.filter((it) => it.status === 'error');
     }
@@ -138,7 +156,7 @@ export function UploadProgressWidget({ job, onDismiss }: UploadProgressWidgetPro
 
   if (!job) return null;
 
-  const processed = job.done + job.failed;
+  const processed = job.done + job.skipped + job.failed;
   // Blend byte upload progress when uploading a big archive before its photo count is known
   const photoPct = job.total > 0 ? Math.round((processed / job.total) * 100) : 0;
   const bytePct = job.totalBytes > 0 ? Math.round((job.loadedBytes / job.totalBytes) * 100) : 0;
@@ -184,9 +202,13 @@ export function UploadProgressWidget({ job, onDismiss }: UploadProgressWidgetPro
             <div className="min-w-0">
               <div className="text-xs font-semibold truncate">
                 {job.finished
-                  ? job.failed > 0
-                    ? `Загрузка завершена · ${job.done} готово, ошибок: ${job.failed}`
-                    : `Загружено фото: ${job.done}`
+                  ? [
+                      `Загружено: ${job.done}`,
+                      job.skipped > 0 ? `дубликатов: ${job.skipped}` : '',
+                      job.failed > 0 ? `ошибок: ${job.failed}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
                   : `Загрузка · ${processed} из ${job.total}`}
               </div>
               <div className="text-[11px] truncate flex items-center gap-1.5" style={{ color: 'var(--muted)' }}>
@@ -261,11 +283,14 @@ export function UploadProgressWidget({ job, onDismiss }: UploadProgressWidgetPro
             >
               {(
                 [
-                  { id: 'all', label: 'Все', count: stats.total },
-                  { id: 'active', label: 'В работе', count: stats.activeCount },
-                  { id: 'done', label: 'Готово', count: stats.doneCount },
-                  { id: 'error', label: 'Ошибки', count: stats.errorCount },
-                ] as const
+                  { id: 'all' as const, label: 'Все', count: stats.total },
+                  { id: 'active' as const, label: 'В работе', count: stats.activeCount },
+                  { id: 'done' as const, label: 'Готово', count: stats.doneCount },
+                  ...(stats.skippedCount > 0
+                    ? [{ id: 'skipped' as const, label: 'Дубликаты', count: stats.skippedCount }]
+                    : []),
+                  { id: 'error' as const, label: 'Ошибки', count: stats.errorCount },
+                ]
               ).map((tab) => {
                 const isSelected = filter === tab.id;
                 const isErr = tab.id === 'error' && tab.count > 0;
@@ -309,6 +334,7 @@ export function UploadProgressWidget({ job, onDismiss }: UploadProgressWidgetPro
                 const isActive =
                   item.status === 'uploading' || item.status === 'extracting' || item.status === 'processing';
                 const isDone = item.status === 'done';
+                const isSkipped = item.status === 'skipped';
                 const isError = item.status === 'error';
 
                 return (
@@ -331,6 +357,8 @@ export function UploadProgressWidget({ job, onDismiss }: UploadProgressWidgetPro
                         <div className="mt-0.5 shrink-0">
                           {isDone ? (
                             <Check className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                          ) : isSkipped ? (
+                            <Copy className="w-3.5 h-3.5" style={{ color: 'var(--muted)' }} />
                           ) : isError ? (
                             <AlertCircle className="w-3.5 h-3.5" style={{ color: 'var(--private-text)' }} />
                           ) : isActive ? (

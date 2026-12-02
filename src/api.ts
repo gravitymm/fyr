@@ -45,7 +45,7 @@ export interface ArchiveJobItem {
   name: string;
   relativePath: string;
   sizeBytes: number;
-  status: 'pending' | 'processing' | 'done' | 'error';
+  status: 'pending' | 'processing' | 'done' | 'skipped' | 'error';
   error?: string;
 }
 
@@ -55,10 +55,19 @@ export interface ArchiveJobResponse {
   status: 'extracting' | 'processing' | 'done' | 'error';
   total: number;
   done: number;
+  skipped: number;
   failed: number;
   currentFile: string;
   error: string | null;
   items: ArchiveJobItem[];
+}
+
+export class DuplicateUploadError extends Error {
+  public readonly duplicate = true;
+  constructor(message = 'Уже есть в галерее (дубликат)') {
+    super(message);
+    this.name = 'DuplicateUploadError';
+  }
 }
 
 async function uploadFileInChunks(
@@ -242,6 +251,13 @@ export const api = {
       method: 'DELETE',
     }),
 
+  checkDuplicateHashes: (hashes: string[]) =>
+    request<{ existing: string[] }>('/api/photos/check-duplicates', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hashes }),
+    }),
+
   uploadPhotos: async (
     formData: FormData,
     onProgress?: (info: UploadProgressInfo) => void
@@ -254,12 +270,15 @@ export const api = {
       });
       if (!res.ok) {
         let msg = `Ошибка загрузки (${res.status})`;
+        let isDup = res.status === 409;
         try {
-          const data = (await res.json()) as { error?: string };
+          const data = (await res.json()) as { error?: string; duplicate?: boolean };
           if (data?.error) msg = data.error;
+          if (data?.duplicate) isDup = true;
         } catch {
           // ignore
         }
+        if (isDup) throw new DuplicateUploadError(msg);
         throw new Error(msg);
       }
       return (await res.json()) as Photo[];
@@ -291,11 +310,17 @@ export const api = {
           return;
         }
         let msg = `Ошибка загрузки (${xhr.status})`;
+        let isDup = xhr.status === 409;
         try {
-          const data = JSON.parse(xhr.responseText) as { error?: string };
+          const data = JSON.parse(xhr.responseText) as { error?: string; duplicate?: boolean };
           if (data?.error) msg = data.error;
+          if (data?.duplicate) isDup = true;
         } catch {
           // ignore
+        }
+        if (isDup) {
+          reject(new DuplicateUploadError(msg));
+          return;
         }
         reject(new Error(msg));
       };

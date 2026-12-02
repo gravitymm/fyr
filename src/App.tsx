@@ -11,7 +11,7 @@ import {
   Share2,
   Sun,
 } from 'lucide-react';
-import { api } from './api';
+import { api, DuplicateUploadError } from './api';
 import { Header, type AboutSubTab, type MainTab } from './components/Header';
 import { Sidebar, type GallerySection } from './components/Sidebar';
 import { PhotoGrid, type GroupMode } from './components/PhotoGrid';
@@ -897,6 +897,7 @@ export default function App() {
 
     let totalUnits = imageEntries.length + archiveEntries.length;
     let doneUnits = 0;
+    let skippedUnits = 0;
     let failedUnits = 0;
     const totalBytes = payload.files.reduce((acc, f) => acc + f.size, 0);
     const startedAt = Date.now();
@@ -951,6 +952,7 @@ export default function App() {
         active: !finished,
         total: totalUnits,
         done: doneUnits,
+        skipped: skippedUnits,
         failed: failedUnits,
         currentFile: finished ? '' : lastCurrentFile,
         finished,
@@ -964,78 +966,144 @@ export default function App() {
 
     syncJobState(false);
 
+    async function sha256Hex(file: File): Promise<string | null> {
+      if (!window.crypto?.subtle) return null;
+      try {
+        const buf = await file.arrayBuffer();
+        const digest = await window.crypto.subtle.digest('SHA-256', buf);
+        return Array.from(new Uint8Array(digest))
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('');
+      } catch {
+        return null;
+      }
+    }
+
     void (async () => {
-      // 1. Upload regular image files first
+      // 1. Pre-check SHA-256 duplicates & upload regular image files first
       if (imageEntries.length > 0) {
-        let nextIdx = 0;
-        const concurrency = Math.min(2, imageEntries.length);
-        const isSingleImage = imageEntries.length === 1 && archiveEntries.length === 0;
-
-        async function worker() {
-          while (nextIdx < imageEntries.length) {
-            const { id, file } = imageEntries[nextIdx++];
-            const item = itemById.get(id)!;
-            lastCurrentFile = file.name;
-            item.status = 'uploading';
-            item.pct = 0;
-            syncJobState(false);
-
-            try {
-              const fd = new FormData();
-              fd.append('files', file);
-              if (payload.albumId) fd.append('albumId', payload.albumId);
-              if (payload.place) fd.append('place', payload.place);
-              if (isSingleImage && payload.title) fd.append('title', payload.title);
-              if (payload.lat !== null && payload.lng !== null) {
-                fd.append('lat', String(payload.lat));
-                fd.append('lng', String(payload.lng));
-              }
-              fd.append('isPrivate', String(payload.isPrivate));
-              fd.append('isFavorite', String(payload.isFavorite));
-              fd.append('deferIndex', 'true');
-
-              await api.uploadPhotos(fd, (prog) => {
-                item.loadedBytes = Math.min(file.size, prog.loaded);
-                item.pct = prog.pct;
-                item.bytesPerSec = prog.bytesPerSec;
-                activeBytesPerSec = prog.bytesPerSec;
-                if (prog.pct >= 100) {
-                  item.status = 'processing';
-                  item.stageLabel = 'Обработка...';
-                }
-                syncJobState(false);
-              });
-
-              item.loadedBytes = file.size;
-              item.pct = 100;
-              item.bytesPerSec = 0;
-              item.stageLabel = undefined;
-              item.status = 'done';
-              doneUnits += 1;
-              syncJobState(false);
-
-              if (doneUnits % 4 === 0) {
-                void loadCountsAndAlbums();
-                void loadPhotos();
-              }
-            } catch (err) {
-              item.status = 'error';
-              item.bytesPerSec = 0;
-              item.stageLabel = undefined;
-              item.error = err instanceof Error ? err.message : 'Ошибка загрузки';
-              failedUnits += 1;
-              syncJobState(false);
+        const preSkippedIds = new Set<string>();
+        if (window.crypto?.subtle) {
+          lastCurrentFile = 'Проверка дубликатов...';
+          syncJobState(false);
+          const hashByEntryId = new Map<string, string>();
+          const seenInBatch = new Set<string>();
+          for (const { id, file } of imageEntries) {
+            const h = await sha256Hex(file);
+            if (!h) continue;
+            if (seenInBatch.has(h)) {
+              preSkippedIds.add(id);
+            } else {
+              seenInBatch.add(h);
+              hashByEntryId.set(id, h);
             }
+          }
+          if (hashByEntryId.size > 0) {
+            try {
+              const res = await api.checkDuplicateHashes(Array.from(hashByEntryId.values()));
+              const existingSet = new Set(res.existing.map((h) => h.toLowerCase()));
+              for (const [entryId, h] of hashByEntryId) {
+                if (existingSet.has(h)) preSkippedIds.add(entryId);
+              }
+            } catch {
+              // Fall back to server-side dedup during upload
+            }
+          }
+          for (const entryId of preSkippedIds) {
+            const item = itemById.get(entryId);
+            if (!item) continue;
+            item.status = 'skipped';
+            item.stageLabel = 'Дубликат';
+            item.loadedBytes = item.sizeBytes;
+            item.pct = 100;
+            skippedUnits += 1;
+          }
+          if (preSkippedIds.size > 0) {
+            syncJobState(false);
           }
         }
 
-        await Promise.all(Array.from({ length: concurrency }, () => worker()));
+        const toUploadImages = imageEntries.filter((e) => !preSkippedIds.has(e.id));
+        if (toUploadImages.length > 0) {
+          let nextIdx = 0;
+          const concurrency = Math.min(2, toUploadImages.length);
+          const isSingleImage = imageEntries.length === 1 && archiveEntries.length === 0;
+
+          async function worker() {
+            while (nextIdx < toUploadImages.length) {
+              const { id, file } = toUploadImages[nextIdx++];
+              const item = itemById.get(id)!;
+              lastCurrentFile = file.name;
+              item.status = 'uploading';
+              item.pct = 0;
+              syncJobState(false);
+
+              try {
+                const fd = new FormData();
+                fd.append('files', file);
+                if (payload.albumId) fd.append('albumId', payload.albumId);
+                if (payload.place) fd.append('place', payload.place);
+                if (isSingleImage && payload.title) fd.append('title', payload.title);
+                if (payload.lat !== null && payload.lng !== null) {
+                  fd.append('lat', String(payload.lat));
+                  fd.append('lng', String(payload.lng));
+                }
+                fd.append('isPrivate', String(payload.isPrivate));
+                fd.append('isFavorite', String(payload.isFavorite));
+                fd.append('deferIndex', 'true');
+
+                await api.uploadPhotos(fd, (prog) => {
+                  item.loadedBytes = Math.min(file.size, prog.loaded);
+                  item.pct = prog.pct;
+                  item.bytesPerSec = prog.bytesPerSec;
+                  activeBytesPerSec = prog.bytesPerSec;
+                  if (prog.pct >= 100) {
+                    item.status = 'processing';
+                    item.stageLabel = 'Обработка...';
+                  }
+                  syncJobState(false);
+                });
+
+                item.loadedBytes = file.size;
+                item.pct = 100;
+                item.bytesPerSec = 0;
+                item.stageLabel = undefined;
+                item.status = 'done';
+                doneUnits += 1;
+                syncJobState(false);
+
+                if (doneUnits % 4 === 0) {
+                  void loadCountsAndAlbums();
+                  void loadPhotos();
+                }
+              } catch (err) {
+                item.bytesPerSec = 0;
+                if (err instanceof DuplicateUploadError) {
+                  item.status = 'skipped';
+                  item.stageLabel = 'Дубликат';
+                  item.loadedBytes = file.size;
+                  item.pct = 100;
+                  skippedUnits += 1;
+                } else {
+                  item.status = 'error';
+                  item.stageLabel = undefined;
+                  item.error = err instanceof Error ? err.message : 'Ошибка загрузки';
+                  failedUnits += 1;
+                }
+                syncJobState(false);
+              }
+            }
+          }
+
+          await Promise.all(Array.from({ length: concurrency }, () => worker()));
+        }
       }
 
       // 2. Upload & poll owner archive files sequentially
       for (const { id: archId, file: archFile } of archiveEntries) {
         const archItem = itemById.get(archId)!;
         const baseDoneBeforeArchive = doneUnits;
+        const baseSkippedBeforeArchive = skippedUnits;
         const baseFailedBeforeArchive = failedUnits;
         let archiveTotalReplaced = false;
         let lastRefreshDone = 0;
@@ -1076,12 +1144,15 @@ export default function App() {
           let curJob = started;
 
           const applyArchiveJobSnapshot = () => {
+            const jobSkipped = curJob.skipped || 0;
             if (curJob.total > 0 && !archiveTotalReplaced) {
               totalUnits = totalUnits - 1 + curJob.total;
               archiveTotalReplaced = true;
             }
             doneUnits = baseDoneBeforeArchive + curJob.done;
+            skippedUnits = baseSkippedBeforeArchive + jobSkipped;
             failedUnits = baseFailedBeforeArchive + curJob.failed;
+            const archProcessed = curJob.done + jobSkipped + curJob.failed;
 
             if (curJob.status === 'extracting') {
               archItem.status = 'extracting';
@@ -1089,15 +1160,18 @@ export default function App() {
               archItem.stageLabel = 'Распаковка архива...';
             } else if (curJob.status === 'processing') {
               archItem.status = 'processing';
-              archItem.pct = curJob.total > 0 ? Math.round(((curJob.done + curJob.failed) / curJob.total) * 100) : 0;
-              archItem.stageLabel = `Импорт ${curJob.done + curJob.failed} / ${curJob.total}`;
+              archItem.pct = curJob.total > 0 ? Math.round((archProcessed / curJob.total) * 100) : 0;
+              archItem.stageLabel = `Импорт ${archProcessed} / ${curJob.total}`;
             } else if (curJob.status === 'done') {
-              archItem.status = curJob.failed > 0 && curJob.done === 0 ? 'error' : 'done';
+              archItem.status = curJob.failed > 0 && curJob.done === 0 && jobSkipped === 0 ? 'error' : 'done';
               archItem.pct = 100;
-              archItem.stageLabel =
-                curJob.failed > 0
-                  ? `${curJob.done} готово, ошибок: ${curJob.failed}`
-                  : `Готово · ${curJob.done} фото`;
+              archItem.stageLabel = [
+                `${curJob.done} готово`,
+                jobSkipped > 0 ? `дубликатов: ${jobSkipped}` : '',
+                curJob.failed > 0 ? `ошибок: ${curJob.failed}` : '',
+              ]
+                .filter(Boolean)
+                .join(' · ');
             } else if (curJob.status === 'error') {
               archItem.status = 'error';
               archItem.stageLabel = 'Ошибка';
@@ -1118,10 +1192,11 @@ export default function App() {
                     kind: 'archive-photo' as const,
                     parentArchiveName: archFile.name,
                     sizeBytes: child.sizeBytes,
-                    loadedBytes: child.status === 'done' ? child.sizeBytes : 0,
-                    pct: child.status === 'done' ? 100 : child.status === 'processing' ? 50 : 0,
+                    loadedBytes: child.status === 'done' || child.status === 'skipped' ? child.sizeBytes : 0,
+                    pct: child.status === 'done' || child.status === 'skipped' ? 100 : child.status === 'processing' ? 50 : 0,
                     status: child.status === 'pending' ? 'queued' : child.status,
-                    error: child.error,
+                    stageLabel: child.status === 'skipped' ? 'Дубликат' : undefined,
+                    error: child.status === 'error' ? child.error : undefined,
                   };
                 })
               );

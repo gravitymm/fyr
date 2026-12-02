@@ -40,6 +40,7 @@ import {
   type WithMeRow,
 } from './db.js';
 import {
+  DuplicatePhotoError,
   processAndSavePhoto,
   removePhotoFiles,
   removeWithMePhotoFiles,
@@ -677,16 +678,23 @@ async function copyWithMePhotoToMainGallery(row: WithMeRow): Promise<{ photoId: 
       ? `Фото от ${row.photographer}`
       : 'Фото со мной';
 
-  const saved = await processAndSavePhoto(tmpPath, row.original_name || row.filename, row.mime_type || 'image/jpeg', {
-    title,
-    description: descParts.join('\n'),
-    place: row.event_title || '',
-    albumId: targetAlbum ? targetAlbum.id : null,
-    isPrivate: uploadPrefs.isPrivate,
-    overrideExif: row.taken_at ? { takenAt: row.taken_at } : undefined,
-  });
-  aiSearch.enqueuePhoto(saved.id);
-  return { photoId: saved.id, albumName: targetAlbum?.name ?? null };
+  try {
+    const saved = await processAndSavePhoto(tmpPath, row.original_name || row.filename, row.mime_type || 'image/jpeg', {
+      title,
+      description: descParts.join('\n'),
+      place: row.event_title || '',
+      albumId: targetAlbum ? targetAlbum.id : null,
+      isPrivate: uploadPrefs.isPrivate,
+      overrideExif: row.taken_at ? { takenAt: row.taken_at } : undefined,
+    });
+    aiSearch.enqueuePhoto(saved.id);
+    return { photoId: saved.id, albumName: targetAlbum?.name ?? null };
+  } catch (err) {
+    if (err instanceof DuplicatePhotoError) {
+      return { photoId: err.existingId, albumName: targetAlbum?.name ?? null };
+    }
+    throw err;
+  }
 }
 
 async function showWithMeReviewCard(

@@ -4,7 +4,7 @@ import fsSync from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { config } from './config.js';
-import { processAndSavePhoto, type SavePhotoOptions } from './media.js';
+import { DuplicatePhotoError, processAndSavePhoto, type SavePhotoOptions } from './media.js';
 import { aiSearch } from './ai.js';
 
 export const ALLOWED_ARCHIVE_EXTS = new Set(['.zip', '.7z', '.rar', '.tar', '.tgz', '.gz']);
@@ -14,7 +14,7 @@ export interface ArchiveItemStatus {
   name: string;
   relativePath: string;
   sizeBytes: number;
-  status: 'pending' | 'processing' | 'done' | 'error';
+  status: 'pending' | 'processing' | 'done' | 'skipped' | 'error';
   error?: string;
 }
 
@@ -24,6 +24,7 @@ export interface ArchiveJobStatus {
   status: 'extracting' | 'processing' | 'done' | 'error';
   total: number;
   done: number;
+  skipped: number;
   failed: number;
   currentFile: string;
   error: string | null;
@@ -187,6 +188,7 @@ export function startArchiveImportJob(
     status: 'extracting',
     total: 0,
     done: 0,
+    skipped: 0,
     failed: 0,
     currentFile: `Распаковка ${originalName}...`,
     error: null,
@@ -238,9 +240,15 @@ export function startArchiveImportJob(
           item.status = 'done';
           job.done += 1;
         } catch (err) {
-          item.status = 'error';
-          item.error = err instanceof Error ? err.message : 'Ошибка обработки фото';
-          job.failed += 1;
+          if (err instanceof DuplicatePhotoError) {
+            item.status = 'skipped';
+            item.error = 'Дубликат (уже в галерее)';
+            job.skipped += 1;
+          } else {
+            item.status = 'error';
+            item.error = err instanceof Error ? err.message : 'Ошибка обработки фото';
+            job.failed += 1;
+          }
         }
       }
 

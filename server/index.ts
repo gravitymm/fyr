@@ -33,6 +33,7 @@ import {
   detachPhotoFromSubjectCluster,
   ensureAlbumShareToken,
   ensurePhotoShareToken,
+  findExistingFileHashes,
   getAboutProfile,
   getCounts,
   getDetectionForAccess,
@@ -69,6 +70,8 @@ import {
 } from './db.js';
 import { aiSearch } from './ai.js';
 import {
+  backfillMissingPhotoHashes,
+  DuplicatePhotoError,
   processAndSavePhoto,
   processAndSaveWithMePhoto,
   removeAvatarImage,
@@ -693,21 +696,44 @@ app.post('/api/photos/upload', requireOwner, upload.array('files'), async (req, 
     const deferIndex = req.body.deferIndex === 'true' || req.body.deferIndex === '1';
 
     const saved = [];
+    const duplicates: Array<{ originalName: string; existingId: string; existingTitle: string }> = [];
     for (const file of files) {
       // Fix latin1 filename encoding from multipart headers when UTF-8 Cyrillic is sent
       const decodedName = Buffer.from(file.originalname, 'latin1').toString('utf8');
-      const photo = await processAndSavePhoto(file.path, decodedName, file.mimetype, {
-        title: files.length === 1 && customTitle ? customTitle : undefined,
-        albumId,
-        place,
-        isPrivate,
-        isFavorite,
-        overrideExif: hasCustomCoords ? { lat: Number(latRaw.toFixed(6)), lng: Number(lngRaw.toFixed(6)) } : undefined,
-      });
-      saved.push(photo);
-      if (!deferIndex) {
-        aiSearch.enqueuePhoto(photo.id);
+      try {
+        const photo = await processAndSavePhoto(file.path, decodedName, file.mimetype, {
+          title: files.length === 1 && customTitle ? customTitle : undefined,
+          albumId,
+          place,
+          isPrivate,
+          isFavorite,
+          overrideExif: hasCustomCoords ? { lat: Number(latRaw.toFixed(6)), lng: Number(lngRaw.toFixed(6)) } : undefined,
+        });
+        saved.push(photo);
+        if (!deferIndex) {
+          aiSearch.enqueuePhoto(photo.id);
+        }
+      } catch (err) {
+        if (err instanceof DuplicatePhotoError) {
+          duplicates.push({
+            originalName: decodedName,
+            existingId: err.existingId,
+            existingTitle: err.existingTitle,
+          });
+          continue;
+        }
+        throw err;
       }
+    }
+
+    if (saved.length === 0 && duplicates.length > 0) {
+      res.status(409).json({
+        duplicate: true,
+        existingId: duplicates[0].existingId,
+        existingTitle: duplicates[0].existingTitle,
+        error: 'Уже есть в галерее (дубликат)',
+      });
+      return;
     }
 
     res.status(201).json(saved);
@@ -719,6 +745,15 @@ app.post('/api/photos/upload', requireOwner, upload.array('files'), async (req, 
     }
     res.status(500).json({ error: err instanceof Error ? err.message : 'Ошибка загрузки' });
   }
+});
+
+// Owner-only batch SHA-256 pre-check so duplicate photos skip network upload completely
+app.post('/api/photos/check-duplicates', requireOwner, (req, res) => {
+  const hashes = Array.isArray(req.body?.hashes)
+    ? req.body.hashes.filter((x: unknown) => typeof x === 'string')
+    : [];
+  const existing = findExistingFileHashes(hashes);
+  res.json({ existing });
 });
 
 // Owner-only archive upload (.zip, .7z, .rar, .tar, .tgz) -> background extraction + photo import
@@ -1522,6 +1557,14 @@ if (fs.existsSync(config.clientDistDir)) {
 const server = app.listen(config.port, () => {
   console.log(`[fyr] Server listening on http://localhost:${config.port}`);
   startTelegramBot();
+  // Backfill SHA-256 hashes for existing photos so duplicates are caught immediately
+  void backfillMissingPhotoHashes()
+    .then((count) => {
+      if (count > 0) console.log(`[media] Computed SHA-256 hashes for ${count} existing photo(s)`);
+    })
+    .catch((err) => {
+      console.error('[media] Hash backfill error:', err instanceof Error ? err.message : err);
+    });
   // Kick off background indexing of any unindexed photos cleanly after server boot
   setTimeout(() => {
     const queued = aiSearch.enqueueAllUnindexed();
