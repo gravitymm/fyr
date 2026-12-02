@@ -34,6 +34,60 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+async function uploadFileInChunks(
+  file: File,
+  kind: 'model' | 'archive',
+  onProgress?: (pct: number) => void
+): Promise<string> {
+  const init = await request<{ uploadId: string; chunkSize: number }>('/api/uploads/init', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      kind,
+      filename: file.name,
+      totalSize: file.size,
+    }),
+  });
+
+  const { uploadId, chunkSize } = init;
+  try {
+    let offset = 0;
+    onProgress?.(0);
+    while (offset < file.size) {
+      const end = Math.min(file.size, offset + chunkSize);
+      const slice = file.slice(offset, end);
+      const res = await fetch(
+        `/api/uploads/${encodeURIComponent(uploadId)}/chunk?offset=${offset}`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: slice,
+        }
+      );
+      if (!res.ok) {
+        let msg = `Ошибка передачи фрагмента (${res.status})`;
+        try {
+          const data = (await res.json()) as { error?: string };
+          if (data?.error) msg = data.error;
+        } catch {
+          // ignore
+        }
+        throw new Error(msg);
+      }
+      offset = end;
+      onProgress?.(Math.min(100, Math.round((offset / file.size) * 100)));
+    }
+    return uploadId;
+  } catch (err) {
+    await fetch(`/api/uploads/${encodeURIComponent(uploadId)}`, {
+      method: 'DELETE',
+      credentials: 'include',
+    }).catch(() => undefined);
+    throw err;
+  }
+}
+
 export const api = {
   getAuthStatus: () => request<AuthStatus>('/api/auth/status'),
 
@@ -174,7 +228,16 @@ export const api = {
   },
 
   uploadArchive: async (
-    formData: FormData
+    file: File,
+    meta: {
+      albumId?: string | null;
+      place?: string;
+      lat?: number | null;
+      lng?: number | null;
+      isPrivate?: boolean;
+      isFavorite?: boolean;
+    },
+    onProgress?: (pct: number) => void
   ): Promise<{
     id: string;
     archiveName: string;
@@ -185,22 +248,20 @@ export const api = {
     currentFile: string;
     error: string | null;
   }> => {
-    const res = await fetch('/api/photos/upload-archive', {
+    const uploadId = await uploadFileInChunks(file, 'archive', onProgress);
+    return request('/api/photos/upload-archive/from-upload', {
       method: 'POST',
-      credentials: 'include',
-      body: formData,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        uploadId,
+        albumId: meta.albumId || null,
+        place: meta.place || '',
+        lat: meta.lat ?? null,
+        lng: meta.lng ?? null,
+        isPrivate: Boolean(meta.isPrivate),
+        isFavorite: Boolean(meta.isFavorite),
+      }),
     });
-    if (!res.ok) {
-      let msg = `Ошибка загрузки архива (${res.status})`;
-      try {
-        const data = (await res.json()) as { error?: string };
-        if (data?.error) msg = data.error;
-      } catch {
-        // ignore
-      }
-      throw new Error(msg);
-    }
-    return res.json();
   },
 
   getArchiveJob: (jobId: string) =>
@@ -555,25 +616,17 @@ export const api = {
 
   getAiModels: () => request<CustomModelsStatus>('/api/search/models'),
 
-  uploadAiModel: async (slot: CustomModelSlot, file: File): Promise<CustomModelsStatus> => {
-    const fd = new FormData();
-    fd.append('model', file);
-    const res = await fetch(`/api/search/models/${encodeURIComponent(slot)}`, {
+  uploadAiModel: async (
+    slot: CustomModelSlot,
+    file: File,
+    onProgress?: (pct: number) => void
+  ): Promise<CustomModelsStatus> => {
+    const uploadId = await uploadFileInChunks(file, 'model', onProgress);
+    return request<CustomModelsStatus>(`/api/search/models/${encodeURIComponent(slot)}/from-upload`, {
       method: 'POST',
-      credentials: 'include',
-      body: fd,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uploadId }),
     });
-    if (!res.ok) {
-      let msg = `Ошибка загрузки модели (${res.status})`;
-      try {
-        const d = (await res.json()) as { error?: string };
-        if (d.error) msg = d.error;
-      } catch {
-        // ignore
-      }
-      throw new Error(msg);
-    }
-    return (await res.json()) as CustomModelsStatus;
   },
 
   deleteAiModel: (slot: CustomModelSlot) =>

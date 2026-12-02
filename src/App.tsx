@@ -958,18 +958,27 @@ export default function App() {
         );
 
         try {
-          const fd = new FormData();
-          fd.append('archive', archFile);
-          if (payload.albumId) fd.append('albumId', payload.albumId);
-          if (payload.place) fd.append('place', payload.place);
-          if (payload.lat !== null && payload.lng !== null) {
-            fd.append('lat', String(payload.lat));
-            fd.append('lng', String(payload.lng));
-          }
-          fd.append('isPrivate', String(payload.isPrivate));
-          fd.append('isFavorite', String(payload.isFavorite));
-
-          const started = await api.uploadArchive(fd);
+          const started = await api.uploadArchive(
+            archFile,
+            {
+              albumId: payload.albumId,
+              place: payload.place,
+              lat: payload.lat,
+              lng: payload.lng,
+              isPrivate: payload.isPrivate,
+              isFavorite: payload.isFavorite,
+            },
+            (pct) => {
+              setUploadJob((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      currentFile: `Отправка архива ${archFile.name} (${pct}%)...`,
+                    }
+                  : prev
+              );
+            }
+          );
           let curJob = started;
 
           while (curJob.status === 'extracting' || curJob.status === 'processing') {

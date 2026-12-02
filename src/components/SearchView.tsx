@@ -116,6 +116,7 @@ export function SearchView({
   const [modelsModalOpen, setModelsModalOpen] = useState(false);
   const [modelsStatus, setModelsStatus] = useState<CustomModelsStatus | null>(null);
   const [uploadingSlot, setUploadingSlot] = useState<CustomModelSlot | null>(null);
+  const [modelUploadPct, setModelUploadPct] = useState<number | null>(null);
   const modelFileInputRef = useRef<HTMLInputElement>(null);
   const pendingModelSlotRef = useRef<CustomModelSlot>('yolo');
 
@@ -470,14 +471,18 @@ export function SearchView({
   async function handleModelFilePicked(file: File) {
     const slot = pendingModelSlotRef.current;
     setUploadingSlot(slot);
+    setModelUploadPct(0);
     try {
-      const updated = await api.uploadAiModel(slot, file);
+      const updated = await api.uploadAiModel(slot, file, (pct) => {
+        setModelUploadPct(pct);
+      });
       setModelsStatus(updated);
       onToast('Модель установлена и активна. При желании запустите переиндексацию.');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Ошибка установки модели', 'error');
     } finally {
       setUploadingSlot(null);
+      setModelUploadPct(null);
     }
   }
 
@@ -1297,7 +1302,13 @@ export function SearchView({
                         }}
                       >
                         {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                        <span>.onnx</span>
+                        <span>
+                          {isBusy && modelUploadPct !== null
+                            ? modelUploadPct < 100
+                              ? `${modelUploadPct}%`
+                              : 'Проверка...'
+                            : '.onnx'}
+                        </span>
                       </button>
                       {s.active && (
                         <button

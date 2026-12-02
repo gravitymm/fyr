@@ -673,12 +673,15 @@ class AiSearchService {
     const meta = CUSTOM_MODEL_FILES[slot];
     if (!meta) throw new Error('Неизвестный слот модели');
 
+    // Free AI worker memory before loading/validating large ONNX models (e.g. ~108 MB MegaDescriptor)
+    await this.reloadWorker();
+
     // Validate ONNX structure & tensor contract before installing!
     let sess: ort.InferenceSession | null = null;
     try {
       sess = await ort.InferenceSession.create(tempFilePath, {
         executionProviders: ['cpu'],
-        intraOpNumThreads: 2,
+        intraOpNumThreads: 1,
         interOpNumThreads: 1,
       });
       const inName = sess.inputNames[0];

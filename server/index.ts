@@ -90,6 +90,12 @@ import {
   isSupportedArchiveName,
   startArchiveImportJob,
 } from './archive.js';
+import {
+  abortChunkedUpload,
+  appendUploadChunk,
+  consumeChunkedUpload,
+  initChunkedUpload,
+} from './chunkedUpload.js';
 import type { AboutProfile, AuthStatus } from '../shared/types.js';
 
 const app = express();
@@ -748,6 +754,88 @@ app.get('/api/photos/archive-jobs/:jobId', requireOwner, (req, res) => {
   res.json(job);
 });
 
+// ---- Owner-Only Chunked Uploads (bypasses 100 MB proxy / Cloudflare request limits) ----
+const rawChunkParser = express.raw({
+  type: 'application/octet-stream',
+  limit: '20mb',
+});
+
+app.post('/api/uploads/init', requireOwner, async (req, res) => {
+  try {
+    const kind = req.body?.kind === 'model' || req.body?.kind === 'archive' ? req.body.kind : null;
+    const filename = typeof req.body?.filename === 'string' ? req.body.filename.trim() : '';
+    const totalSize = Number(req.body?.totalSize);
+    if (!kind || !filename) {
+      res.status(400).json({ error: 'Некорректные параметры загрузки' });
+      return;
+    }
+    if (kind === 'model' && !filename.toLowerCase().endsWith('.onnx')) {
+      res.status(400).json({ error: 'Поддерживаются только файлы моделей .onnx' });
+      return;
+    }
+    if (kind === 'archive' && !isSupportedArchiveName(filename)) {
+      res.status(400).json({ error: 'Поддерживаются архивы .zip, .7z, .rar, .tar, .tgz' });
+      return;
+    }
+    const maxSize = kind === 'model' ? 400 * 1024 * 1024 : 2 * 1024 * 1024 * 1024;
+    const result = await initChunkedUpload(kind, filename, totalSize, maxSize);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Ошибка инициализации загрузки' });
+  }
+});
+
+app.post('/api/uploads/:id/chunk', requireOwner, rawChunkParser, async (req, res) => {
+  try {
+    const id = String(req.params.id || '');
+    const offset = Number(req.query.offset ?? -1);
+    const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    if (body.length === 0) {
+      res.status(400).json({ error: 'Пустой фрагмент файла' });
+      return;
+    }
+    const progress = await appendUploadChunk(id, offset, body);
+    res.json(progress);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Ошибка приёма фрагмента' });
+  }
+});
+
+app.delete('/api/uploads/:id', requireOwner, async (req, res) => {
+  await abortChunkedUpload(String(req.params.id || ''));
+  res.json({ ok: true });
+});
+
+app.post('/api/photos/upload-archive/from-upload', requireOwner, (req, res) => {
+  let filePath: string | null = null;
+  try {
+    const uploadId = typeof req.body?.uploadId === 'string' ? req.body.uploadId : '';
+    const consumed = consumeChunkedUpload(uploadId, 'archive');
+    filePath = consumed.filePath;
+
+    const albumId = typeof req.body.albumId === 'string' && req.body.albumId ? req.body.albumId : null;
+    const isPrivate = Boolean(req.body.isPrivate);
+    const isFavorite = Boolean(req.body.isFavorite);
+    const place = typeof req.body.place === 'string' ? req.body.place.trim() : '';
+    const latRaw = typeof req.body.lat === 'number' ? req.body.lat : null;
+    const lngRaw = typeof req.body.lng === 'number' ? req.body.lng : null;
+    const hasCustomCoords =
+      latRaw !== null && lngRaw !== null && Number.isFinite(latRaw) && Number.isFinite(lngRaw);
+
+    const job = startArchiveImportJob(consumed.filePath, consumed.originalName, {
+      albumId,
+      place,
+      isPrivate,
+      isFavorite,
+      overrideExif: hasCustomCoords ? { lat: Number(latRaw.toFixed(6)), lng: Number(lngRaw.toFixed(6)) } : undefined,
+    });
+    res.status(202).json(job);
+  } catch (err) {
+    if (filePath) fs.unlink(filePath, () => undefined);
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Ошибка запуска импорта архива' });
+  }
+});
+
 app.patch('/api/photos/:id', requireOwner, (req, res) => {
   const body = req.body || {};
   const id = String(req.params.id);
@@ -1322,6 +1410,26 @@ app.post('/api/search/models/:slot', requireOwner, onnxUpload.single('model'), a
       res.status(400).json({ error: 'Выберите .onnx файл модели' });
       return;
     }
+    const status = await aiSearch.installCustomModel(slot, filePath);
+    res.json(status);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Ошибка установки модели' });
+  } finally {
+    if (filePath) fs.unlink(filePath, () => undefined);
+  }
+});
+
+app.post('/api/search/models/:slot/from-upload', requireOwner, async (req, res) => {
+  let filePath: string | null = null;
+  try {
+    const slot = String(req.params.slot || '');
+    if (slot !== 'yolo' && slot !== 'reid_adapter' && slot !== 'mega') {
+      res.status(400).json({ error: 'Некорректный слот модели (yolo | reid_adapter | mega)' });
+      return;
+    }
+    const uploadId = typeof req.body?.uploadId === 'string' ? req.body.uploadId : '';
+    const consumed = consumeChunkedUpload(uploadId, 'model');
+    filePath = consumed.filePath;
     const status = await aiSearch.installCustomModel(slot, filePath);
     res.json(status);
   } catch (err) {
