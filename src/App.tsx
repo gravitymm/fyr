@@ -927,7 +927,7 @@ export default function App() {
     const archiveChildItems = new Map<string, UploadItemState[]>();
     const itemById = new Map<string, UploadItemState>(baseItems.map((it) => [it.id, it]));
     let lastCurrentFile = payload.files[0]?.name || '';
-    let activeBytesPerSec = 0;
+    let lastSyncTs = 0;
 
     function buildItemsList(): UploadItemState[] {
       const out: UploadItemState[] = [];
@@ -943,10 +943,21 @@ export default function App() {
       return out;
     }
 
-    function syncJobState(finished = false) {
+    function syncJobState(finished = false, throttle = false) {
+      if (throttle && !finished) {
+        const now = performance.now();
+        if (now - lastSyncTs < 100) return;
+        lastSyncTs = now;
+      } else {
+        lastSyncTs = performance.now();
+      }
       let loadedBytes = 0;
+      let combinedSpeed = 0;
       for (const base of baseItems) {
         loadedBytes += Math.min(base.sizeBytes, base.loadedBytes);
+        if (!finished && base.status === 'uploading' && base.bytesPerSec) {
+          combinedSpeed += base.bytesPerSec;
+        }
       }
       setUploadJob({
         active: !finished,
@@ -959,7 +970,7 @@ export default function App() {
         startedAt,
         totalBytes,
         loadedBytes,
-        bytesPerSec: finished ? 0 : activeBytesPerSec,
+        bytesPerSec: finished ? 0 : combinedSpeed,
         items: buildItemsList(),
       });
     }
@@ -1026,7 +1037,8 @@ export default function App() {
         const toUploadImages = imageEntries.filter((e) => !preSkippedIds.has(e.id));
         if (toUploadImages.length > 0) {
           let nextIdx = 0;
-          const concurrency = Math.min(2, toUploadImages.length);
+          const desiredThreads = Math.max(1, Math.min(8, Math.round(payload.concurrency) || 4));
+          const concurrency = Math.min(desiredThreads, toUploadImages.length);
           const isSingleImage = imageEntries.length === 1 && archiveEntries.length === 0;
 
           async function worker() {
@@ -1056,12 +1068,12 @@ export default function App() {
                   item.loadedBytes = Math.min(file.size, prog.loaded);
                   item.pct = prog.pct;
                   item.bytesPerSec = prog.bytesPerSec;
-                  activeBytesPerSec = prog.bytesPerSec;
                   if (prog.pct >= 100) {
                     item.status = 'processing';
+                    item.bytesPerSec = 0;
                     item.stageLabel = 'Обработка...';
                   }
-                  syncJobState(false);
+                  syncJobState(false, true);
                 });
 
                 item.loadedBytes = file.size;
@@ -1115,6 +1127,7 @@ export default function App() {
         syncJobState(false);
 
         try {
+          const desiredThreads = Math.max(1, Math.min(8, Math.round(payload.concurrency) || 4));
           const started = await api.uploadArchive(
             archFile,
             {
@@ -1131,15 +1144,14 @@ export default function App() {
               archItem.pct = prog.pct;
               archItem.bytesPerSec = prog.bytesPerSec;
               archItem.stageLabel = prog.pct < 100 ? `Отправка ${prog.pct}%` : 'Запуск распаковки...';
-              activeBytesPerSec = prog.bytesPerSec;
               lastCurrentFile = `Отправка архива ${archFile.name} (${prog.pct}%)...`;
-              syncJobState(false);
-            }
+              syncJobState(false, true);
+            },
+            desiredThreads
           );
 
           archItem.loadedBytes = archFile.size;
           archItem.bytesPerSec = 0;
-          activeBytesPerSec = 0;
 
           let curJob = started;
 

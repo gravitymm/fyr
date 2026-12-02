@@ -24,6 +24,20 @@ export interface UploadStartPayload {
   isFavorite: boolean;
   lat: number | null;
   lng: number | null;
+  concurrency: number;
+}
+
+const CONCURRENCY_STORAGE_KEY = 'fyr_upload_concurrency';
+const CONCURRENCY_OPTIONS = [1, 2, 4, 6, 8] as const;
+
+function readSavedConcurrency(): number {
+  try {
+    const raw = Number(window.localStorage.getItem(CONCURRENCY_STORAGE_KEY));
+    if (Number.isInteger(raw) && raw >= 1 && raw <= 8) return raw;
+  } catch {
+    // ignore
+  }
+  return 4;
 }
 
 interface UploadModalProps {
@@ -98,6 +112,7 @@ export function UploadModal({
   // Map location picker
   const [mapOpen, setMapOpen] = useState(false);
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [concurrency, setConcurrency] = useState<number>(() => readSavedConcurrency());
 
   const previewRunId = useRef(0);
   const queueRef = useRef<QueuedFile[]>([]);
@@ -223,6 +238,7 @@ export function UploadModal({
       isFavorite,
       lat: coords?.lat ?? null,
       lng: coords?.lng ?? null,
+      concurrency,
     };
 
     resetState();
@@ -545,6 +561,48 @@ export function UploadModal({
             </span>
             <span>{isFavorite ? 'Да' : 'Нет'}</span>
           </button>
+        </div>
+
+        {/* Upload Concurrency (threads) */}
+        <div
+          className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border"
+          style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+        >
+          <div className="min-w-0">
+            <div className="text-xs font-medium" style={{ color: 'var(--text)' }}>
+              Потоки загрузки
+            </div>
+            <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+              Одновременно для фото и чанков архивов
+            </div>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            {CONCURRENCY_OPTIONS.map((n) => {
+              const active = concurrency === n;
+              return (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => {
+                    setConcurrency(n);
+                    try {
+                      window.localStorage.setItem(CONCURRENCY_STORAGE_KEY, String(n));
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="w-7 h-7 rounded-lg text-xs font-mono font-medium border transition-colors cursor-pointer"
+                  style={{
+                    backgroundColor: active ? 'var(--accent)' : 'var(--surface)',
+                    borderColor: active ? 'var(--accent)' : 'var(--border)',
+                    color: active ? 'var(--accent-fg)' : 'var(--text-secondary)',
+                  }}
+                >
+                  {n}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="flex items-center justify-end gap-2 pt-1">

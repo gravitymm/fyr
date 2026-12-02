@@ -21,6 +21,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3001
 ENV DATA_DIR=/app/data
+ENV UV_THREADPOOL_SIZE=16
 
 COPY package.json package-lock.json* ./
 RUN npm ci --omit=dev

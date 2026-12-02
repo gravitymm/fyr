@@ -11,6 +11,7 @@ export interface ChunkedUploadSession {
   originalName: string;
   filePath: string;
   totalSize: number;
+  receivedChunks: Map<number, number>; // offset -> byte length
   receivedBytes: number;
   updatedAt: number;
 }
@@ -63,6 +64,7 @@ export async function initChunkedUpload(
     originalName,
     filePath,
     totalSize,
+    receivedChunks: new Map(),
     receivedBytes: 0,
     updatedAt: Date.now(),
   });
@@ -80,15 +82,24 @@ export async function appendUploadChunk(
   if (!sess) {
     throw new Error('Сессия загрузки не найдена или истекла');
   }
-  if (!Number.isInteger(offset) || offset !== sess.receivedBytes) {
-    throw new Error(`Некорректное смещение чанка (ожидалось ${sess.receivedBytes}, получено ${offset})`);
+  if (!Number.isInteger(offset) || offset < 0) {
+    throw new Error(`Некорректное смещение чанка (${offset})`);
   }
-  if (sess.receivedBytes + chunk.length > sess.totalSize) {
+  if (offset + chunk.length > sess.totalSize) {
     throw new Error('Размер загружаемых данных превышает заявленный размер файла');
   }
 
-  await fs.appendFile(sess.filePath, chunk);
-  sess.receivedBytes += chunk.length;
+  // Positional write (pwrite) supports parallel out-of-order chunk uploads safely
+  const fh = await fs.open(sess.filePath, 'r+');
+  try {
+    await fh.write(chunk, 0, chunk.length, offset);
+  } finally {
+    await fh.close();
+  }
+
+  const prevLen = sess.receivedChunks.get(offset) || 0;
+  sess.receivedChunks.set(offset, chunk.length);
+  sess.receivedBytes += chunk.length - prevLen;
   sess.updatedAt = Date.now();
   return { receivedBytes: sess.receivedBytes, totalSize: sess.totalSize };
 }

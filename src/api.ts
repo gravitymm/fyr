@@ -70,10 +70,47 @@ export class DuplicateUploadError extends Error {
   }
 }
 
+function sendSingleChunkXhr(
+  uploadId: string,
+  offset: number,
+  slice: Blob,
+  onChunkLoaded: (loaded: number) => void
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/api/uploads/${encodeURIComponent(uploadId)}/chunk?offset=${offset}`);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable) {
+        onChunkLoaded(Math.min(slice.size, ev.loaded));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Сетевая ошибка при передаче фрагмента'));
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onChunkLoaded(slice.size);
+        resolve();
+        return;
+      }
+      let msg = `Ошибка передачи фрагмента (${xhr.status})`;
+      try {
+        const data = JSON.parse(xhr.responseText) as { error?: string };
+        if (data?.error) msg = data.error;
+      } catch {
+        // ignore
+      }
+      reject(new Error(msg));
+    };
+    xhr.send(slice);
+  });
+}
+
 async function uploadFileInChunks(
   file: File,
   kind: 'model' | 'archive',
-  onProgress?: (info: UploadProgressInfo) => void
+  onProgress?: (info: UploadProgressInfo) => void,
+  concurrency = 4
 ): Promise<string> {
   const init = await request<{ uploadId: string; chunkSize: number }>('/api/uploads/init', {
     method: 'POST',
@@ -87,42 +124,73 @@ async function uploadFileInChunks(
 
   const { uploadId, chunkSize } = init;
   const startedAt = performance.now();
+
+  const offsets: number[] = [];
+  for (let off = 0; off < file.size; off += chunkSize) {
+    offsets.push(off);
+  }
+
+  const chunkProgress = new Map<number, number>();
+  let completedBytes = 0;
+  let nextIdx = 0;
+  let aborted = false;
+
+  function emitProgress() {
+    if (!onProgress) return;
+    let inFlight = 0;
+    for (const v of chunkProgress.values()) inFlight += v;
+    const loaded = Math.min(file.size, completedBytes + inFlight);
+    const elapsedSec = Math.max(0.05, (performance.now() - startedAt) / 1000);
+    onProgress({
+      loaded,
+      total: file.size,
+      pct: Math.min(100, Math.round((loaded / file.size) * 100)),
+      bytesPerSec: Math.round(loaded / elapsedSec),
+    });
+  }
+
   try {
-    let offset = 0;
-    onProgress?.({ loaded: 0, total: file.size, pct: 0, bytesPerSec: 0 });
-    while (offset < file.size) {
-      const end = Math.min(file.size, offset + chunkSize);
-      const slice = file.slice(offset, end);
-      const res = await fetch(
-        `/api/uploads/${encodeURIComponent(uploadId)}/chunk?offset=${offset}`,
-        {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/octet-stream' },
-          body: slice,
+    emitProgress();
+    const workersCount = Math.max(1, Math.min(8, Math.round(concurrency) || 4, offsets.length));
+
+    async function worker() {
+      while (!aborted && nextIdx < offsets.length) {
+        const offset = offsets[nextIdx++];
+        const end = Math.min(file.size, offset + chunkSize);
+        const slice = file.slice(offset, end);
+
+        let lastErr: unknown = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            chunkProgress.set(offset, 0);
+            await sendSingleChunkXhr(uploadId, offset, slice, (loaded) => {
+              chunkProgress.set(offset, loaded);
+              emitProgress();
+            });
+            chunkProgress.delete(offset);
+            completedBytes += slice.size;
+            emitProgress();
+            lastErr = null;
+            break;
+          } catch (err) {
+            chunkProgress.delete(offset);
+            lastErr = err;
+            if (attempt === 0 && !aborted) {
+              await new Promise((r) => setTimeout(r, 600));
+            }
+          }
         }
-      );
-      if (!res.ok) {
-        let msg = `Ошибка передачи фрагмента (${res.status})`;
-        try {
-          const data = (await res.json()) as { error?: string };
-          if (data?.error) msg = data.error;
-        } catch {
-          // ignore
+        if (lastErr) {
+          aborted = true;
+          throw lastErr;
         }
-        throw new Error(msg);
       }
-      offset = end;
-      const elapsedSec = Math.max(0.05, (performance.now() - startedAt) / 1000);
-      onProgress?.({
-        loaded: offset,
-        total: file.size,
-        pct: Math.min(100, Math.round((offset / file.size) * 100)),
-        bytesPerSec: Math.round(offset / elapsedSec),
-      });
     }
+
+    await Promise.all(Array.from({ length: workersCount }, () => worker()));
     return uploadId;
   } catch (err) {
+    aborted = true;
     await fetch(`/api/uploads/${encodeURIComponent(uploadId)}`, {
       method: 'DELETE',
       credentials: 'include',
@@ -339,9 +407,10 @@ export const api = {
       isFavorite?: boolean;
       deferIndex?: boolean;
     },
-    onProgress?: (info: UploadProgressInfo) => void
+    onProgress?: (info: UploadProgressInfo) => void,
+    concurrency = 4
   ): Promise<ArchiveJobResponse> => {
-    const uploadId = await uploadFileInChunks(file, 'archive', onProgress);
+    const uploadId = await uploadFileInChunks(file, 'archive', onProgress, concurrency);
     return request<ArchiveJobResponse>('/api/photos/upload-archive/from-upload', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
