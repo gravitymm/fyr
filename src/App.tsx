@@ -28,7 +28,7 @@ import { FursuitProfileView } from './components/FursuitProfileView';
 import { EventsView } from './components/EventsView';
 import { PhotosWithMeView } from './components/PhotosWithMeView';
 import { GuestPhotoSubmitModal } from './components/GuestPhotoSubmitModal';
-import { UploadModal, type UploadStartPayload } from './components/UploadModal';
+import { UploadModal, isArchiveFile, type UploadStartPayload } from './components/UploadModal';
 import { UploadProgressWidget, type UploadJobState } from './components/UploadProgressWidget';
 import { HiddenAuthModal } from './components/HiddenAuthModal';
 import { ToastStack, type ToastMessage } from './components/Toast';
@@ -884,10 +884,16 @@ export default function App() {
       uploadDismissTimer.current = null;
     }
 
-    const total = payload.files.length;
+    const imageFiles = payload.files.filter((f) => !isArchiveFile(f));
+    const archiveFiles = payload.files.filter((f) => isArchiveFile(f));
+
+    let totalUnits = imageFiles.length + archiveFiles.length;
+    let doneUnits = 0;
+    let failedUnits = 0;
+
     setUploadJob({
       active: true,
-      total,
+      total: totalUnits,
       done: 0,
       failed: 0,
       currentFile: payload.files[0]?.name || '',
@@ -895,59 +901,133 @@ export default function App() {
     });
 
     void (async () => {
-      let nextIdx = 0;
-      let done = 0;
-      let failed = 0;
-      const concurrency = Math.min(2, total);
-      const isSingle = total === 1;
+      // 1. Upload regular image files first
+      if (imageFiles.length > 0) {
+        let nextIdx = 0;
+        const concurrency = Math.min(2, imageFiles.length);
+        const isSingleImage = imageFiles.length === 1 && archiveFiles.length === 0;
 
-      async function worker() {
-        while (nextIdx < total) {
-          const file = payload.files[nextIdx++];
-          setUploadJob((prev) => (prev ? { ...prev, currentFile: file.name } : prev));
-          try {
-            const fd = new FormData();
-            fd.append('files', file);
-            if (payload.albumId) fd.append('albumId', payload.albumId);
-            if (payload.place) fd.append('place', payload.place);
-            if (isSingle && payload.title) fd.append('title', payload.title);
-            if (payload.lat !== null && payload.lng !== null) {
-              fd.append('lat', String(payload.lat));
-              fd.append('lng', String(payload.lng));
+        async function worker() {
+          while (nextIdx < imageFiles.length) {
+            const file = imageFiles[nextIdx++];
+            setUploadJob((prev) => (prev ? { ...prev, currentFile: file.name } : prev));
+            try {
+              const fd = new FormData();
+              fd.append('files', file);
+              if (payload.albumId) fd.append('albumId', payload.albumId);
+              if (payload.place) fd.append('place', payload.place);
+              if (isSingleImage && payload.title) fd.append('title', payload.title);
+              if (payload.lat !== null && payload.lng !== null) {
+                fd.append('lat', String(payload.lat));
+                fd.append('lng', String(payload.lng));
+              }
+              fd.append('isPrivate', String(payload.isPrivate));
+              fd.append('isFavorite', String(payload.isFavorite));
+
+              await api.uploadPhotos(fd);
+              doneUnits += 1;
+              setUploadJob((prev) => (prev ? { ...prev, total: totalUnits, done: doneUnits } : prev));
+              if (doneUnits % 4 === 0) {
+                void loadCountsAndAlbums();
+                void loadPhotos();
+              }
+            } catch {
+              failedUnits += 1;
+              setUploadJob((prev) => (prev ? { ...prev, failed: failedUnits } : prev));
             }
-            fd.append('isPrivate', String(payload.isPrivate));
-            fd.append('isFavorite', String(payload.isFavorite));
+          }
+        }
 
-            await api.uploadPhotos(fd);
-            done += 1;
-            setUploadJob((prev) => (prev ? { ...prev, done } : prev));
-            // Refresh gallery progressively every 4 photos for large batches
-            if (done % 4 === 0) {
+        await Promise.all(Array.from({ length: concurrency }, () => worker()));
+      }
+
+      // 2. Upload & poll owner archive files sequentially
+      for (const archFile of archiveFiles) {
+        const baseDoneBeforeArchive = doneUnits;
+        const baseFailedBeforeArchive = failedUnits;
+        let archiveTotalReplaced = false;
+        let lastRefreshDone = 0;
+
+        setUploadJob((prev) =>
+          prev
+            ? {
+                ...prev,
+                currentFile: `Отправка архива ${archFile.name}...`,
+              }
+            : prev
+        );
+
+        try {
+          const fd = new FormData();
+          fd.append('archive', archFile);
+          if (payload.albumId) fd.append('albumId', payload.albumId);
+          if (payload.place) fd.append('place', payload.place);
+          if (payload.lat !== null && payload.lng !== null) {
+            fd.append('lat', String(payload.lat));
+            fd.append('lng', String(payload.lng));
+          }
+          fd.append('isPrivate', String(payload.isPrivate));
+          fd.append('isFavorite', String(payload.isFavorite));
+
+          const started = await api.uploadArchive(fd);
+          let curJob = started;
+
+          while (curJob.status === 'extracting' || curJob.status === 'processing') {
+            if (curJob.total > 0 && !archiveTotalReplaced) {
+              // Replace the 1 placeholder unit for this archive with its real photo count
+              totalUnits = totalUnits - 1 + curJob.total;
+              archiveTotalReplaced = true;
+            }
+            doneUnits = baseDoneBeforeArchive + curJob.done;
+            failedUnits = baseFailedBeforeArchive + curJob.failed;
+            setUploadJob({
+              active: true,
+              total: totalUnits,
+              done: doneUnits,
+              failed: failedUnits,
+              currentFile: curJob.currentFile || `Распаковка ${archFile.name}...`,
+              finished: false,
+            });
+            if (curJob.done - lastRefreshDone >= 6) {
+              lastRefreshDone = curJob.done;
               void loadCountsAndAlbums();
               void loadPhotos();
             }
-          } catch {
-            failed += 1;
-            setUploadJob((prev) => (prev ? { ...prev, failed } : prev));
+            await new Promise((r) => window.setTimeout(r, 650));
+            curJob = await api.getArchiveJob(started.id);
           }
+
+          if (curJob.total > 0 && !archiveTotalReplaced) {
+            totalUnits = totalUnits - 1 + curJob.total;
+            archiveTotalReplaced = true;
+          }
+          doneUnits = baseDoneBeforeArchive + curJob.done;
+          failedUnits = baseFailedBeforeArchive + curJob.failed;
+
+          if (curJob.status === 'error') {
+            if (!archiveTotalReplaced) failedUnits += 1;
+            pushToast(curJob.error || `Ошибка распаковки ${archFile.name}`, 'error');
+          }
+        } catch (err) {
+          failedUnits += 1;
+          pushToast(err instanceof Error ? err.message : `Ошибка загрузки ${archFile.name}`, 'error');
         }
       }
 
-      await Promise.all(Array.from({ length: concurrency }, () => worker()));
       setUploadJob({
         active: false,
-        total,
-        done,
-        failed,
+        total: totalUnits,
+        done: doneUnits,
+        failed: failedUnits,
         currentFile: '',
         finished: true,
       });
 
-      if (done > 0) {
+      if (doneUnits > 0) {
         await Promise.all([loadCountsAndAlbums(), loadPhotos()]);
       }
 
-      if (failed === 0) {
+      if (failedUnits === 0) {
         uploadDismissTimer.current = window.setTimeout(() => {
           setUploadJob((prev) => (prev?.finished ? null : prev));
         }, 4000);

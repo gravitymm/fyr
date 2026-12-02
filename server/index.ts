@@ -85,6 +85,11 @@ import {
   startTelegramBot,
   stopTelegramBot,
 } from './telegram.js';
+import {
+  getArchiveJob,
+  isSupportedArchiveName,
+  startArchiveImportJob,
+} from './archive.js';
 import type { AboutProfile, AuthStatus } from '../shared/types.js';
 
 const app = express();
@@ -122,6 +127,26 @@ const onnxUpload = multer({
   fileFilter: (_req, file, cb) => {
     if (!file.originalname.toLowerCase().endsWith('.onnx')) {
       cb(new Error('Поддерживаются только файлы моделей .onnx'));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
+const archiveUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, config.tmpDir),
+    filename: (_req, file, cb) => {
+      const lower = file.originalname.toLowerCase();
+      const ext = lower.endsWith('.tar.gz') ? '.tar.gz' : path.extname(lower) || '.zip';
+      cb(null, `arch-${Date.now()}-${Math.random().toString(36).slice(2, 10)}${ext}`);
+    },
+  }),
+  limits: { fileSize: 2 * 1024 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const decoded = Buffer.from(file.originalname, 'latin1').toString('utf8');
+    if (!isSupportedArchiveName(decoded)) {
+      cb(new Error('Поддерживаются архивы .zip, .7z, .rar, .tar, .tgz'));
       return;
     }
     cb(null, true);
@@ -681,6 +706,46 @@ app.post('/api/photos/upload', requireOwner, upload.array('files'), async (req, 
     }
     res.status(500).json({ error: err instanceof Error ? err.message : 'Ошибка загрузки' });
   }
+});
+
+// Owner-only archive upload (.zip, .7z, .rar, .tar, .tgz) -> background extraction + photo import
+app.post('/api/photos/upload-archive', requireOwner, archiveUpload.single('archive'), (req, res) => {
+  try {
+    if (!req.file) {
+      res.status(400).json({ error: 'Выберите файл архива (.zip, .7z, .rar, .tar, .tgz)' });
+      return;
+    }
+    const decodedName = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
+    const albumId = typeof req.body.albumId === 'string' && req.body.albumId ? req.body.albumId : null;
+    const isPrivate = req.body.isPrivate === 'true' || req.body.isPrivate === '1';
+    const isFavorite = req.body.isFavorite === 'true' || req.body.isFavorite === '1';
+    const place = typeof req.body.place === 'string' ? req.body.place.trim() : '';
+    const latRaw = typeof req.body.lat === 'string' && req.body.lat.trim() !== '' ? Number(req.body.lat) : null;
+    const lngRaw = typeof req.body.lng === 'string' && req.body.lng.trim() !== '' ? Number(req.body.lng) : null;
+    const hasCustomCoords =
+      latRaw !== null && lngRaw !== null && Number.isFinite(latRaw) && Number.isFinite(lngRaw);
+
+    const job = startArchiveImportJob(req.file.path, decodedName, {
+      albumId,
+      place,
+      isPrivate,
+      isFavorite,
+      overrideExif: hasCustomCoords ? { lat: Number(latRaw.toFixed(6)), lng: Number(lngRaw.toFixed(6)) } : undefined,
+    });
+    res.status(202).json(job);
+  } catch (err) {
+    if (req.file?.path) fs.unlink(req.file.path, () => undefined);
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Ошибка загрузки архива' });
+  }
+});
+
+app.get('/api/photos/archive-jobs/:jobId', requireOwner, (req, res) => {
+  const job = getArchiveJob(String(req.params.jobId));
+  if (!job) {
+    res.status(404).json({ error: 'Задача импорта архива не найдена' });
+    return;
+  }
+  res.json(job);
 });
 
 app.patch('/api/photos/:id', requireOwner, (req, res) => {

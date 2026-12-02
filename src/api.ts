@@ -173,6 +173,48 @@ export const api = {
     return (await res.json()) as Photo[];
   },
 
+  uploadArchive: async (
+    formData: FormData
+  ): Promise<{
+    id: string;
+    archiveName: string;
+    status: 'extracting' | 'processing' | 'done' | 'error';
+    total: number;
+    done: number;
+    failed: number;
+    currentFile: string;
+    error: string | null;
+  }> => {
+    const res = await fetch('/api/photos/upload-archive', {
+      method: 'POST',
+      credentials: 'include',
+      body: formData,
+    });
+    if (!res.ok) {
+      let msg = `Ошибка загрузки архива (${res.status})`;
+      try {
+        const data = (await res.json()) as { error?: string };
+        if (data?.error) msg = data.error;
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    return res.json();
+  },
+
+  getArchiveJob: (jobId: string) =>
+    request<{
+      id: string;
+      archiveName: string;
+      status: 'extracting' | 'processing' | 'done' | 'error';
+      total: number;
+      done: number;
+      failed: number;
+      currentFile: string;
+      error: string | null;
+    }>(`/api/photos/archive-jobs/${encodeURIComponent(jobId)}`),
+
   updatePhoto: (
     id: string,
     patch: Partial<{

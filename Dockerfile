@@ -13,7 +13,8 @@ RUN npm run build
 FROM node:24-slim AS runner
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends libgomp1 ca-certificates \
+  && apt-get install -y --no-install-recommends libgomp1 ca-certificates unzip libarchive-tools \
+  && (apt-get install -y --no-install-recommends 7zip || apt-get install -y --no-install-recommends p7zip-full) \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

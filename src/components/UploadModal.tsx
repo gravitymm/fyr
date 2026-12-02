@@ -1,7 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { Heart, Lock, MapPin, Plus, Trash2, UploadCloud, X } from 'lucide-react';
+import { FileArchive, Heart, Lock, MapPin, Plus, Trash2, UploadCloud, X } from 'lucide-react';
 import { MapPicker } from './MapPicker';
 import type { Album } from '../../shared/types';
+
+const ARCHIVE_EXT_RE = /\.(zip|7z|rar|tar|tgz|tar\.gz|gz)$/i;
+
+export function isArchiveFile(file: File): boolean {
+  return ARCHIVE_EXT_RE.test(file.name);
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} ГБ`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+  return `${Math.max(1, Math.round(bytes / 1024))} КБ`;
+}
 
 export interface UploadStartPayload {
   files: File[];
@@ -27,6 +39,7 @@ interface UploadModalProps {
 interface QueuedFile {
   id: string;
   file: File;
+  isArchive: boolean;
   thumbUrl: string | null;
 }
 
@@ -118,10 +131,12 @@ export function UploadModal({
     if (!fileList) return;
     const accepted: QueuedFile[] = [];
     for (const file of Array.from(fileList)) {
-      if (!file.type.startsWith('image/')) continue;
+      const archive = isArchiveFile(file);
+      if (!archive && !file.type.startsWith('image/')) continue;
       accepted.push({
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
         file,
+        isArchive: archive,
         thumbUrl: null,
       });
     }
@@ -132,6 +147,7 @@ export function UploadModal({
     const runToken = previewRunId.current;
     void (async () => {
       for (const entry of accepted) {
+        if (entry.isArchive) continue;
         if (previewRunId.current !== runToken) return;
         await new Promise<void>((r) => requestAnimationFrame(() => r()));
         if (previewRunId.current !== runToken) return;
@@ -202,7 +218,7 @@ export function UploadModal({
       files: queue.map((q) => q.file),
       albumId: albumId || null,
       place: place.trim(),
-      title: queue.length === 1 ? title.trim() : '',
+      title: queue.length === 1 && !queue[0].isArchive ? title.trim() : '',
       isPrivate,
       isFavorite,
       lat: coords?.lat ?? null,
@@ -263,13 +279,16 @@ export function UploadModal({
         >
           <UploadCloud className="w-6 h-6" style={{ color: 'var(--muted)' }} />
           <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
-            Перетащи фото или нажми для выбора
+            Перетащи фото или архивы сюда
+          </div>
+          <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+            JPG, PNG, WEBP, AVIF · архивы .zip, .7z, .rar, .tar, .tgz (до 2 ГБ)
           </div>
           <input
             ref={inputRef}
             type="file"
             multiple
-            accept="image/jpeg,image/png,image/webp,image/avif"
+            accept="image/jpeg,image/png,image/webp,image/avif,.zip,.7z,.rar,.tar,.tgz,.tar.gz,.gz"
             className="hidden"
             onChange={(e) => {
               addFiles(e.target.files);
@@ -285,9 +304,25 @@ export function UploadModal({
               <div
                 key={item.id}
                 className="relative aspect-square rounded-xl overflow-hidden border group"
-                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+                style={{
+                  backgroundColor: item.isArchive ? 'var(--accent-soft)' : 'var(--surface-2)',
+                  borderColor: item.isArchive ? 'var(--accent-border)' : 'var(--border)',
+                }}
               >
-                {item.thumbUrl ? (
+                {item.isArchive ? (
+                  <div className="w-full h-full flex flex-col items-center justify-center p-1.5 text-center gap-1">
+                    <FileArchive className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
+                    <div
+                      className="text-[9px] font-medium leading-tight line-clamp-2 break-all"
+                      style={{ color: 'var(--text)' }}
+                    >
+                      {item.file.name}
+                    </div>
+                    <div className="text-[9px] font-mono" style={{ color: 'var(--muted)' }}>
+                      {formatFileSize(item.file.size)}
+                    </div>
+                  </div>
+                ) : item.thumbUrl ? (
                   <img
                     src={item.thumbUrl}
                     alt=""
@@ -318,7 +353,7 @@ export function UploadModal({
 
         {/* Metadata fields */}
         <div className="space-y-3">
-          {queue.length === 1 && (
+          {queue.length === 1 && !queue[0].isArchive && (
             <label className="block space-y-1">
               <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
                 Название
