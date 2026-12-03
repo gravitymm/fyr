@@ -1565,6 +1565,17 @@ if (fs.existsSync(config.clientDistDir)) {
 const server = app.listen(config.port, () => {
   console.log(`[fyr] Server listening on http://localhost:${config.port}`);
   startTelegramBot();
+  // Clean up any orphaned chunk/archive temp files left behind by a previous container restart
+  void fs.promises
+    .readdir(config.tmpDir)
+    .then((entries) =>
+      Promise.all(
+        entries
+          .filter((name) => name.startsWith('chunk-') || name.startsWith('arch-'))
+          .map((name) => fs.promises.rm(path.join(config.tmpDir, name), { recursive: true, force: true }).catch(() => undefined))
+      )
+    )
+    .catch(() => undefined);
   // Auto-repair any #Uxxxx Info-ZIP escaped titles from earlier archive imports
   const repaired = repairInfoZipEncodedTitles();
   if (repaired > 0) {

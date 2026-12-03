@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import sharp from 'sharp';
@@ -13,6 +14,14 @@ import {
   setPhotoFileHash,
 } from './db.js';
 import type { Photo, PhotoWithMe } from '../shared/types.js';
+
+// Avoid libvips thread oversubscription when multiple photos are processed in parallel
+// and disable file-descriptor caching so temp directories always unlink cleanly
+sharp.concurrency(Math.max(1, Math.min(2, Math.floor(os.cpus().length / 2) || 1)));
+sharp.cache({ files: 0 });
+
+// Guard against concurrent duplicate uploads of the exact same file hash
+const inFlightHashes = new Set<string>();
 
 export class DuplicatePhotoError extends Error {
   public readonly code = 'DUPLICATE_PHOTO';
@@ -117,155 +126,158 @@ export async function processAndSavePhoto(
 ): Promise<Photo> {
   const fileHash = await computeFileSha256(input);
   const duplicate = findPhotoByFileHash(fileHash);
-  if (duplicate) {
+  if (duplicate || inFlightHashes.has(fileHash)) {
     if (typeof input === 'string') {
       await fs.unlink(input).catch(() => undefined);
     }
-    throw new DuplicatePhotoError(duplicate.id, duplicate.title);
+    throw new DuplicatePhotoError(duplicate?.id || '', duplicate?.title || originalName);
   }
+  inFlightHashes.add(fileHash);
 
-  const id = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
-  const ext = extensionFromMime(mimeType, originalName);
-  const filename = `${id}${ext}`;
-
-  const originalPath = path.join(config.originalsDir, filename);
-  const mediumPath = path.join(config.mediumDir, `${id}.webp`);
-  const thumbPath = path.join(config.thumbsDir, `${id}.webp`);
-
-  // Save original to disk first (zero extra RAM copy when input is already a temp file path)
-  if (typeof input === 'string') {
-    await fs.rename(input, originalPath).catch(async () => {
-      await fs.copyFile(input, originalPath);
-      await fs.unlink(input).catch(() => undefined);
-    });
-  } else {
-    await fs.writeFile(originalPath, input);
-  }
-
-  // Read only the first 256 KB header explicitly (closing FileHandle in finally)
-  // so exifr never opens/leaks a FileHandle on Node 26+, while staying fast & low-RAM
-  let parsed: Record<string, unknown> = {};
-  let fh: fs.FileHandle | null = null;
   try {
-    fh = await fs.open(originalPath, 'r');
-    const headerBuf = Buffer.alloc(262144);
-    const { bytesRead } = await fh.read(headerBuf, 0, headerBuf.length, 0);
-    const slice = bytesRead < headerBuf.length ? headerBuf.subarray(0, bytesRead) : headerBuf;
-    parsed =
-      (await exifr.parse(slice, {
-        tiff: true,
-        exif: true,
-        gps: true,
-        pick: [
-          'Make',
-          'Model',
-          'LensModel',
-          'FocalLength',
-          'FNumber',
-          'ExposureTime',
-          'ISO',
-          'DateTimeOriginal',
-          'CreateDate',
-          'GPSLatitude',
-          'GPSLatitudeRef',
-          'GPSLongitude',
-          'GPSLongitudeRef',
-        ],
-      })) || {};
-  } catch {
-    parsed = {};
-  } finally {
-    if (fh) await fh.close().catch(() => undefined);
-  }
+    const id = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+    const ext = extensionFromMime(mimeType, originalName);
+    const filename = `${id}${ext}`;
 
-  const camera = options.overrideExif?.camera ?? formatCamera(parsed.Make as string, parsed.Model as string);
-  const lens = options.overrideExif?.lens ?? ((parsed.LensModel as string | undefined)?.trim() || null);
-  const focalRaw = parsed.FocalLength as number | undefined;
-  const focalLength =
-    options.overrideExif?.focalLength ??
-    (typeof focalRaw === 'number' && Number.isFinite(focalRaw) ? `${Math.round(focalRaw)}mm` : null);
-  const fNumberRaw = parsed.FNumber as number | undefined;
-  const aperture =
-    options.overrideExif?.aperture ??
-    (typeof fNumberRaw === 'number' && Number.isFinite(fNumberRaw) ? `f/${Number(fNumberRaw.toFixed(1))}` : null);
-  const shutterSpeed =
-    options.overrideExif?.shutterSpeed ?? formatShutter(parsed.ExposureTime as number | undefined);
-  const isoRaw = parsed.ISO as number | undefined;
-  const iso =
-    options.overrideExif?.iso ??
-    (typeof isoRaw === 'number' && Number.isFinite(isoRaw) ? Math.round(isoRaw) : null);
+    const originalPath = path.join(config.originalsDir, filename);
+    const mediumPath = path.join(config.mediumDir, `${id}.webp`);
+    const thumbPath = path.join(config.thumbsDir, `${id}.webp`);
 
-  let takenAt: string | null = options.overrideExif?.takenAt ?? null;
-  if (!takenAt) {
-    const dt = (parsed.DateTimeOriginal || parsed.CreateDate) as Date | string | undefined;
-    if (dt instanceof Date && !Number.isNaN(dt.getTime())) {
-      takenAt = dt.toISOString();
-    } else if (typeof dt === 'string') {
-      const d = new Date(dt);
-      if (!Number.isNaN(d.getTime())) takenAt = d.toISOString();
+    // Save original to disk first (zero extra RAM copy when input is already a temp file path)
+    if (typeof input === 'string') {
+      await fs.rename(input, originalPath).catch(async () => {
+        await fs.copyFile(input, originalPath);
+        await fs.unlink(input).catch(() => undefined);
+      });
+    } else {
+      await fs.writeFile(originalPath, input);
     }
-  }
 
-  const latRaw = parsed.latitude as number | undefined;
-  const lngRaw = parsed.longitude as number | undefined;
-  const lat =
-    options.overrideExif?.lat !== undefined
-      ? options.overrideExif.lat
-      : typeof latRaw === 'number' && Number.isFinite(latRaw)
-        ? Number(latRaw.toFixed(6))
-        : null;
-  const lng =
-    options.overrideExif?.lng !== undefined
-      ? options.overrideExif.lng
-      : typeof lngRaw === 'number' && Number.isFinite(lngRaw)
-        ? Number(lngRaw.toFixed(6))
-        : null;
+    // Read only the first 256 KB header explicitly (closing FileHandle in finally)
+    // so exifr never opens/leaks a FileHandle on Node 26+, while staying fast & low-RAM
+    let parsed: Record<string, unknown> = {};
+    let fh: fs.FileHandle | null = null;
+    try {
+      fh = await fs.open(originalPath, 'r');
+      const headerBuf = Buffer.alloc(262144);
+      const { bytesRead } = await fh.read(headerBuf, 0, headerBuf.length, 0);
+      const slice = bytesRead < headerBuf.length ? headerBuf.subarray(0, bytesRead) : headerBuf;
+      parsed =
+        (await exifr.parse(slice, {
+          tiff: true,
+          exif: true,
+          gps: true,
+          pick: [
+            'Make',
+            'Model',
+            'LensModel',
+            'FocalLength',
+            'FNumber',
+            'ExposureTime',
+            'ISO',
+            'DateTimeOriginal',
+            'CreateDate',
+            'GPSLatitude',
+            'GPSLatitudeRef',
+            'GPSLongitude',
+            'GPSLongitudeRef',
+          ],
+        })) || {};
+    } catch {
+      parsed = {};
+    } finally {
+      if (fh) await fh.close().catch(() => undefined);
+    }
 
-  // Single decode + clone pipeline: 2-3x faster & far lower memory than decoding 3 times
-  const base = sharp(originalPath, { failOn: 'none' }).rotate();
-  const [meta] = await Promise.all([
-    base.metadata(),
-    base
-      .clone()
+    const camera = options.overrideExif?.camera ?? formatCamera(parsed.Make as string, parsed.Model as string);
+    const lens = options.overrideExif?.lens ?? ((parsed.LensModel as string | undefined)?.trim() || null);
+    const focalRaw = parsed.FocalLength as number | undefined;
+    const focalLength =
+      options.overrideExif?.focalLength ??
+      (typeof focalRaw === 'number' && Number.isFinite(focalRaw) ? `${Math.round(focalRaw)}mm` : null);
+    const fNumberRaw = parsed.FNumber as number | undefined;
+    const aperture =
+      options.overrideExif?.aperture ??
+      (typeof fNumberRaw === 'number' && Number.isFinite(fNumberRaw) ? `f/${Number(fNumberRaw.toFixed(1))}` : null);
+    const shutterSpeed =
+      options.overrideExif?.shutterSpeed ?? formatShutter(parsed.ExposureTime as number | undefined);
+    const isoRaw = parsed.ISO as number | undefined;
+    const iso =
+      options.overrideExif?.iso ??
+      (typeof isoRaw === 'number' && Number.isFinite(isoRaw) ? Math.round(isoRaw) : null);
+
+    let takenAt: string | null = options.overrideExif?.takenAt ?? null;
+    if (!takenAt) {
+      const dt = (parsed.DateTimeOriginal || parsed.CreateDate) as Date | string | undefined;
+      if (dt instanceof Date && !Number.isNaN(dt.getTime())) {
+        takenAt = dt.toISOString();
+      } else if (typeof dt === 'string') {
+        const d = new Date(dt);
+        if (!Number.isNaN(d.getTime())) takenAt = d.toISOString();
+      }
+    }
+
+    const latRaw = parsed.latitude as number | undefined;
+    const lngRaw = parsed.longitude as number | undefined;
+    const lat =
+      options.overrideExif?.lat !== undefined
+        ? options.overrideExif.lat
+        : typeof latRaw === 'number' && Number.isFinite(latRaw)
+          ? Number(latRaw.toFixed(6))
+          : null;
+    const lng =
+      options.overrideExif?.lng !== undefined
+        ? options.overrideExif.lng
+        : typeof lngRaw === 'number' && Number.isFinite(lngRaw)
+          ? Number(lngRaw.toFixed(6))
+          : null;
+
+    // Fast two-stage pipeline:
+    // 1) Read JPEG/image header metadata (instant) + decode original once -> 1800px WebP (effort: 1)
+    // 2) Downscale 680px thumb from already-rotated 1800px medium (~10x fewer pixels to process)
+    const meta = await sharp(originalPath, { failOn: 'none' }).metadata();
+    await sharp(originalPath, { failOn: 'none' })
+      .rotate()
       .resize({ width: 1800, height: 1800, fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: 82, effort: 3 })
-      .toFile(mediumPath),
-    base
-      .clone()
+      .webp({ quality: 82, effort: 1 })
+      .toFile(mediumPath);
+    await sharp(mediumPath, { failOn: 'none' })
       .resize({ width: 680, height: 680, fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: 78, effort: 3 })
-      .toFile(thumbPath),
-  ]);
+      .webp({ quality: 78, effort: 1 })
+      .toFile(thumbPath);
 
-  // Account for EXIF rotation (5-8 swap width & height)
-  const swapped = Boolean(meta.orientation && meta.orientation >= 5 && meta.orientation <= 8);
-  const width = (swapped ? meta.height : meta.width) || 1200;
-  const height = (swapped ? meta.width : meta.height) || 800;
+    // Account for EXIF rotation (5-8 swap width & height)
+    const swapped = Boolean(meta.orientation && meta.orientation >= 5 && meta.orientation <= 8);
+    const width = (swapped ? meta.height : meta.width) || 1200;
+    const height = (swapped ? meta.width : meta.height) || 800;
 
-  return insertPhoto({
-    id,
-    filename,
-    originalName,
-    mimeType,
-    title: (options.title || '').trim() || cleanTitleFromFilename(originalName),
-    description: options.description || '',
-    albumId: options.albumId || null,
-    place: options.place || '',
-    isFavorite: Boolean(options.isFavorite),
-    isPrivate: Boolean(options.isPrivate),
-    width,
-    height,
-    camera,
-    lens,
-    focalLength,
-    aperture,
-    shutterSpeed,
-    iso,
-    takenAt,
-    lat,
-    lng,
-    fileHash,
-  });
+    return insertPhoto({
+      id,
+      filename,
+      originalName,
+      mimeType,
+      title: (options.title || '').trim() || cleanTitleFromFilename(originalName),
+      description: options.description || '',
+      albumId: options.albumId || null,
+      place: options.place || '',
+      isFavorite: Boolean(options.isFavorite),
+      isPrivate: Boolean(options.isPrivate),
+      width,
+      height,
+      camera,
+      lens,
+      focalLength,
+      aperture,
+      shutterSpeed,
+      iso,
+      takenAt,
+      lat,
+      lng,
+      fileHash,
+    });
+  } finally {
+    inFlightHashes.delete(fileHash);
+  }
 }
 
 export async function removePhotoFiles(id: string, filename: string): Promise<void> {
