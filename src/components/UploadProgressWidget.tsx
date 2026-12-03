@@ -437,9 +437,14 @@ export function UploadProgressWidget({ job, onDismiss }: UploadProgressWidgetPro
                       </div>
                     )}
 
-                    {/* Error detail */}
+                    {/* Error or duplicate detail */}
                     {isError && item.error && (
                       <div className="text-[11px] leading-snug break-words" style={{ color: 'var(--private-text)' }}>
+                        {item.error}
+                      </div>
+                    )}
+                    {isSkipped && item.error && (
+                      <div className="text-[11px] leading-snug break-words" style={{ color: 'var(--muted)' }}>
                         {item.error}
                       </div>
                     )}

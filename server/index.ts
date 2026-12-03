@@ -58,6 +58,7 @@ import {
   listWithMePhotos,
   mergeSubjectClusters,
   rejectWithMeBatchRows,
+  repairInfoZipEncodedTitles,
   revokeAlbumShareToken,
   revokePhotoShareToken,
   saveAboutProfile,
@@ -128,6 +129,13 @@ function checkAuthRateLimit(ip: string): boolean {
   return true;
 }
 
+function decodeUploadFilename(raw: string): string {
+  // Only re-decode latin1 -> utf8 when all code units are <= 0xFF and contain high bytes (>= 0x80)
+  if (!raw || /[^\x00-\xff]/.test(raw) || !/[\x80-\xff]/.test(raw)) return raw;
+  const decoded = Buffer.from(raw, 'latin1').toString('utf8');
+  return decoded.includes('\uFFFD') ? raw : decoded;
+}
+
 const onnxUpload = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, cb) => cb(null, config.tmpDir),
@@ -156,7 +164,7 @@ const archiveUpload = multer({
   }),
   limits: { fileSize: 50 * 1024 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
-    const decoded = Buffer.from(file.originalname, 'latin1').toString('utf8');
+    const decoded = decodeUploadFilename(file.originalname);
     if (!isSupportedArchiveName(decoded)) {
       cb(new Error('Поддерживаются архивы .zip, .7z, .rar, .tar, .tgz'));
       return;
@@ -698,8 +706,8 @@ app.post('/api/photos/upload', requireOwner, upload.array('files'), async (req, 
     const saved = [];
     const duplicates: Array<{ originalName: string; existingId: string; existingTitle: string }> = [];
     for (const file of files) {
-      // Fix latin1 filename encoding from multipart headers when UTF-8 Cyrillic is sent
-      const decodedName = Buffer.from(file.originalname, 'latin1').toString('utf8');
+      // Safely decode filename without corrupting already-UTF-8 Cyrillic
+      const decodedName = decodeUploadFilename(file.originalname);
       try {
         const photo = await processAndSavePhoto(file.path, decodedName, file.mimetype, {
           title: files.length === 1 && customTitle ? customTitle : undefined,
@@ -763,7 +771,7 @@ app.post('/api/photos/upload-archive', requireOwner, archiveUpload.single('archi
       res.status(400).json({ error: 'Выберите файл архива (.zip, .7z, .rar, .tar, .tgz)' });
       return;
     }
-    const decodedName = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
+    const decodedName = decodeUploadFilename(req.file.originalname);
     const albumId = typeof req.body.albumId === 'string' && req.body.albumId ? req.body.albumId : null;
     const isPrivate = req.body.isPrivate === 'true' || req.body.isPrivate === '1';
     const isFavorite = req.body.isFavorite === 'true' || req.body.isFavorite === '1';
@@ -1216,7 +1224,7 @@ app.post('/api/with-me/upload', upload.single('file'), async (req, res) => {
     const caption = typeof req.body?.caption === 'string' ? req.body.caption.trim() : '';
     const stripGeo = req.body?.stripGeo !== 'false' && req.body?.stripGeo !== '0';
 
-    const decodedName = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
+    const decodedName = decodeUploadFilename(req.file.originalname);
     const saved = await processAndSaveWithMePhoto(req.file.path, decodedName, req.file.mimetype, {
       batchId,
       photographer,
@@ -1557,6 +1565,11 @@ if (fs.existsSync(config.clientDistDir)) {
 const server = app.listen(config.port, () => {
   console.log(`[fyr] Server listening on http://localhost:${config.port}`);
   startTelegramBot();
+  // Auto-repair any #Uxxxx Info-ZIP escaped titles from earlier archive imports
+  const repaired = repairInfoZipEncodedTitles();
+  if (repaired > 0) {
+    console.log(`[db] Repaired ${repaired} #Uxxxx-encoded photo title(s)`);
+  }
   // Backfill SHA-256 hashes for existing photos so duplicates are caught immediately
   void backfillMissingPhotoHashes()
     .then((count) => {

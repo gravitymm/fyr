@@ -22,6 +22,8 @@ ENV NODE_ENV=production
 ENV PORT=3001
 ENV DATA_DIR=/app/data
 ENV UV_THREADPOOL_SIZE=16
+ENV LANG=C.UTF-8
+ENV LC_ALL=C.UTF-8
 
 COPY package.json package-lock.json* ./
 RUN npm ci --omit=dev

@@ -1208,7 +1208,7 @@ export default function App() {
                     pct: child.status === 'done' || child.status === 'skipped' ? 100 : child.status === 'processing' ? 50 : 0,
                     status: child.status === 'pending' ? 'queued' : child.status,
                     stageLabel: child.status === 'skipped' ? 'Дубликат' : undefined,
-                    error: child.status === 'error' ? child.error : undefined,
+                    error: child.status === 'error' || child.status === 'skipped' ? child.error : undefined,
                   };
                 })
               );

@@ -67,12 +67,23 @@ function mimeFromExt(ext: string): string {
   }
 }
 
+function decodeInfoZipEscapes(str: string): string {
+  return str.replace(/#U([0-9a-fA-F]{4})/g, (_m, hex: string) =>
+    String.fromCharCode(parseInt(hex, 16))
+  );
+}
+
 async function runCmd(cmd: string, args: string[]): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     try {
       const child = spawn(cmd, args, {
         stdio: 'ignore',
         windowsHide: true,
+        env: {
+          ...process.env,
+          LANG: 'C.UTF-8',
+          LC_ALL: 'C.UTF-8',
+        },
       });
       child.on('error', () => resolve(false));
       child.on('close', (code) => resolve(code === 0));
@@ -83,7 +94,6 @@ async function runCmd(cmd: string, args: string[]): Promise<boolean> {
 }
 
 async function extractArchiveToDir(archivePath: string, originalName: string, outDir: string): Promise<void> {
-  await fs.mkdir(outDir, { recursive: true });
   const lower = originalName.toLowerCase();
   const ext = lower.endsWith('.tar.gz') ? '.tar.gz' : path.extname(lower);
 
@@ -113,23 +123,26 @@ async function extractArchiveToDir(archivePath: string, originalName: string, ou
       });
     }
   } else {
-    // Linux / Docker container
+    // Linux / Docker container: prefer 7z/7zz/bsdtar over Info-ZIP unzip to preserve UTF-8 Cyrillic & ZIP64 cleanly
     if (ext === '.tar' || ext === '.tgz' || ext === '.tar.gz' || ext === '.gz') {
       candidates.push({ cmd: 'tar', args: ['-xf', archivePath, '-C', outDir] });
+    }
+    candidates.push({ cmd: '7z', args: ['x', '-y', `-o${outDir}`, archivePath] });
+    candidates.push({ cmd: '7zz', args: ['x', '-y', `-o${outDir}`, archivePath] });
+    candidates.push({ cmd: 'bsdtar', args: ['-xf', archivePath, '-C', outDir] });
+    if (ext === '.rar') {
+      candidates.push({ cmd: 'unrar', args: ['x', '-y', archivePath, `${outDir}/`] });
     }
     if (ext === '.zip') {
       candidates.push({ cmd: 'unzip', args: ['-oq', archivePath, '-d', outDir] });
     }
-    candidates.push({ cmd: '7z', args: ['x', '-y', `-o${outDir}`, archivePath] });
-    candidates.push({ cmd: '7zz', args: ['x', '-y', `-o${outDir}`, archivePath] });
-    if (ext === '.rar') {
-      candidates.push({ cmd: 'unrar', args: ['x', '-y', archivePath, `${outDir}/`] });
-    }
-    candidates.push({ cmd: 'bsdtar', args: ['-xf', archivePath, '-C', outDir] });
     candidates.push({ cmd: 'tar', args: ['-xf', archivePath, '-C', outDir] });
   }
 
   for (const c of candidates) {
+    // Always start each candidate with a clean extraction directory so a partial/warning failure never leaves duplicate files
+    await fs.rm(outDir, { recursive: true, force: true }).catch(() => undefined);
+    await fs.mkdir(outDir, { recursive: true });
     if (await runCmd(c.cmd, c.args)) {
       return;
     }
@@ -165,8 +178,13 @@ async function collectImageFiles(
           } catch {
             // ignore
           }
-          const relativePath = path.relative(resolvedRoot, full).split(path.sep).join('/');
-          results.push({ fullPath: full, displayName: ent.name, relativePath, sizeBytes });
+          const relativePath = decodeInfoZipEscapes(path.relative(resolvedRoot, full).split(path.sep).join('/'));
+          results.push({
+            fullPath: full,
+            displayName: decodeInfoZipEscapes(ent.name),
+            relativePath,
+            sizeBytes,
+          });
         }
       }
     }
@@ -242,7 +260,9 @@ export function startArchiveImportJob(
         } catch (err) {
           if (err instanceof DuplicatePhotoError) {
             item.status = 'skipped';
-            item.error = 'Дубликат (уже в галерее)';
+            item.error = err.existingTitle
+              ? `Уже есть в галерее: «${err.existingTitle}»`
+              : 'Дубликат (уже в галерее)';
             job.skipped += 1;
           } else {
             item.status = 'error';

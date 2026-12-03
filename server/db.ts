@@ -911,6 +911,31 @@ export function setPhotoFileHash(id: string, fileHash: string): void {
   db.prepare('UPDATE photos SET file_hash = ? WHERE id = ?').run(fileHash, id);
 }
 
+function decodeInfoZipEscapes(str: string): string {
+  return str.replace(/#U([0-9a-fA-F]{4})/g, (_m, hex: string) =>
+    String.fromCharCode(parseInt(hex, 16))
+  );
+}
+
+export function repairInfoZipEncodedTitles(): number {
+  const rows = db
+    .prepare("SELECT id, title, original_name FROM photos WHERE title LIKE '%#U%' OR original_name LIKE '%#U%'")
+    .all() as unknown as Array<{ id: string; title: string; original_name: string }>;
+  if (rows.length === 0) return 0;
+
+  const stmt = db.prepare('UPDATE photos SET title = ?, original_name = ? WHERE id = ?');
+  let fixed = 0;
+  for (const r of rows) {
+    const nextTitle = decodeInfoZipEscapes(r.title);
+    const nextOrig = decodeInfoZipEscapes(r.original_name);
+    if (nextTitle !== r.title || nextOrig !== r.original_name) {
+      stmt.run(nextTitle, nextOrig, r.id);
+      fixed += 1;
+    }
+  }
+  return fixed;
+}
+
 export function updatePhoto(
   id: string,
   patch: Partial<{
