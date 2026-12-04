@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  CalendarDays,
-  CalendarRange,
-  CheckSquare,
   Download,
   Link2Off,
   Lock,
@@ -14,7 +11,7 @@ import {
 import { api, DuplicateUploadError } from './api';
 import { Header, type AboutSubTab, type MainTab } from './components/Header';
 import { Sidebar, type GallerySection } from './components/Sidebar';
-import { PhotoGrid, type GroupMode } from './components/PhotoGrid';
+import { PhotoGrid } from './components/PhotoGrid';
 import { SelectionBar } from './components/SelectionBar';
 import { AlbumsView } from './components/AlbumsView';
 import { SharesView } from './components/SharesView';
@@ -24,7 +21,6 @@ import { SearchView, type SearchTrigger } from './components/SearchView';
 import { Lightbox } from './components/Lightbox';
 import { AboutPage } from './components/AboutPage';
 import { TrashView } from './components/TrashView';
-import { AboutEditorModal, type AboutEditorTab } from './components/AboutEditorModal';
 import { FursuitProfileView } from './components/FursuitProfileView';
 import { EventsView } from './components/EventsView';
 import { PhotosWithMeView } from './components/PhotosWithMeView';
@@ -218,7 +214,6 @@ export default function App() {
 
   const [searchTrigger, setSearchTrigger] = useState<SearchTrigger | null>(null);
   const [searchActivePhotos, setSearchActivePhotos] = useState<Photo[]>([]);
-  const [groupMode, setGroupMode] = useState<GroupMode>('day');
 
   // Selection state for batch actions (owner)
   const [selectionMode, setSelectionMode] = useState(false);
@@ -256,8 +251,6 @@ export default function App() {
   const [loadingWithMe, setLoadingWithMe] = useState(false);
   const [submitWithMeOpen, setSubmitWithMeOpen] = useState(false);
   const [submitWithMeInitialFiles, setSubmitWithMeInitialFiles] = useState<File[]>([]);
-  const [aboutEditorOpen, setAboutEditorOpen] = useState(false);
-  const [aboutEditorTab, setAboutEditorTab] = useState<AboutEditorTab>('profile');
   const [loadingPhotos, setLoadingPhotos] = useState(true);
   const [loadingAlbums, setLoadingAlbums] = useState(false);
   const [loadingShares, setLoadingShares] = useState(false);
@@ -926,6 +919,13 @@ export default function App() {
     pushToast('Фото восстановлено');
   }
 
+  async function handleRestoreAllTrash() {
+    const res = await api.restoreAllTrash();
+    setPhotos([]);
+    await loadCountsAndAlbums();
+    pushToast(`Восстановлено фото: ${res.restored}`);
+  }
+
   async function handleDeletePhotoPermanent(id: string) {
     await api.deletePhoto(id, true);
     setPhotos((prev) => prev.filter((p) => p.id !== id));
@@ -1350,7 +1350,25 @@ export default function App() {
   }
 
   async function handleSaveBentoTiles(bentoTiles: BentoTile[]) {
-    const saved = await api.saveAbout({ ...about, bentoTiles });
+    const profileTile = bentoTiles.find((t) => t.type === 'profile');
+    const gearTile = bentoTiles.find((t) => t.type === 'gear');
+    const nextProfile: AboutProfile = {
+      ...about,
+      ...(profileTile?.displayName?.trim() ? { displayName: profileTile.displayName.trim() } : {}),
+      ...(profileTile?.bio !== undefined ? { bio: profileTile.bio } : {}),
+      ...(gearTile?.items
+        ? {
+            gear: gearTile.items.map((it) => ({
+              id: it.id,
+              name: it.label,
+              category: it.value,
+              detail: it.sub || '',
+            })),
+          }
+        : {}),
+      bentoTiles,
+    };
+    const saved = await api.saveAbout(nextProfile);
     setAbout(saved);
   }
 
@@ -1376,6 +1394,18 @@ export default function App() {
     const saved = await api.deleteRefSheet();
     setAbout(saved);
     pushToast('Референс удалён');
+  }
+
+  async function handleUploadSuitPhotos(files: File[]) {
+    const saved = await api.uploadSuitPhotos(files);
+    setAbout(saved);
+    pushToast(`Добавлено фото сьюта: ${files.length}`);
+  }
+
+  async function handleDeleteSuitPhoto(id: string) {
+    const saved = await api.deleteSuitPhoto(id);
+    setAbout(saved);
+    pushToast('Фото сьюта удалено');
   }
 
   async function handleCreateEvent(payload: {
@@ -1463,22 +1493,6 @@ export default function App() {
     return updated;
   }
 
-  const galleryHeader = useMemo(() => {
-    if (activeAlbum) {
-      return {
-        title: activeAlbum.name,
-        subtitle: activeAlbum.description || '',
-      };
-    }
-    if (route.section === 'favorites') {
-      return { title: 'Избранное', subtitle: '' };
-    }
-    if (route.section === 'private') {
-      return { title: 'Приватные', subtitle: '' };
-    }
-    return { title: 'Все фотографии', subtitle: '' };
-  }, [activeAlbum, route.section]);
-
   const isIsolatedSharePage = Boolean(route.shareColToken || route.shareToken);
 
   function handleDownloadAllShared() {
@@ -1499,11 +1513,6 @@ export default function App() {
     });
   }
 
-  function openAboutEditor(initialTab: AboutEditorTab = 'profile') {
-    setAboutEditorTab(initialTab);
-    setAboutEditorOpen(true);
-  }
-
   function renderAboutContent(isShareContext: boolean) {
     const sharePrefix = isShareContext && route.shareColToken ? `/share/${encodeURIComponent(route.shareColToken)}` : '';
     const effectiveOwner = auth.isOwner && !isShareContext;
@@ -1513,8 +1522,11 @@ export default function App() {
           profile={about}
           photosWithMe={withMePhotos}
           isOwner={effectiveOwner}
-          onBack={() => navigate(`${sharePrefix}/about`)}
-          onOpenEditor={(t) => openAboutEditor(t)}
+          onSaveProfile={handleSaveAbout}
+          onUploadRefSheet={handleUploadRefSheet}
+          onDeleteRefSheet={handleDeleteRefSheet}
+          onUploadSuitPhotos={handleUploadSuitPhotos}
+          onDeleteSuitPhoto={handleDeleteSuitPhoto}
           onOpenAboutPhotos={() => {
             setSelectedWithMeEventId('');
             navigate(`${sharePrefix}/about/photos`);
@@ -1570,19 +1582,25 @@ export default function App() {
       <AboutPage
         profile={about}
         photos={photos}
+        albums={albums}
+        photosWithMe={withMePhotos}
         counts={counts}
         events={events}
         isOwner={effectiveOwner}
         onSaveBentoTiles={handleSaveBentoTiles}
         onUploadAvatar={handleUploadAvatar}
         onDeleteAvatar={handleDeleteAvatar}
+        onToggleFavorite={handleToggleFavorite}
         onOpenFursuitPage={() => navigate(`${sharePrefix}/about/fursuit`)}
         onOpenAboutPhotos={() => {
           setSelectedWithMeEventId('');
           navigate(`${sharePrefix}/about/photos`);
         }}
         onOpenAboutEvents={() => navigate(`${sharePrefix}/about/events`)}
+        onOpenSubmitWithMe={() => setSubmitWithMeOpen(true)}
         onOpenPhotoById={(id) => navigate(`/photo/${id}`)}
+        onOpenAlbumById={(id) => navigate(`/albums/${id}`)}
+        onNavigatePath={(p) => navigate(p)}
         onCopySuccess={(msg) => pushToast(msg)}
       />
     );
@@ -1614,43 +1632,51 @@ export default function App() {
 
       {route.shareColToken ? (
         <div className="flex-1 flex flex-col min-h-0">
-          {/* Compact pill header for shared link: stays scoped to this share + About */}
-          <div className="px-3 md:px-4 pt-3 sticky top-0 z-40">
+          {/* Flat full-width header matching main site style */}
+          <div className="sticky top-0 z-40 shrink-0">
             <header
-              className="h-12 px-4 rounded-full border flex items-center justify-between backdrop-blur-md"
+              className="h-14 border-b backdrop-blur-xl px-4 md:px-5 flex items-center justify-between gap-3"
               style={{
                 backgroundColor: 'var(--header-bg)',
                 borderColor: 'var(--border)',
               }}
             >
-              <div className="flex items-center gap-3 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
                 <a
                   href={`/share/${encodeURIComponent(route.shareColToken)}`}
                   onClick={(e) => {
                     e.preventDefault();
                     navigate(`/share/${encodeURIComponent(route.shareColToken!)}`);
                   }}
-                  className="text-sm font-semibold tracking-tight select-none shrink-0"
+                  className="text-lg font-bold tracking-tight px-2 py-1 rounded-lg mr-2 shrink-0 select-none transition-opacity hover:opacity-80"
                   style={{ color: 'var(--text)' }}
                 >
-                  {about.siteName}
+                  {about.siteName || 'фыр'}
                 </a>
 
-                <nav className="flex items-center gap-1 overflow-x-auto no-scrollbar" aria-label="Навигация">
+                <nav className="flex items-center gap-1 shrink-0" aria-label="Навигация">
                   <a
                     href={`/share/${encodeURIComponent(route.shareColToken)}`}
                     onClick={(e) => {
                       e.preventDefault();
                       navigate(`/share/${encodeURIComponent(route.shareColToken!)}`);
                     }}
-                    className="px-3 py-1 rounded-full text-xs transition-colors cursor-pointer shrink-0"
+                    className="px-3.5 py-1.5 rounded-xl text-[13px] font-medium whitespace-nowrap transition-all cursor-pointer border"
                     style={
                       route.tab === 'gallery'
-                        ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)', fontWeight: 500 }
-                        : { color: 'var(--text-secondary)' }
+                        ? {
+                            backgroundColor: 'var(--nav-pill)',
+                            borderColor: 'var(--nav-pill-border)',
+                            color: 'var(--text)',
+                          }
+                        : {
+                            backgroundColor: 'transparent',
+                            borderColor: 'transparent',
+                            color: 'var(--muted)',
+                          }
                     }
                   >
-                    Галерея
+                    галерея
                   </a>
                   <a
                     href={`/share/${encodeURIComponent(route.shareColToken)}/about`}
@@ -1658,27 +1684,38 @@ export default function App() {
                       e.preventDefault();
                       navigate(`/share/${encodeURIComponent(route.shareColToken!)}/about`);
                     }}
-                    className="px-3 py-1 rounded-full text-xs transition-colors cursor-pointer shrink-0"
+                    className="px-3.5 py-1.5 rounded-xl text-[13px] font-medium whitespace-nowrap transition-all cursor-pointer border"
                     style={
                       route.tab === 'about'
-                        ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)', fontWeight: 500 }
-                        : { color: 'var(--text-secondary)' }
+                        ? {
+                            backgroundColor: 'var(--nav-pill)',
+                            borderColor: 'var(--nav-pill-border)',
+                            color: 'var(--text)',
+                          }
+                        : {
+                            backgroundColor: 'transparent',
+                            borderColor: 'transparent',
+                            color: 'var(--muted)',
+                          }
                     }
                   >
-                    Обо мне
+                    обо мне
                   </a>
+                </nav>
 
-                  {route.tab === 'about' && (
+                {route.tab === 'about' && (
+                  <>
                     <div
-                      className="hidden sm:flex items-center gap-0.5 pl-2 ml-1 border-l"
-                      style={{ borderColor: 'var(--border-strong)' }}
-                    >
+                      className="hidden md:block h-5 w-px mx-2 shrink-0"
+                      style={{ backgroundColor: 'var(--border-strong)' }}
+                    />
+                    <div className="hidden md:flex items-center gap-1 shrink-0 animate-fade">
                       {(
                         [
-                          { id: 'overview', label: 'Обзор', suffix: '/about' },
-                          { id: 'fursuit', label: 'Персонаж', suffix: '/about/fursuit' },
-                          { id: 'photos', label: 'Фото со мной', suffix: '/about/photos' },
-                          { id: 'events', label: 'Ивенты', suffix: '/about/events' },
+                          { id: 'overview', label: 'обзор', suffix: '/about' },
+                          { id: 'fursuit', label: 'персонаж', suffix: '/about/fursuit' },
+                          { id: 'photos', label: 'фото со мной', suffix: '/about/photos' },
+                          { id: 'events', label: 'ивенты', suffix: '/about/events' },
                         ] as Array<{ id: AboutSubTab; label: string; suffix: string }>
                       ).map((item) => {
                         const active = route.aboutSubTab === item.id;
@@ -1691,15 +1728,19 @@ export default function App() {
                               e.preventDefault();
                               navigate(href);
                             }}
-                            className="px-2.5 py-1 rounded-full text-xs transition-colors cursor-pointer shrink-0"
+                            className="px-3.5 py-1.5 rounded-xl text-[13px] font-medium whitespace-nowrap transition-all cursor-pointer border"
                             style={
                               active
                                 ? {
-                                    backgroundColor: 'var(--surface-2)',
+                                    backgroundColor: 'var(--nav-pill)',
+                                    borderColor: 'var(--nav-pill-border)',
                                     color: 'var(--text)',
-                                    fontWeight: 500,
                                   }
-                                : { color: 'var(--muted)' }
+                                : {
+                                    backgroundColor: 'transparent',
+                                    borderColor: 'transparent',
+                                    color: 'var(--muted)',
+                                  }
                             }
                           >
                             {item.label}
@@ -1707,8 +1748,8 @@ export default function App() {
                         );
                       })}
                     </div>
-                  )}
-                </nav>
+                  </>
+                )}
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
@@ -1720,12 +1761,14 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleDownloadAllShared}
-                      title="Скачать"
+                      title="Скачать все фото"
                       aria-label="Скачать все фото"
-                      className="w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer"
-                      style={{ color: 'var(--text-secondary)' }}
-                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--surface-2)')}
-                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                      className="w-8 h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer"
+                      style={{
+                        backgroundColor: 'var(--surface)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--text-2)',
+                      }}
                     >
                       <Download className="w-4 h-4" />
                     </button>
@@ -1734,26 +1777,31 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-                  title="Сменить тему"
+                  title={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
                   aria-label="Сменить тему"
-                  className="w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer"
-                  style={{ color: 'var(--text-secondary)' }}
-                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--surface-2)')}
-                  onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                  className="w-8 h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--surface)',
+                    borderColor: 'var(--border)',
+                    color: 'var(--text-2)',
+                  }}
                 >
-                  {theme === 'dark' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+                  {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
                 </button>
               </div>
             </header>
 
             {route.tab === 'about' && (
-              <div className="sm:hidden flex items-center gap-1 pt-2 px-1 overflow-x-auto no-scrollbar">
+              <div
+                className="md:hidden border-b px-3 py-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar backdrop-blur-xl"
+                style={{ backgroundColor: 'var(--header-bg)', borderColor: 'var(--border)' }}
+              >
                 {(
                   [
-                    { id: 'overview', label: 'Обзор', suffix: '/about' },
-                    { id: 'fursuit', label: 'Персонаж', suffix: '/about/fursuit' },
-                    { id: 'photos', label: 'Фото со мной', suffix: '/about/photos' },
-                    { id: 'events', label: 'Ивенты', suffix: '/about/events' },
+                    { id: 'overview', label: 'обзор', suffix: '/about' },
+                    { id: 'fursuit', label: 'персонаж', suffix: '/about/fursuit' },
+                    { id: 'photos', label: 'фото со мной', suffix: '/about/photos' },
+                    { id: 'events', label: 'ивенты', suffix: '/about/events' },
                   ] as Array<{ id: AboutSubTab; label: string; suffix: string }>
                 ).map((item) => {
                   const active = route.aboutSubTab === item.id;
@@ -1766,19 +1814,18 @@ export default function App() {
                         e.preventDefault();
                         navigate(href);
                       }}
-                      className="px-2.5 py-1 rounded-full text-xs border transition-colors cursor-pointer shrink-0"
+                      className="px-3 py-1 rounded-xl text-xs font-medium border whitespace-nowrap transition-colors cursor-pointer shrink-0"
                       style={
                         active
                           ? {
-                              backgroundColor: 'var(--accent)',
-                              borderColor: 'var(--accent)',
-                              color: 'var(--accent-fg)',
-                              fontWeight: 500,
+                              backgroundColor: 'var(--nav-pill)',
+                              borderColor: 'var(--nav-pill-border)',
+                              color: 'var(--text)',
                             }
                           : {
-                              backgroundColor: 'var(--surface)',
-                              borderColor: 'var(--border)',
-                              color: 'var(--text-secondary)',
+                              backgroundColor: 'transparent',
+                              borderColor: 'transparent',
+                              color: 'var(--muted)',
                             }
                       }
                     >
@@ -1876,12 +1923,13 @@ export default function App() {
             hidePrivate={hidePrivate}
           />
 
-          <main className="flex-1 min-w-0 px-4 md:px-6 py-4 pb-28 md:pb-16">
+          <main className="flex-1 min-w-0 px-4 md:px-7 py-5 md:py-6 pb-24 md:pb-16">
             {effectiveSection === 'trash' && auth.isOwner ? (
               <TrashView
                 photos={photos}
                 loading={loadingPhotos}
                 onRestorePhoto={handleRestorePhoto}
+                onRestoreAll={handleRestoreAllTrash}
                 onDeletePermanent={handleDeletePhotoPermanent}
                 onEmptyTrash={handleEmptyTrash}
               />
@@ -1932,13 +1980,13 @@ export default function App() {
               />
             ) : (
               <div className="space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    {route.albumId && (
+                {activeAlbum && (
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
                       <button
                         type="button"
                         onClick={() => navigate('/albums')}
-                        className="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                        className="w-9 h-9 rounded-full border flex items-center justify-center shrink-0 cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
                         style={{
                           backgroundColor: 'var(--surface)',
                           borderColor: 'var(--border)',
@@ -1948,142 +1996,62 @@ export default function App() {
                       >
                         <ArrowLeft className="w-4 h-4" />
                       </button>
-                    )}
-                    <div className="min-w-0">
-                      <h1 className="text-base font-semibold truncate" style={{ color: 'var(--text)' }}>
-                        {galleryHeader.title}
-                      </h1>
-                      {galleryHeader.subtitle && (
-                        <p className="text-xs mt-0.5 truncate" style={{ color: 'var(--muted)' }}>
-                          {galleryHeader.subtitle}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <h1 className="text-base font-semibold truncate" style={{ color: 'var(--text)' }}>
+                            {activeAlbum.name}
+                          </h1>
+                          {activeAlbum.isPrivate && (
+                            <Lock className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--muted)' }} />
+                          )}
+                        </div>
+                        <p className="text-xs font-mono mt-0.5 truncate" style={{ color: 'var(--muted)' }}>
+                          {activeAlbum.description || `${photos.length} фото`}
                         </p>
-                      )}
+                      </div>
                     </div>
-                  </div>
 
-                  {/* Toolbar: compact icon-only controls */}
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {activeAlbum && (
-                      <>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleShareAlbum(activeAlbum)}
+                        title="Поделиться альбомом"
+                        aria-label="Поделиться альбомом"
+                        className="w-8 h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer hover:bg-[var(--surface-hover)]"
+                        style={{
+                          backgroundColor: 'var(--surface)',
+                          borderColor: 'var(--border)',
+                          color: 'var(--text-2)',
+                        }}
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                      </button>
+                      {auth.isOwner && activeAlbum.isPrivate && activeAlbum.shareToken && (
                         <button
                           type="button"
-                          onClick={() => void handleShareAlbum(activeAlbum)}
-                          title="Поделиться альбомом"
-                          aria-label="Поделиться альбомом"
-                          className="w-8 h-8 rounded-xl border flex items-center justify-center transition-colors cursor-pointer"
+                          onClick={() => void handleRevokeAlbumShare(activeAlbum)}
+                          title="Отозвать ссылку на альбом"
+                          aria-label="Отозвать ссылку на альбом"
+                          className="w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
                           style={{
                             backgroundColor: 'var(--surface)',
                             borderColor: 'var(--border)',
-                            color: 'var(--text-secondary)',
+                            color: 'var(--muted)',
                           }}
                         >
-                          <Share2 className="w-3.5 h-3.5" />
+                          <Link2Off className="w-3.5 h-3.5" />
                         </button>
-                        {auth.isOwner && activeAlbum.isPrivate && activeAlbum.shareToken && (
-                          <button
-                            type="button"
-                            onClick={() => void handleRevokeAlbumShare(activeAlbum)}
-                            title="Отозвать ссылку на альбом"
-                            aria-label="Отозвать ссылку на альбом"
-                            className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
-                            style={{
-                              backgroundColor: 'var(--surface)',
-                              borderColor: 'var(--border)',
-                              color: 'var(--muted)',
-                            }}
-                          >
-                            <Link2Off className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </>
-                    )}
-
-                    {photos.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (selectionMode || selectedIds.size > 0) {
-                            setSelectionMode(false);
-                            setSelectedIds(new Set());
-                          } else {
-                            setSelectionMode(true);
-                          }
-                        }}
-                        title={selectionMode || selectedIds.size > 0 ? 'Завершить выбор' : 'Выбрать фото'}
-                        aria-label={selectionMode || selectedIds.size > 0 ? 'Завершить выбор' : 'Выбрать фото'}
-                        aria-pressed={selectionMode || selectedIds.size > 0}
-                        className="w-8 h-8 rounded-xl border flex items-center justify-center transition-colors cursor-pointer"
-                        style={
-                          selectionMode || selectedIds.size > 0
-                            ? {
-                                backgroundColor: 'var(--accent)',
-                                borderColor: 'var(--accent)',
-                                color: 'var(--accent-fg)',
-                              }
-                            : {
-                                backgroundColor: 'var(--surface)',
-                                borderColor: 'var(--border)',
-                                color: 'var(--text-secondary)',
-                              }
-                        }
-                      >
-                        <CheckSquare className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-
-                    {/* Icon-only Grouping Control: По дням | По месяцам */}
-                    <div
-                      className="inline-flex p-0.5 rounded-xl border"
-                      style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-                      role="group"
-                      aria-label="Группировка фотографий"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setGroupMode('day')}
-                        title="По дням"
-                        aria-label="По дням"
-                        aria-pressed={groupMode === 'day'}
-                        className="w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer"
-                        style={
-                          groupMode === 'day'
-                            ? {
-                                backgroundColor: 'var(--accent-soft)',
-                                color: 'var(--text)',
-                              }
-                            : { color: 'var(--muted)' }
-                        }
-                      >
-                        <CalendarDays className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setGroupMode('month')}
-                        title="По месяцам"
-                        aria-label="По месяцам"
-                        aria-pressed={groupMode === 'month'}
-                        className="w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer"
-                        style={
-                          groupMode === 'month'
-                            ? {
-                                backgroundColor: 'var(--accent-soft)',
-                                color: 'var(--text)',
-                              }
-                            : { color: 'var(--muted)' }
-                        }
-                      >
-                        <CalendarRange className="w-3.5 h-3.5" />
-                      </button>
+                      )}
                     </div>
                   </div>
-                </div>
+                )}
 
                 <PhotoGrid
                   photos={photos}
                   loading={loadingPhotos}
                   isOwner={auth.isOwner}
                   showExifOverlay={showExifOverlay}
-                  groupMode={groupMode}
+                  groupMode="day"
                   selectedIds={selectedIds}
                   selectionMode={selectionMode}
                   onOpenPhoto={handleOpenPhoto}
@@ -2091,11 +2059,21 @@ export default function App() {
                   onToggleSelectGroup={handleToggleSelectGroup}
                   onToggleFavorite={(p) => void handleToggleFavorite(p)}
                   emptyTitle={
-                    route.section === 'private' && hidePrivate
-                      ? 'Личные фото скрыты'
-                      : 'Фотографий пока нет'
+                    route.section === 'favorites'
+                      ? 'В избранном пока пусто'
+                      : route.section === 'private'
+                        ? hidePrivate
+                          ? 'Скрытые фото сейчас спрятаны'
+                          : 'Скрытых фото пока нет'
+                        : activeAlbum
+                          ? 'В альбоме пока нет фото'
+                          : 'Фотографий пока нет'
                   }
-                  emptySubtitle=""
+                  emptySubtitle={
+                    route.section === 'favorites'
+                      ? 'Нажми на сердечко у любого кадра, чтобы добавить его сюда'
+                      : ''
+                  }
                 />
               </div>
             )}
@@ -2201,18 +2179,6 @@ export default function App() {
           setSubmitWithMeInitialFiles([]);
         }}
         onSubmitted={handleWithMeSubmitted}
-      />
-
-      <AboutEditorModal
-        open={aboutEditorOpen}
-        initialTab={aboutEditorTab}
-        profile={about}
-        onClose={() => setAboutEditorOpen(false)}
-        onSaveProfile={handleSaveAbout}
-        onUploadAvatar={handleUploadAvatar}
-        onDeleteAvatar={handleDeleteAvatar}
-        onUploadRefSheet={handleUploadRefSheet}
-        onDeleteRefSheet={handleDeleteRefSheet}
       />
 
       <UploadProgressWidget

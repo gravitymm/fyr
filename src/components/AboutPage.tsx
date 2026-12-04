@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   ArrowUpRight,
   BarChart3,
   Calendar,
   Camera,
   Check,
   FileText,
+  FolderOpen,
   GripHorizontal,
+  Heart,
   Image as ImageIcon,
   Images,
   Link2,
@@ -14,6 +18,8 @@ import {
   Pencil,
   Plus,
   RotateCcw,
+  Shuffle,
+  Sparkles,
   Trash2,
   Upload,
   User,
@@ -21,21 +27,26 @@ import {
 } from 'lucide-react';
 import type {
   AboutProfile,
+  Album,
   BentoTile,
   BentoTileType,
   BentoTone,
   EventItem,
   GalleryCounts,
   Photo,
+  PhotoWithMe,
 } from '../../shared/types';
 
 type AboutNavTarget = 'overview' | 'character' | 'with-me' | 'events';
 
 interface BentoDataset {
   photos: Photo[];
+  albums: Album[];
+  photosWithMe: PhotoWithMe[];
   albumsCount: number;
   peopleCount: number;
-  events: Array<{ id: string; title: string; location: string; dateLabel: string }>;
+  photosCount: number;
+  events: Array<{ id: string; title: string; location: string; dateLabel: string; isPast: boolean }>;
   about: {
     siteName: string;
     displayName: string;
@@ -46,6 +57,7 @@ interface BentoDataset {
     avatarUrl: string | null;
     refSheetUrl: string | null;
     suitPhotos: string[];
+    palette: string[];
     gear?: Array<{ id: string; category: string; name: string; detail: string }>;
     fursuiter?: {
       characterName?: string;
@@ -62,16 +74,22 @@ const GAP = 14;
 interface AboutPageProps {
   profile: AboutProfile;
   photos: Photo[];
+  albums: Album[];
+  photosWithMe: PhotoWithMe[];
   counts: GalleryCounts;
   events: EventItem[];
   isOwner: boolean;
   onSaveBentoTiles: (tiles: BentoTile[]) => Promise<void>;
   onUploadAvatar: (file: File) => Promise<void>;
   onDeleteAvatar: () => Promise<void>;
+  onToggleFavorite: (photo: Photo) => Promise<void>;
   onOpenFursuitPage: () => void;
   onOpenAboutPhotos: () => void;
   onOpenAboutEvents: () => void;
+  onOpenSubmitWithMe: () => void;
   onOpenPhotoById: (id: string) => void;
+  onOpenAlbumById: (id: string) => void;
+  onNavigatePath: (path: string) => void;
   onCopySuccess: (msg: string) => void;
 }
 
@@ -117,14 +135,17 @@ const TILE_CATALOG: Array<{
   defaultW: number;
   defaultH: number;
 }> = [
-  { type: 'text', label: 'Текст', desc: 'Заголовок, абзац и кнопка', icon: FileText, defaultW: 4, defaultH: 2 },
-  { type: 'showcase', label: 'Витрина фото', desc: 'От 1 до 4 фото из галереи', icon: ImageIcon, defaultW: 6, defaultH: 3 },
-  { type: 'gear', label: 'Список / Техника', desc: 'Камеры, объективы или любой список', icon: Camera, defaultW: 6, defaultH: 3 },
+  { type: 'random', label: 'Случайный кадр', desc: 'Интерактивный кадр с перемешиванием и лайком', icon: Shuffle, defaultW: 6, defaultH: 3 },
+  { type: 'showcase', label: 'Витрина фото', desc: 'От 1 до 4 избранных кадров из галереи', icon: ImageIcon, defaultW: 6, defaultH: 3 },
+  { type: 'albums', label: 'Альбомы', desc: 'Живой список альбомов с обложками', icon: FolderOpen, defaultW: 6, defaultH: 2 },
+  { type: 'stats', label: 'Статистика', desc: 'Живые счётчики галереи с переходами', icon: BarChart3, defaultW: 6, defaultH: 2 },
+  { type: 'with-me', label: 'Фото со мной', desc: 'Последние кадры от друзей + кнопка прислать', icon: Sparkles, defaultW: 6, defaultH: 2 },
+  { type: 'character', label: 'Персонаж', desc: 'Карточка персонажа, палитра и сьют', icon: PawPrint, defaultW: 6, defaultH: 2 },
+  { type: 'events', label: 'Ивенты', desc: 'Живой список предстоящих и прошлых событий', icon: Calendar, defaultW: 4, defaultH: 2 },
+  { type: 'gear', label: 'Техника', desc: 'Камеры, объективы или любой список', icon: Camera, defaultW: 6, defaultH: 3 },
   { type: 'links', label: 'Контакты / Ссылки', desc: 'Соцсети и внешние ссылки', icon: Link2, defaultW: 4, defaultH: 2 },
-  { type: 'stats', label: 'Показатели', desc: 'Счётчики архива или свои цифры', icon: BarChart3, defaultW: 4, defaultH: 2 },
-  { type: 'character', label: 'Персонаж', desc: 'Карточка с фото и переходом', icon: PawPrint, defaultW: 6, defaultH: 2 },
-  { type: 'events', label: 'Ивенты', desc: 'Список событий и дат', icon: Calendar, defaultW: 4, defaultH: 2 },
-  { type: 'profile', label: 'Профиль', desc: 'Аватар, имя, био и контакты', icon: User, defaultW: 12, defaultH: 2 },
+  { type: 'text', label: 'Заметка', desc: 'Заголовок, абзац и кнопка', icon: FileText, defaultW: 4, defaultH: 2 },
+  { type: 'profile', label: 'Профиль', desc: 'Аватар, имя, описание и контакты', icon: User, defaultW: 12, defaultH: 2 },
 ];
 
 function rectsOverlap(
@@ -230,7 +251,7 @@ function buildDefaultTiles(data: BentoDataset): BentoTile[] {
         gearItems.length > 0
           ? gearItems
           : [
-              { id: 'g1', label: 'Основная камера', value: 'Камера', sub: 'Можно отредактировать в режиме владельца' },
+              { id: 'g1', label: 'Основная камера', value: 'Камера', sub: 'Повседневная и репортажная съёмка' },
             ],
     },
     {
@@ -250,16 +271,22 @@ function buildDefaultTiles(data: BentoDataset): BentoTile[] {
 export function AboutPage({
   profile,
   photos,
+  albums,
+  photosWithMe,
   counts,
   events,
   isOwner,
   onSaveBentoTiles,
   onUploadAvatar,
   onDeleteAvatar,
+  onToggleFavorite,
   onOpenFursuitPage,
   onOpenAboutPhotos,
   onOpenAboutEvents,
+  onOpenSubmitWithMe,
   onOpenPhotoById,
+  onOpenAlbumById,
+  onNavigatePath,
   onCopySuccess,
 }: AboutPageProps) {
   const gridRef = useRef<HTMLDivElement>(null);
@@ -267,13 +294,17 @@ export function AboutPage({
   const data = useMemo<BentoDataset>(
     () => ({
       photos,
+      albums,
+      photosWithMe,
       albumsCount: counts.albums,
-      peopleCount: 0,
+      peopleCount: counts.people ?? 0,
+      photosCount: counts.all || photos.length,
       events: events.map((e) => ({
         id: e.id,
         title: e.title,
         location: e.location,
         dateLabel: formatEventDateShort(e),
+        isPast: e.isPast,
       })),
       about: {
         siteName: profile.siteName,
@@ -285,6 +316,7 @@ export function AboutPage({
         avatarUrl: profile.avatarUrl,
         refSheetUrl: profile.fursuiter.refSheetUrl,
         suitPhotos: profile.fursuiter.suitPhotos,
+        palette: profile.fursuiter.palette || ['#1b1e25', '#5e8eff', '#f3f4f6', '#f59e0b'],
         gear: profile.gear,
         fursuiter: {
           characterName: profile.fursuiter.characterName,
@@ -293,7 +325,7 @@ export function AboutPage({
         },
       },
     }),
-    [profile, photos, counts.albums, events]
+    [profile, photos, albums, photosWithMe, counts.albums, counts.people, counts.all, events]
   );
 
   const onToast = onCopySuccess;
@@ -401,6 +433,19 @@ export function AboutPage({
     if (pickerTileId === id) setPickerTileId(null);
   }
 
+  function moveTileOrder(id: string, dir: -1 | 1) {
+    setTiles((prev) => {
+      const idx = prev.findIndex((t) => t.id === id);
+      const targetIdx = idx + dir;
+      if (idx < 0 || targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const next = [...prev];
+      const [item] = next.splice(idx, 1);
+      next.splice(targetIdx, 0, item);
+      persistTiles(next, true);
+      return next;
+    });
+  }
+
   function addTile(type: BentoTileType, preferredCell?: { col: number; row: number }) {
     const preset = TILE_CATALOG.find((d) => d.type === type)!;
     let w = preset.defaultW;
@@ -487,16 +532,33 @@ export function AboutPage({
         ? {
             title: 'Статистика',
             statsItems: [
-              { id: 's1', label: 'Фото', value: String(data.photos.length), autoKey: 'photos' },
+              { id: 's1', label: 'Фото', value: String(data.photosCount), autoKey: 'photos' },
               { id: 's2', label: 'Альбомы', value: String(data.albumsCount), autoKey: 'albums' },
+              { id: 's3', label: 'Люди', value: String(data.peopleCount), autoKey: 'people' },
               { id: 's4', label: 'Ивенты', value: String(data.events.length), autoKey: 'events' },
             ],
           }
         : {}),
       ...(type === 'showcase'
         ? {
-            title: 'Витрина',
+            title: 'Избранные кадры',
             photoIds: data.photos.slice(0, 4).map((p) => p.id),
+          }
+        : {}),
+      ...(type === 'random'
+        ? {
+            title: 'Случайный кадр',
+          }
+        : {}),
+      ...(type === 'albums'
+        ? {
+            title: 'Альбомы',
+          }
+        : {}),
+      ...(type === 'with-me'
+        ? {
+            title: 'Фото со мной',
+            buttonLabel: 'Прислать фото',
           }
         : {}),
       ...(type === 'character'
@@ -510,18 +572,6 @@ export function AboutPage({
       ...(type === 'events'
         ? {
             title: 'Ивенты',
-            eventItems:
-              data.events.length > 0
-                ? data.events.slice(0, 4).map((e) => ({
-                    id: e.id,
-                    title: e.title,
-                    location: e.location,
-                    dateLabel: e.dateLabel,
-                  }))
-                : [
-                    { id: 'e1', title: 'РусФурренция', location: 'Подмосковье', dateLabel: '2026' },
-                    { id: 'e2', title: 'Летняя сходка', location: 'Москва', dateLabel: 'Июль 2026' },
-                  ],
           }
         : {}),
     };
@@ -653,18 +703,23 @@ export function AboutPage({
 
   return (
     <div
-      className="w-full min-h-[calc(100vh-3.5rem)] px-5 md:px-8 py-5 pb-16 animate-fade"
+      className="w-full min-h-[calc(100vh-3.5rem)] px-4 md:px-8 py-5 pb-20 md:pb-16 animate-fade"
       onClick={() => {
         setAddTargetCell(null);
         if (!editMode && activeTileId) setActiveTileId(null);
       }}
     >
-      {/* Clean Top Toolbar (replaces the cluttered bottom dock!) */}
+      {/* Clean Top Toolbar */}
       {isOwner && (
         <div className="relative flex items-center justify-end gap-2 mb-3.5 flex-wrap">
           {editMode && (
-            <span className="text-xs mr-auto" style={{ color: 'var(--muted)' }}>
+            <span className="hidden md:inline text-xs mr-auto" style={{ color: 'var(--muted)' }}>
               Кликни пустую ячейку «+» или кнопку «Добавить» · тяни за ручку для переноса · тяни угол для размера
+            </span>
+          )}
+          {editMode && (
+            <span className="md:hidden text-xs mr-auto" style={{ color: 'var(--muted)' }}>
+              Меняй порядок стрелками и правь текст прямо в карточках
             </span>
           )}
 
@@ -758,13 +813,13 @@ export function AboutPage({
         </div>
       )}
 
-      {/* TRUE 2D 12-Column Fixed-Row-Height Bento Canvas */}
+      {/* TRUE 2D 12-Column Fixed-Row-Height Bento Canvas (Desktop) + Adaptive Stack (Mobile) */}
       <div
         ref={gridRef}
         className="relative grid grid-cols-1 md:grid-cols-12"
         style={{
           gap: `${GAP}px`,
-          gridAutoRows: isDesktop ? `${ROW_H}px` : 'minmax(160px, auto)',
+          gridAutoRows: isDesktop ? `${ROW_H}px` : 'auto',
         }}
       >
         {/* Interactive empty grid cells in edit mode: click any empty cell to add a tile right there! */}
@@ -822,8 +877,8 @@ export function AboutPage({
         {tiles.map((tile, idx) => {
           const tileEditing = isOwner && (editMode || activeTileId === tile.id);
           const isBeingMoved = ghost?.tileId === tile.id && ghost.mode === 'move';
-          const isFullBleedShowcase = tile.type === 'showcase';
-          const isCompactH = tile.h === 1;
+          const isFullBleedShowcase = tile.type === 'showcase' || tile.type === 'random';
+          const isCompactH = isDesktop && tile.h === 1;
 
           const toneStyle =
             tile.tone === 'accent'
@@ -841,7 +896,13 @@ export function AboutPage({
               key={tile.id}
               onClick={(e) => e.stopPropagation()}
               className={`group relative rounded-[20px] border flex flex-col justify-start overflow-hidden h-full ${
-                isFullBleedShowcase ? 'p-0' : isCompactH ? 'p-3.5' : 'p-5'
+                isFullBleedShowcase
+                  ? isDesktop
+                    ? 'p-0'
+                    : 'p-0 min-h-[260px]'
+                  : isCompactH
+                    ? 'p-3.5'
+                    : 'p-5'
               } ${isBeingMoved ? 'opacity-35' : ''}`}
               style={{
                 ...toneStyle,
@@ -892,7 +953,7 @@ export function AboutPage({
                     borderColor: 'var(--border-strong)',
                   }}
                 >
-                  {isDesktop && (
+                  {isDesktop ? (
                     <button
                       type="button"
                       onPointerDown={(e) => startPointerMove(e, tile)}
@@ -905,6 +966,31 @@ export function AboutPage({
                         {tile.w}×{tile.h}
                       </span>
                     </button>
+                  ) : (
+                    <div className="flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => moveTileOrder(tile.id, -1)}
+                        title="Выше"
+                        aria-label="Переместить выше"
+                        className="w-6 h-6 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-30 hover:bg-[var(--surface-hover)]"
+                        style={{ color: 'var(--text-2)' }}
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === tiles.length - 1}
+                        onClick={() => moveTileOrder(tile.id, 1)}
+                        title="Ниже"
+                        aria-label="Переместить ниже"
+                        className="w-6 h-6 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-30 hover:bg-[var(--surface-hover)]"
+                        style={{ color: 'var(--text-2)' }}
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   )}
 
                   {tile.type === 'showcase' && (
@@ -993,12 +1079,18 @@ export function AboutPage({
                 <TileContent
                   tile={tile}
                   data={data}
+                  isOwner={isOwner}
+                  isDesktop={isDesktop}
                   editing={tileEditing}
                   onUpdate={(patch) => updateTile(tile.id, patch)}
                   onUploadAvatar={onUploadAvatar}
                   onDeleteAvatar={onDeleteAvatar}
+                  onToggleFavorite={onToggleFavorite}
                   onNavigateAboutTab={onNavigateAboutTab}
+                  onOpenSubmitWithMe={onOpenSubmitWithMe}
                   onOpenPhotoById={onOpenPhotoById}
+                  onOpenAlbumById={onOpenAlbumById}
+                  onNavigatePath={onNavigatePath}
                   onToast={onToast}
                 />
               </div>
@@ -1146,32 +1238,47 @@ export function AboutPage({
 function TileContent({
   tile,
   data,
+  isOwner,
+  isDesktop,
   editing,
   onUpdate,
   onUploadAvatar,
   onDeleteAvatar,
+  onToggleFavorite,
   onNavigateAboutTab,
+  onOpenSubmitWithMe,
   onOpenPhotoById,
+  onOpenAlbumById,
+  onNavigatePath,
   onToast,
 }: {
   tile: BentoTile;
   data: BentoDataset;
+  isOwner: boolean;
+  isDesktop: boolean;
   editing: boolean;
   onUpdate: (patch: Partial<BentoTile>) => void;
   onUploadAvatar: (file: File) => Promise<void>;
   onDeleteAvatar: () => Promise<void>;
+  onToggleFavorite: (photo: Photo) => Promise<void>;
   onNavigateAboutTab: (tab: AboutNavTarget) => void;
+  onOpenSubmitWithMe: () => void;
   onOpenPhotoById: (id: string) => void;
+  onOpenAlbumById: (id: string) => void;
+  onNavigatePath: (path: string) => void;
   onToast: (msg: string) => void;
 }) {
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const charImgInputRef = useRef<HTMLInputElement>(null);
+  const [randomIdx, setRandomIdx] = useState(() =>
+    data.photos.length > 0 ? Math.floor(Math.random() * data.photos.length) : 0
+  );
 
   const isPhotoTone = tile.tone === 'photo';
   const mutedColor = isPhotoTone ? 'rgba(255,255,255,0.72)' : 'var(--muted)';
   const text2Color = isPhotoTone ? 'rgba(255,255,255,0.88)' : 'var(--text-2)';
-  const compact = tile.h === 1;
-  const narrow = tile.w <= 4;
+  const compact = isDesktop && tile.h === 1;
+  const narrow = isDesktop && tile.w <= 4;
 
   const fieldStyle = {
     backgroundColor: isPhotoTone ? 'rgba(0,0,0,0.3)' : 'var(--surface-2)',
@@ -1285,7 +1392,13 @@ function TileContent({
                   </div>
                 )}
                 <p
-                  className={`${compact ? 'text-xs line-clamp-1' : 'text-[13.5px] line-clamp-3'} leading-relaxed max-w-2xl`}
+                  className={`${
+                    compact
+                      ? 'text-xs line-clamp-1'
+                      : isDesktop
+                        ? 'text-[13.5px] line-clamp-3'
+                        : 'text-[13.5px]'
+                  } leading-relaxed max-w-2xl`}
                   style={{ color: text2Color }}
                 >
                   {tile.bio}
@@ -1779,14 +1892,31 @@ function TileContent({
     );
   }
 
-  // 6. STATS (100% editable metrics + top-aligned + compact mode!)
+  // 6. STATS (LIVE backend counts + clickable navigation + 100% editable!)
   if (tile.type === 'stats') {
+    const resolveAutoVal = (key?: 'photos' | 'albums' | 'people' | 'events') => {
+      if (key === 'photos') return String(data.photosCount);
+      if (key === 'albums') return String(data.albumsCount);
+      if (key === 'people') return String(data.peopleCount);
+      if (key === 'events') return String(data.events.length);
+      return null;
+    };
+
+    const resolveAutoRoute = (key?: 'photos' | 'albums' | 'people' | 'events'): string | null => {
+      if (key === 'photos') return '/photos';
+      if (key === 'albums') return '/albums';
+      if (key === 'people') return '/search';
+      if (key === 'events') return '/about/events';
+      return null;
+    };
+
     const statItems =
       tile.statsItems && tile.statsItems.length > 0
         ? tile.statsItems
         : [
-            { id: 's1', label: 'Фото', value: String(data.photos.length), autoKey: 'photos' as const },
+            { id: 's1', label: 'Фото', value: String(data.photosCount), autoKey: 'photos' as const },
             { id: 's2', label: 'Альбомы', value: String(data.albumsCount), autoKey: 'albums' as const },
+            { id: 's3', label: 'Люди', value: String(data.peopleCount), autoKey: 'people' as const },
             { id: 's4', label: 'Ивенты', value: String(data.events.length), autoKey: 'events' as const },
           ];
 
@@ -1794,9 +1924,9 @@ function TileContent({
     const colsClass =
       compact && !narrow
         ? 'grid-cols-4'
-        : tile.w >= 8
+        : isDesktop && tile.w >= 8
           ? 'grid-cols-4'
-          : tile.w <= 2
+          : isDesktop && tile.w <= 2
             ? 'grid-cols-1'
             : 'grid-cols-2';
 
@@ -1820,7 +1950,7 @@ function TileContent({
               <div key={st.id} className="flex items-center gap-1.5">
                 <input
                   type="text"
-                  value={st.value}
+                  value={resolveAutoVal(st.autoKey) ?? st.value}
                   placeholder="Значение"
                   onChange={(e) => {
                     const next = [...statItems];
@@ -1867,16 +1997,213 @@ function TileContent({
             </button>
           </div>
         ) : (
-          <div className={`grid gap-3 ${colsClass}`}>
-            {shownStats.map((st) => (
-              <div key={st.id} className="min-w-0">
-                <div className={`${compact ? 'text-lg' : 'text-2xl'} font-bold font-mono tabular-nums truncate`}>
-                  {st.value}
+          <div className={`grid gap-2.5 ${colsClass}`}>
+            {shownStats.map((st) => {
+              const displayVal = resolveAutoVal(st.autoKey) ?? st.value;
+              const targetRoute = resolveAutoRoute(st.autoKey);
+              if (targetRoute) {
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => onNavigatePath(targetRoute)}
+                    className="group/stat min-w-0 text-left px-2.5 py-1.5 -mx-2.5 -my-1.5 rounded-xl transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
+                  >
+                    <div className={`${compact ? 'text-lg' : 'text-2xl'} font-bold font-mono tabular-nums truncate group-hover/stat:text-[var(--accent)] transition-colors`}>
+                      {displayVal}
+                    </div>
+                    <div className={`${compact ? 'text-[10px]' : 'text-xs'} truncate flex items-center gap-1`} style={{ color: mutedColor }}>
+                      <span className="truncate">{st.label}</span>
+                      <ArrowUpRight className="w-3 h-3 opacity-0 group-hover/stat:opacity-100 transition-opacity shrink-0" />
+                    </div>
+                  </button>
+                );
+              }
+              return (
+                <div key={st.id} className="min-w-0">
+                  <div className={`${compact ? 'text-lg' : 'text-2xl'} font-bold font-mono tabular-nums truncate`}>
+                    {displayVal}
+                  </div>
+                  <div className={`${compact ? 'text-[10px]' : 'text-xs'} truncate`} style={{ color: mutedColor }}>
+                    {st.label}
+                  </div>
                 </div>
-                <div className={`${compact ? 'text-[10px]' : 'text-xs'} truncate`} style={{ color: mutedColor }}>
-                  {st.label}
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // 7. RANDOM SPOTLIGHT PHOTO (interactive shuffle + live owner favorite + EXIF + click to open!)
+  if (tile.type === 'random') {
+    const safeIdx = data.photos.length > 0 ? randomIdx % data.photos.length : 0;
+    const photo = data.photos[safeIdx] || null;
+    const exif = photo
+      ? [photo.focalLength, photo.aperture, photo.iso ? `ISO ${photo.iso}` : null].filter(Boolean).join(' · ')
+      : '';
+
+    const handleShuffle = (e: React.MouseEvent) => {
+      e.stopPropagation();
+      if (data.photos.length <= 1) return;
+      let next = Math.floor(Math.random() * data.photos.length);
+      if (next === safeIdx) next = (safeIdx + 1) % data.photos.length;
+      setRandomIdx(next);
+    };
+
+    return (
+      <div className="relative w-full h-full min-h-[220px]">
+        {photo ? (
+          <>
+            <img
+              src={photo.mediumUrl}
+              alt={photo.title}
+              onClick={() => !editing && onOpenPhotoById(photo.id)}
+              className="w-full h-full object-cover block cursor-pointer transition-transform duration-500 hover:scale-[1.03]"
+            />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-black/35" />
+
+            {/* Top bar: title + interactive shuffle & favorite buttons */}
+            <div className="absolute top-3 left-3 right-3 z-10 flex items-center justify-between gap-2">
+              {editing ? (
+                <input
+                  type="text"
+                  value={tile.title}
+                  onChange={(e) => onUpdate({ title: e.target.value })}
+                  className="px-2.5 py-1 rounded-full bg-black/70 border border-white/20 text-xs text-white max-w-[160px]"
+                />
+              ) : (
+                <span className="px-3 py-1 rounded-full bg-black/55 backdrop-blur-md text-xs font-medium text-white truncate">
+                  {tile.title || 'Случайный кадр'}
+                </span>
+              )}
+
+              {!editing && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {isOwner && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void onToggleFavorite(photo);
+                      }}
+                      title={photo.isFavorite ? 'Убрать из избранного' : 'В избранное'}
+                      aria-label="Избранное"
+                      className="w-8 h-8 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 flex items-center justify-center cursor-pointer transition-transform active:scale-90"
+                      style={{ color: photo.isFavorite ? '#f43f5e' : '#ffffff' }}
+                    >
+                      <Heart className="w-4 h-4" fill={photo.isFavorite ? 'currentColor' : 'none'} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleShuffle}
+                    title="Другой случайный кадр"
+                    aria-label="Следующий случайный кадр"
+                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 text-xs font-medium text-white cursor-pointer transition-transform active:scale-95"
+                  >
+                    <Shuffle className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">ещё</span>
+                  </button>
                 </div>
+              )}
+            </div>
+
+            {/* Bottom info & click-through */}
+            <button
+              type="button"
+              onClick={() => !editing && onOpenPhotoById(photo.id)}
+              className="absolute bottom-3 left-3 right-3 z-10 flex items-end justify-between gap-2 text-left cursor-pointer"
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-white truncate drop-shadow">{photo.title}</div>
+                {(exif || photo.place) && (
+                  <div className="text-[10px] font-mono text-white/75 truncate">
+                    {[photo.place, exif].filter(Boolean).join(' · ')}
+                  </div>
+                )}
               </div>
+              <span className="w-7 h-7 rounded-full bg-white/15 backdrop-blur-md text-white flex items-center justify-center shrink-0">
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </span>
+            </button>
+          </>
+        ) : (
+          <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 text-xs p-6" style={{ color: mutedColor }}>
+            <Shuffle className="w-5 h-5 opacity-50" />
+            <span>Нет фото в галерее</span>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // 8. LIVE ALBUMS TILE (interactive clickable real albums from backend!)
+  if (tile.type === 'albums') {
+    const shownAlbums = data.albums.slice(0, compact ? 2 : tile.h >= 3 ? 6 : 4);
+    return (
+      <div className="space-y-3 w-full">
+        <div className="flex items-center justify-between gap-2 pr-6">
+          {editing ? (
+            <input
+              type="text"
+              value={tile.title}
+              onChange={(e) => onUpdate({ title: e.target.value })}
+              className="w-full px-2.5 py-1 rounded-lg border text-sm font-semibold"
+              style={fieldStyle}
+            />
+          ) : (
+            <h2 className="text-sm font-semibold truncate">{tile.title || 'Альбомы'}</h2>
+          )}
+          {!editing && (
+            <button
+              type="button"
+              onClick={() => onNavigatePath('/albums')}
+              className="text-xs cursor-pointer shrink-0"
+              style={{ color: 'var(--accent)' }}
+            >
+              все
+            </button>
+          )}
+        </div>
+
+        {shownAlbums.length === 0 ? (
+          <div className="text-xs py-3" style={{ color: mutedColor }}>
+            Альбомов пока нет
+          </div>
+        ) : (
+          <div className={`grid gap-2.5 ${compact ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-2'}`}>
+            {shownAlbums.map((alb) => (
+              <button
+                key={alb.id}
+                type="button"
+                onClick={() => !editing && onOpenAlbumById(alb.id)}
+                className="group/alb flex items-center gap-2.5 p-1.5 -m-1 rounded-xl text-left transition-colors hover:bg-[var(--surface-hover)] cursor-pointer min-w-0"
+              >
+                <div
+                  className="w-11 h-11 rounded-xl overflow-hidden border shrink-0 flex items-center justify-center"
+                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+                >
+                  {alb.coverUrl ? (
+                    <img
+                      src={alb.coverUrl}
+                      alt={alb.name}
+                      className="w-full h-full object-cover transition-transform duration-300 group-hover/alb:scale-105"
+                    />
+                  ) : (
+                    <FolderOpen className="w-4 h-4 opacity-50" style={{ color: mutedColor }} />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-medium truncate group-hover/alb:text-[var(--accent)] transition-colors">
+                    {alb.name}
+                  </div>
+                  <div className="text-[11px] font-mono tabular-nums" style={{ color: mutedColor }}>
+                    {alb.photoCount} фото
+                  </div>
+                </div>
+              </button>
             ))}
           </div>
         )}
@@ -1884,12 +2211,90 @@ function TileContent({
     );
   }
 
-  // 7. CHARACTER (100% editable title, desc, button text, AND preview photo!)
+  // 9. LIVE PHOTOS-WITH-ME TILE (live mosaic + interactive "Прислать фото" CTA!)
+  if (tile.type === 'with-me') {
+    const recent = data.photosWithMe.slice(0, compact ? 3 : 4);
+    return (
+      <div className="space-y-3 w-full">
+        <div className="flex items-center justify-between gap-2 pr-6">
+          {editing ? (
+            <input
+              type="text"
+              value={tile.title}
+              onChange={(e) => onUpdate({ title: e.target.value })}
+              className="w-full px-2.5 py-1 rounded-lg border text-sm font-semibold"
+              style={fieldStyle}
+            />
+          ) : (
+            <h2 className="text-sm font-semibold truncate">{tile.title || 'Фото со мной'}</h2>
+          )}
+          {!editing && (
+            <button
+              type="button"
+              onClick={() => onNavigateAboutTab('with-me')}
+              className="text-xs cursor-pointer shrink-0"
+              style={{ color: 'var(--accent)' }}
+            >
+              все ({data.photosWithMe.length})
+            </button>
+          )}
+        </div>
+
+        {recent.length > 0 ? (
+          <div className="grid grid-cols-4 gap-1.5">
+            {recent.map((wm) => (
+              <button
+                key={wm.id}
+                type="button"
+                onClick={() => !editing && onNavigateAboutTab('with-me')}
+                className="aspect-square rounded-xl overflow-hidden border cursor-pointer group/wm"
+                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+              >
+                <img
+                  src={wm.thumbUrl}
+                  alt={wm.caption || wm.photographer || ''}
+                  className="w-full h-full object-cover transition-transform duration-300 group-hover/wm:scale-105"
+                />
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs leading-relaxed" style={{ color: mutedColor }}>
+            Снимал меня на ивенте или прогулке? Закинь кадры — после проверки они появятся в галерее.
+          </p>
+        )}
+
+        {editing ? (
+          <input
+            type="text"
+            value={tile.buttonLabel ?? 'Прислать фото со мной'}
+            placeholder="Текст кнопки"
+            onChange={(e) => onUpdate({ buttonLabel: e.target.value })}
+            className="w-full px-2.5 py-1 rounded-lg border text-xs"
+            style={fieldStyle}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={onOpenSubmitWithMe}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-opacity hover:opacity-90"
+            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>{tile.buttonLabel || 'Прислать фото со мной'}</span>
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  // 10. CHARACTER (live palette chips + editable title, desc, button, preview photo!)
   if (tile.type === 'character') {
     const cover =
       tile.customImageUrl !== undefined
         ? tile.customImageUrl
         : data.about.suitPhotos[0] || data.about.refSheetUrl || data.about.avatarUrl;
+    const palette = data.about.palette || [];
 
     return (
       <div className="flex items-start justify-between gap-4 w-full">
@@ -1906,7 +2311,7 @@ function TileContent({
             }
           }}
         />
-        <div className="space-y-1.5 min-w-0 flex-1">
+        <div className="space-y-2 min-w-0 flex-1">
           {editing ? (
             <div className="space-y-1.5">
               <input
@@ -1936,14 +2341,35 @@ function TileContent({
             </div>
           ) : (
             <>
-              <h2 className={`${compact ? 'text-sm' : 'text-base'} font-bold truncate`}>{tile.title}</h2>
-              <p className={`${compact ? 'text-[11px] line-clamp-1' : 'text-xs line-clamp-3'} leading-relaxed`} style={{ color: mutedColor }}>
-                {tile.text || 'Открыть референс, палитру и фото сьюта'}
-              </p>
+              <div>
+                <h2 className={`${compact ? 'text-sm' : 'text-base'} font-bold truncate`}>
+                  {tile.title || data.about.fursuiter?.characterName || 'Персонаж'}
+                </h2>
+                <p className={`${compact ? 'text-[11px] line-clamp-1' : 'text-xs line-clamp-2'} leading-relaxed mt-0.5`} style={{ color: mutedColor }}>
+                  {tile.text || data.about.fursuiter?.species || 'Референс, палитра и фото сьюта'}
+                </p>
+              </div>
+              {!compact && palette.length > 0 && (
+                <div className="flex items-center flex-wrap gap-1.5">
+                  {palette.slice(0, 6).map((hex, i) => (
+                    <button
+                      key={`${hex}-${i}`}
+                      type="button"
+                      title={`Скопировать ${hex}`}
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(hex).catch(() => undefined);
+                        onToast(`Цвет ${hex} скопирован`);
+                      }}
+                      className="w-5 h-5 rounded-full border cursor-pointer transition-transform hover:scale-110"
+                      style={{ backgroundColor: hex, borderColor: 'var(--border-strong)' }}
+                    />
+                  ))}
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => onNavigateAboutTab('character')}
-                className="inline-flex items-center gap-1 text-xs font-medium cursor-pointer pt-0.5"
+                className="inline-flex items-center gap-1 text-xs font-medium cursor-pointer"
                 style={{ color: 'var(--accent)' }}
               >
                 <span className="truncate">{tile.buttonLabel || 'Открыть персонажа'}</span>
@@ -1972,21 +2398,18 @@ function TileContent({
     );
   }
 
-  // 8. EVENTS (100% editable items right inside tile + compact mode!)
-  const evList =
-    tile.eventItems && tile.eventItems.length > 0
-      ? tile.eventItems
-      : data.events.length > 0
-        ? data.events.slice(0, 4).map((e) => ({
-            id: e.id,
-            title: e.title,
-            location: e.location,
-            dateLabel: e.dateLabel,
-          }))
-        : [
-            { id: 'e1', title: 'РусФурренция', location: 'Подмосковье', dateLabel: '2026' },
-            { id: 'e2', title: 'Летняя сходка', location: 'Москва', dateLabel: 'Июль 2026' },
-          ];
+  // 11. EVENTS (LIVE synced with /api/events + upcoming badge + optional custom items!)
+  const hasCustomEvents = Boolean(tile.eventItems && tile.eventItems.length > 0);
+  const evList: Array<{ id: string; title: string; location: string; dateLabel: string; isPast?: boolean }> =
+    hasCustomEvents
+      ? tile.eventItems!
+      : data.events.slice(0, 5).map((e) => ({
+          id: e.id,
+          title: e.title,
+          location: e.location,
+          dateLabel: e.dateLabel,
+          isPast: e.isPast,
+        }));
   const shownEv = editing ? evList : evList.slice(0, compact ? 1 : tile.h === 2 ? 3 : evList.length);
 
   return (
@@ -2001,7 +2424,7 @@ function TileContent({
             style={fieldStyle}
           />
         ) : (
-          <h2 className="text-sm font-semibold truncate">{tile.title}</h2>
+          <h2 className="text-sm font-semibold truncate">{tile.title || 'Ивенты'}</h2>
         )}
         {!editing && (
           <button
@@ -2015,89 +2438,133 @@ function TileContent({
         )}
       </div>
 
-      <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
-        {shownEv.map((ev, i) => (
-          <div key={ev.id} className={`${compact ? 'py-1' : 'py-1.5'} first:pt-0 last:pb-0 flex items-center justify-between gap-2`} style={{ borderColor: 'var(--border)' }}>
-            {editing ? (
-              <div className="flex items-center gap-1 w-full min-w-0">
-                <input
-                  type="text"
-                  value={ev.title}
-                  placeholder="Название"
-                  onChange={(e) => {
-                    const next = [...evList];
-                    next[i] = { ...ev, title: e.target.value };
-                    onUpdate({ eventItems: next });
-                  }}
-                  className="flex-1 min-w-0 px-1.5 py-0.5 rounded border text-xs font-medium"
-                  style={fieldStyle}
-                />
-                <input
-                  type="text"
-                  value={ev.location}
-                  placeholder="Город"
-                  onChange={(e) => {
-                    const next = [...evList];
-                    next[i] = { ...ev, location: e.target.value };
-                    onUpdate({ eventItems: next });
-                  }}
-                  className="w-20 shrink-0 px-1.5 py-0.5 rounded border text-[11px]"
-                  style={fieldStyle}
-                />
-                <input
-                  type="text"
-                  value={ev.dateLabel}
-                  placeholder="Дата"
-                  onChange={(e) => {
-                    const next = [...evList];
-                    next[i] = { ...ev, dateLabel: e.target.value };
-                    onUpdate({ eventItems: next });
-                  }}
-                  className="w-16 shrink-0 px-1.5 py-0.5 rounded border text-[10px] font-mono"
-                  style={fieldStyle}
-                />
-                <button
-                  type="button"
-                  onClick={() => onUpdate({ eventItems: evList.filter((x) => x.id !== ev.id) })}
-                  className="w-5 h-5 flex items-center justify-center shrink-0 cursor-pointer"
-                  style={{ color: 'var(--danger)' }}
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ) : (
-              <>
-                <div className="min-w-0">
-                  <div className="text-xs font-medium truncate">{ev.title}</div>
-                  {!compact && ev.location && (
-                    <div className="text-[11px] truncate" style={{ color: mutedColor }}>
-                      {ev.location}
-                    </div>
-                  )}
+      {shownEv.length === 0 && !editing ? (
+        <div className="text-xs py-2" style={{ color: mutedColor }}>
+          Предстоящих событий пока нет
+        </div>
+      ) : (
+        <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
+          {shownEv.map((ev, i) => (
+            <div
+              key={ev.id}
+              onClick={() => !editing && onNavigateAboutTab('events')}
+              className={`${compact ? 'py-1' : 'py-1.5'} first:pt-0 last:pb-0 flex items-center justify-between gap-2 ${
+                !editing ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''
+              }`}
+              style={{ borderColor: 'var(--border)' }}
+            >
+              {editing ? (
+                <div className="flex items-center gap-1 w-full min-w-0">
+                  <input
+                    type="text"
+                    value={ev.title}
+                    placeholder="Название"
+                    onChange={(e) => {
+                      const next = evList.map((x) => ({ id: x.id, title: x.title, location: x.location, dateLabel: x.dateLabel }));
+                      next[i] = { ...next[i], title: e.target.value };
+                      onUpdate({ eventItems: next });
+                    }}
+                    className="flex-1 min-w-0 px-1.5 py-0.5 rounded border text-xs font-medium"
+                    style={fieldStyle}
+                  />
+                  <input
+                    type="text"
+                    value={ev.location}
+                    placeholder="Город"
+                    onChange={(e) => {
+                      const next = evList.map((x) => ({ id: x.id, title: x.title, location: x.location, dateLabel: x.dateLabel }));
+                      next[i] = { ...next[i], location: e.target.value };
+                      onUpdate({ eventItems: next });
+                    }}
+                    className="w-20 shrink-0 px-1.5 py-0.5 rounded border text-[11px]"
+                    style={fieldStyle}
+                  />
+                  <input
+                    type="text"
+                    value={ev.dateLabel}
+                    placeholder="Дата"
+                    onChange={(e) => {
+                      const next = evList.map((x) => ({ id: x.id, title: x.title, location: x.location, dateLabel: x.dateLabel }));
+                      next[i] = { ...next[i], dateLabel: e.target.value };
+                      onUpdate({ eventItems: next });
+                    }}
+                    className="w-16 shrink-0 px-1.5 py-0.5 rounded border text-[10px] font-mono"
+                    style={fieldStyle}
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdate({
+                        eventItems: evList
+                          .filter((x) => x.id !== ev.id)
+                          .map((x) => ({ id: x.id, title: x.title, location: x.location, dateLabel: x.dateLabel })),
+                      })
+                    }
+                    className="w-5 h-5 flex items-center justify-center shrink-0 cursor-pointer"
+                    style={{ color: 'var(--danger)' }}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-                <span className="text-[11px] font-mono shrink-0" style={{ color: mutedColor }}>
-                  {ev.dateLabel}
-                </span>
-              </>
-            )}
-          </div>
-        ))}
-      </div>
+              ) : (
+                <>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-medium truncate">{ev.title}</span>
+                      {ev.isPast === false && (
+                        <span
+                          className="px-1.5 py-0.2 rounded-full text-[9px] font-semibold shrink-0"
+                          style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                        >
+                          скоро
+                        </span>
+                      )}
+                    </div>
+                    {!compact && ev.location && (
+                      <div className="text-[11px] truncate" style={{ color: mutedColor }}>
+                        {ev.location}
+                      </div>
+                    )}
+                  </div>
+                  <span className="text-[11px] font-mono shrink-0" style={{ color: mutedColor }}>
+                    {ev.dateLabel}
+                  </span>
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
 
       {editing && (
-        <button
-          type="button"
-          onClick={() =>
-            onUpdate({
-              eventItems: [...evList, { id: `ev-${Date.now()}`, title: 'Новое событие', location: 'Москва', dateLabel: '2026' }],
-            })
-          }
-          className="text-xs inline-flex items-center gap-1 cursor-pointer"
-          style={{ color: 'var(--accent)' }}
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>Добавить ивент</span>
-        </button>
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          <button
+            type="button"
+            onClick={() =>
+              onUpdate({
+                eventItems: [
+                  ...evList.map((x) => ({ id: x.id, title: x.title, location: x.location, dateLabel: x.dateLabel })),
+                  { id: `ev-${Date.now()}`, title: 'Новое событие', location: 'Москва', dateLabel: '2026' },
+                ],
+              })
+            }
+            className="text-xs inline-flex items-center gap-1 cursor-pointer"
+            style={{ color: 'var(--accent)' }}
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Добавить</span>
+          </button>
+          {hasCustomEvents && (
+            <button
+              type="button"
+              onClick={() => onUpdate({ eventItems: [] })}
+              className="text-[11px] cursor-pointer hover:underline"
+              style={{ color: mutedColor }}
+            >
+              Синхронизировать с разделом «Ивенты»
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

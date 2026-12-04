@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   FolderOpen,
   Heart,
@@ -5,8 +6,10 @@ import {
   Link2,
   Lock,
   MapPin,
+  MoreHorizontal,
   Search,
   Trash2,
+  X,
 } from 'lucide-react';
 import type { GalleryCounts } from '../../shared/types';
 
@@ -46,6 +49,8 @@ export function Sidebar({
   isOwner,
   hidePrivate = false,
 }: SidebarProps) {
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+
   const primaryItems: Array<{
     id: GallerySection;
     label: string;
@@ -72,9 +77,23 @@ export function Sidebar({
     { id: 'trash', label: 'корзина', icon: Trash2, count: counts.trash ?? 0 },
   ];
 
+  const mobileSheetItems: Array<{
+    id: GallerySection;
+    label: string;
+    icon: typeof Heart;
+    count?: number;
+  }> = [
+    { id: 'favorites', label: 'избранное', icon: Heart, count: counts.favorites },
+    ...ownerItems,
+  ];
+
+  const isMobileMoreActive =
+    isOwner && (section === 'favorites' || section === 'private' || section === 'shares' || section === 'trash');
+
   function handleNavClick(e: React.MouseEvent, id: GallerySection) {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
+    setMobileMoreOpen(false);
     onSelectSection(id);
   }
 
@@ -147,42 +166,136 @@ export function Sidebar({
         )}
       </aside>
 
-      {/* Mobile Bottom Nav */}
+      {/* Mobile "Ещё" Bottom Sheet (gives owner 1-tap access to избранное, скрытое, ссылки, корзина) */}
+      {mobileMoreOpen && isOwner && (
+        <div
+          className="md:hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end"
+          onClick={() => setMobileMoreOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full rounded-t-3xl border-t p-4 pb-safe space-y-2 animate-fade-in shadow-2xl"
+            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+          >
+            <div className="flex items-center justify-between px-1 pb-2 border-b" style={{ borderColor: 'var(--border)' }}>
+              <span className="text-xs font-semibold" style={{ color: 'var(--text)' }}>
+                Разделы галереи
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen(false)}
+                aria-label="Закрыть меню"
+                className="w-7 h-7 rounded-full flex items-center justify-center cursor-pointer"
+                style={{ color: 'var(--muted)' }}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-1 pb-2">
+              {mobileSheetItems.map((item) => {
+                const Icon = item.icon;
+                const active = section === item.id;
+                return (
+                  <a
+                    key={item.id}
+                    href={SECTION_PATHS[item.id]}
+                    onClick={(e) => handleNavClick(e, item.id)}
+                    className="flex items-center justify-between gap-2 px-3.5 py-3 rounded-2xl border text-xs font-medium transition-colors"
+                    style={
+                      active
+                        ? {
+                            backgroundColor: 'var(--accent-soft)',
+                            borderColor: 'var(--accent-border)',
+                            color: 'var(--accent)',
+                          }
+                        : {
+                            backgroundColor: 'var(--surface-2)',
+                            borderColor: 'var(--border)',
+                            color: 'var(--text)',
+                          }
+                    }
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {typeof item.count === 'number' && item.count > 0 && (
+                      <span className="text-[11px] font-mono tabular-nums opacity-75">{item.count}</span>
+                    )}
+                  </a>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Bottom Navigation Bar */}
       <nav
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 h-14 border-t backdrop-blur-xl px-2 flex items-center justify-around"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t backdrop-blur-xl px-1 pt-1 pb-safe"
         style={{
-          backgroundColor: 'var(--surface)',
+          backgroundColor: 'var(--header-bg)',
           borderColor: 'var(--border)',
         }}
         aria-label="Мобильная навигация галереи"
       >
-        {[
-          { id: 'search' as GallerySection, label: 'поиск', icon: Search },
-          { id: 'all' as GallerySection, label: 'фото', icon: ImageIcon },
-          { id: 'albums' as GallerySection, label: 'альбомы', icon: FolderOpen },
-          { id: 'map' as GallerySection, label: 'карта', icon: MapPin },
-          isOwner
-            ? { id: 'trash' as GallerySection, label: 'корзина', icon: Trash2 }
-            : { id: 'favorites' as GallerySection, label: 'избранное', icon: Heart },
-        ].map((item) => {
-          const Icon = item.icon;
-          const active = section === item.id;
-          return (
-            <a
-              key={item.id}
-              href={SECTION_PATHS[item.id]}
-              onClick={(e) => handleNavClick(e, item.id)}
-              className="flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-xl text-[10px] cursor-pointer"
+        <div className="h-14 flex items-center justify-around">
+          {[
+            { id: 'search' as GallerySection, label: 'поиск', icon: Search },
+            { id: 'all' as GallerySection, label: 'фото', icon: ImageIcon },
+            { id: 'albums' as GallerySection, label: 'альбомы', icon: FolderOpen },
+            { id: 'map' as GallerySection, label: 'карта', icon: MapPin },
+            ...(!isOwner ? [{ id: 'favorites' as GallerySection, label: 'избранное', icon: Heart }] : []),
+          ].map((item) => {
+            const Icon = item.icon;
+            const active = section === item.id;
+            return (
+              <a
+                key={item.id}
+                href={SECTION_PATHS[item.id]}
+                onClick={(e) => handleNavClick(e, item.id)}
+                className="flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10.5px] cursor-pointer transition-colors"
+                style={{
+                  color: active ? 'var(--accent)' : 'var(--muted)',
+                  fontWeight: active ? 600 : 400,
+                }}
+              >
+                <span
+                  className="px-3 py-1 rounded-full transition-colors"
+                  style={{ backgroundColor: active ? 'var(--accent-soft)' : 'transparent' }}
+                >
+                  <Icon className="w-4 h-4" />
+                </span>
+                <span>{item.label}</span>
+              </a>
+            );
+          })}
+
+          {isOwner && (
+            <button
+              type="button"
+              onClick={() => setMobileMoreOpen((v) => !v)}
+              aria-label="Ещё разделы"
+              aria-expanded={mobileMoreOpen}
+              className="flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10.5px] cursor-pointer transition-colors"
               style={{
-                color: active ? 'var(--accent)' : 'var(--muted)',
-                fontWeight: active ? 600 : 400,
+                color: isMobileMoreActive || mobileMoreOpen ? 'var(--accent)' : 'var(--muted)',
+                fontWeight: isMobileMoreActive || mobileMoreOpen ? 600 : 400,
               }}
             >
-              <Icon className="w-4 h-4" />
-              <span>{item.label}</span>
-            </a>
-          );
-        })}
+              <span
+                className="px-3 py-1 rounded-full transition-colors"
+                style={{
+                  backgroundColor: isMobileMoreActive || mobileMoreOpen ? 'var(--accent-soft)' : 'transparent',
+                }}
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </span>
+              <span>ещё</span>
+            </button>
+          )}
+        </div>
       </nav>
     </>
   );

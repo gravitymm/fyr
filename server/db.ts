@@ -9,6 +9,7 @@ import type {
   Photo,
   PhotoSubjectDetection,
   PhotoWithMe,
+  PlaceCard,
   SharedCollection,
   ShareSummary,
   SubjectCluster,
@@ -204,6 +205,7 @@ export const DEFAULT_FURSUITER: AboutProfile['fursuiter'] = {
   makerUrl: '',
   refSheetUrl: null,
   suitPhotos: [],
+  palette: ['#1b1e25', '#5e8eff', '#f3f4f6', '#f59e0b'],
   allowedRules: ['Обнимашки', 'Фото со мной', 'Дай пять'],
   forbiddenRules: ['Тянуть за хвост и уши', 'Подходить со спины', 'Вспышка в глаза'],
   talksInSuit: 'quiet',
@@ -223,7 +225,7 @@ export const DEFAULT_ABOUT: AboutProfile = {
       id: 'g1',
       category: 'Камера',
       name: 'Основная камера',
-      detail: 'Заглушка — можно отредактировать в режиме владельца',
+      detail: 'Повседневная и репортажная съёмка',
     },
     {
       id: 'g2',
@@ -814,11 +816,21 @@ export function getCounts(isOwner: boolean, includePrivate: boolean): GalleryCou
       : 'SELECT COUNT(*) AS cnt FROM albums WHERE is_private = 0'
   ).get() as unknown as { cnt: number };
 
+  const peopleCountRow = db.prepare(`
+    SELECT COUNT(DISTINCT c.id) AS cnt
+    FROM subject_clusters c
+    INNER JOIN subject_detections d ON d.cluster_id = c.id
+    INNER JOIN photos p ON p.id = d.photo_id
+    LEFT JOIN albums a ON a.id = p.album_id
+    WHERE c.is_hidden = 0 AND ${visibilitySql}
+  `).get() as unknown as { cnt: number };
+
   const result: GalleryCounts = {
     all: photoStats.total || 0,
     favorites: photoStats.favorites || 0,
     albums: albumCountRow.cnt || 0,
     map: photoStats.mapped || 0,
+    people: peopleCountRow.cnt || 0,
   };
 
   if (isOwner) {
@@ -1042,6 +1054,11 @@ export function restorePhoto(id: string): boolean {
   return Number(res.changes) > 0;
 }
 
+export function restoreAllTrashedPhotos(): number {
+  const res = db.prepare('UPDATE photos SET deleted_at = NULL WHERE deleted_at IS NOT NULL').run();
+  return Number(res.changes) || 0;
+}
+
 export function listAllTrashedPhotoRows(): Array<{ id: string; filename: string }> {
   return db
     .prepare('SELECT id, filename FROM photos WHERE deleted_at IS NOT NULL')
@@ -1197,7 +1214,13 @@ export function getAboutProfile(): AboutProfile {
       avatarUrl: parsed.avatarUrl ?? null,
       telegramHandle: parsed.telegramHandle || DEFAULT_ABOUT.telegramHandle,
       discordTag: parsed.discordTag ?? DEFAULT_ABOUT.discordTag,
-      gear: Array.isArray(parsed.gear) ? parsed.gear : DEFAULT_ABOUT.gear,
+      gear: Array.isArray(parsed.gear)
+        ? parsed.gear.map((g) =>
+            g && g.detail === 'Заглушка — можно отредактировать в режиме владельца'
+              ? { ...g, detail: 'Повседневная и репортажная съёмка' }
+              : g
+          )
+        : DEFAULT_ABOUT.gear,
       fursuiter: {
         characterName: rawF?.characterName ?? DEFAULT_FURSUITER.characterName,
         species: rawF?.species ?? DEFAULT_FURSUITER.species,
@@ -1208,6 +1231,11 @@ export function getAboutProfile(): AboutProfile {
         suitPhotos: Array.isArray(rawF?.suitPhotos)
           ? rawF.suitPhotos.filter((x): x is string => typeof x === 'string' && x.trim() !== '')
           : [],
+        palette: Array.isArray(rawF?.palette)
+          ? rawF.palette
+              .filter((x): x is string => typeof x === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(x.trim()))
+              .slice(0, 12)
+          : DEFAULT_FURSUITER.palette,
         allowedRules: Array.isArray(rawF?.allowedRules)
           ? rawF.allowedRules.filter((x): x is string => typeof x === 'string' && x.trim() !== '')
           : DEFAULT_FURSUITER.allowedRules,
@@ -2799,30 +2827,48 @@ export function getSearchFacets(options: { isOwner: boolean; hidePrivate: boolea
   cameras: string[];
   lenses: string[];
   places: string[];
+  placeCards: PlaceCard[];
 } {
   const allowPrivate = options.isOwner && !options.hidePrivate;
   const visibilitySql = allowPrivate ? ACTIVE_PHOTO_FILTER : PUBLIC_PHOTO_FILTER;
   const rows = db
     .prepare(`
-      SELECT p.camera, p.lens, p.place
+      SELECT p.id, p.camera, p.lens, p.place
       FROM photos p
       LEFT JOIN albums a ON a.id = p.album_id
       WHERE ${visibilitySql}
+      ORDER BY COALESCE(p.taken_at, p.created_at) DESC, p.created_at DESC
     `)
-    .all() as unknown as Array<{ camera: string | null; lens: string | null; place: string }>;
+    .all() as unknown as Array<{ id: string; camera: string | null; lens: string | null; place: string }>;
 
   const cameras = new Set<string>();
   const lenses = new Set<string>();
   const places = new Set<string>();
+  const placeMap = new Map<string, PlaceCard>();
   for (const r of rows) {
     if (r.camera?.trim()) cameras.add(r.camera.trim());
     if (r.lens?.trim()) lenses.add(r.lens.trim());
-    if (r.place?.trim()) places.add(r.place.trim());
+    const cleanPlace = r.place?.trim();
+    if (cleanPlace) {
+      places.add(cleanPlace);
+      const existing = placeMap.get(cleanPlace);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        placeMap.set(cleanPlace, {
+          name: cleanPlace,
+          count: 1,
+          coverUrl: `/api/media/thumb/${r.id}`,
+        });
+      }
+    }
   }
+  const placeCards = Array.from(placeMap.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ru-RU'));
   return {
     cameras: Array.from(cameras).sort(),
     lenses: Array.from(lenses).sort(),
     places: Array.from(places).sort(),
+    placeCards,
   };
 }
 

@@ -71,6 +71,7 @@ export interface GalleryCounts {
   favorites: number;
   albums: number;
   map: number;
+  people?: number;
   private?: number;
   shares?: number;
   trash?: number;
@@ -102,10 +103,17 @@ export interface FursuiterInfo {
   makerUrl: string;
   refSheetUrl: string | null;
   suitPhotos: string[];
+  palette?: string[];
   allowedRules: string[];
   forbiddenRules: string[];
   talksInSuit: TalksInSuitRule;
   note: string;
+}
+
+export interface PlaceCard {
+  name: string;
+  count: number;
+  coverUrl: string;
 }
 
 export type BentoTileType =
@@ -116,7 +124,10 @@ export type BentoTileType =
   | 'stats'
   | 'showcase'
   | 'character'
-  | 'events';
+  | 'events'
+  | 'albums'
+  | 'random'
+  | 'with-me';
 
 export type BentoTone = 'default' | 'accent' | 'photo';
 

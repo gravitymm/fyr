@@ -366,15 +366,15 @@ export function PhotosWithMeView({
   }
 
   return (
-    <div className="w-full px-5 md:px-8 py-5 space-y-5 animate-fade-in">
+    <div className="w-full px-4 md:px-8 py-5 pb-20 md:pb-14 space-y-5 animate-fade-in">
       {/* 1. Clean Editorial Header + Dashed Drag-and-Drop Upload Zone */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1">
-          <h1 className="text-2xl md:text-3xl font-semibold tracking-tight" style={{ color: 'var(--text)' }}>
-            Фото со мной
+          <h1 className="text-xl md:text-2xl font-bold tracking-tight" style={{ color: 'var(--text)' }}>
+            фото со мной
           </h1>
-          <p className="text-xs md:text-sm" style={{ color: 'var(--text-secondary)' }}>
-            Снимки со встреч, ивентов и прогулок от друзей и фотографов.
+          <p className="text-xs md:text-sm" style={{ color: 'var(--muted)' }}>
+            Кадры со встреч, ивентов и прогулок от друзей и фотографов
           </p>
         </div>
 

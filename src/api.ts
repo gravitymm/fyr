@@ -9,6 +9,7 @@ import type {
   Photo,
   PhotoSubjectDetection,
   PhotoWithMe,
+  PlaceCard,
   SearchIndexStatus,
   SearchResultItem,
   SharedCollection,
@@ -459,6 +460,11 @@ export const api = {
       method: 'POST',
     }),
 
+  restoreAllTrash: () =>
+    request<{ ok: boolean; restored: number }>('/api/trash/restore-all', {
+      method: 'POST',
+    }),
+
   emptyTrash: () =>
     request<{ ok: boolean; deleted: number }>('/api/trash', {
       method: 'DELETE',
@@ -669,7 +675,7 @@ export const api = {
   getSearchStatus: () => request<SearchIndexStatus>('/api/search/status'),
 
   getSearchFacets: (hidePrivate: boolean) =>
-    request<{ cameras: string[]; lenses: string[]; places: string[] }>(
+    request<{ cameras: string[]; lenses: string[]; places: string[]; placeCards: PlaceCard[] }>(
       `/api/search/facets${hidePrivate ? '?hidePrivate=1' : ''}`
     ),
 

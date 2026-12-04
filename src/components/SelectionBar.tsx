@@ -99,7 +99,7 @@ export function SelectionBar({
   }
 
   return (
-    <div className="fixed bottom-16 md:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-1.5rem)] animate-fade-in">
+    <div className="fixed bottom-[4.5rem] md:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-1rem)] animate-fade-in">
       {/* Album picker + inline new album */}
       {albumMenuOpen && (
         <div

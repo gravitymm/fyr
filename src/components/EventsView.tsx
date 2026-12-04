@@ -250,11 +250,19 @@ export function EventsView({
   }
 
   return (
-    <div className="w-full px-5 md:px-8 py-5 space-y-6 animate-fade-in">
+    <div className="w-full px-4 md:px-8 py-5 pb-20 md:pb-14 space-y-6 animate-fade-in">
       <div className="flex items-center justify-between gap-3">
-        <h1 className="text-base font-semibold" style={{ color: 'var(--text)' }}>
-          Ивенты
-        </h1>
+        <div className="flex items-center gap-2">
+          <h1 className="text-xl font-bold tracking-tight" style={{ color: 'var(--text)' }}>
+            ивенты
+          </h1>
+          <span
+            className="text-xs font-mono px-2 py-0.5 rounded-full tabular-nums"
+            style={{ backgroundColor: 'var(--surface-2)', color: 'var(--muted)' }}
+          >
+            {events.length}
+          </span>
+        </div>
 
         {isOwner && (
           <button
@@ -262,11 +270,11 @@ export function EventsView({
             onClick={openCreate}
             title="Добавить ивент"
             aria-label="Добавить ивент"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-opacity hover:opacity-90"
             style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Добавить</span>
+            <span>Добавить ивент</span>
           </button>
         )}
       </div>
@@ -335,10 +343,10 @@ export function EventsView({
         </div>
       )}
 
-      {/* Create / Edit Event Modal */}
+      {/* Create / Edit Event Modal (bottom-sheet on mobile) */}
       {modalOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-label={editing ? 'Редактировать ивент' : 'Новый ивент'}
@@ -347,7 +355,7 @@ export function EventsView({
           <form
             onSubmit={handleSubmit}
             onClick={(e) => e.stopPropagation()}
-            className="animate-fade-in w-full max-w-md rounded-2xl border p-5 space-y-4 shadow-2xl"
+            className="animate-fade-in w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto"
             style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
           >
             <div className="flex items-center justify-between">

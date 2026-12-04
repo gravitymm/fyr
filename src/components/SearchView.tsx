@@ -3,17 +3,20 @@ import {
   ArrowLeft,
   Camera,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Cpu,
   Eye,
   EyeOff,
   GitMerge,
+  ImagePlus,
   Loader2,
   PawPrint,
   Pencil,
   RefreshCw,
-  ScanSearch,
   Scissors,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Upload,
@@ -27,6 +30,7 @@ import type {
   CustomModelSlot,
   CustomModelsStatus,
   Photo,
+  PlaceCard,
   SearchIndexStatus,
   SearchResultItem,
   SubjectCluster,
@@ -74,6 +78,8 @@ export function SearchView({
 }: SearchViewProps) {
   const confirm = useConfirm();
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const peopleStripRef = useRef<HTMLDivElement>(null);
+  const placesStripRef = useRef<HTMLDivElement>(null);
   const searchSeqRef = useRef(0);
 
   const [query, setQuery] = useState('');
@@ -81,10 +87,17 @@ export function SearchView({
   const [albumId, setAlbumId] = useState('');
   const [camera, setCamera] = useState('');
   const [lens, setLens] = useState('');
-  const [facets, setFacets] = useState<{ cameras: string[]; lenses: string[]; places: string[] }>({
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [facets, setFacets] = useState<{
+    cameras: string[];
+    lenses: string[];
+    places: string[];
+    placeCards: PlaceCard[];
+  }>({
     cameras: [],
     lenses: [],
     places: [],
+    placeCards: [],
   });
 
   const [status, setStatus] = useState<SearchIndexStatus | null>(null);
@@ -591,14 +604,9 @@ export function SearchView({
         }}
       />
 
-      {/* Top Search Box + Visual Search Dropzone */}
-      <section
-        className="rounded-2xl border p-4 space-y-3 transition-colors"
-        style={{
-          backgroundColor: 'var(--surface)',
-          borderColor: draggingOver ? 'var(--accent)' : 'var(--border)',
-          boxShadow: draggingOver ? '0 0 0 2px var(--accent-soft)' : undefined,
-        }}
+      {/* Top Search Row: Clean Rounded Pill + Filters Toggle + Search-by-Photo */}
+      <div
+        className="space-y-3"
         onDragOver={(e) => {
           e.preventDefault();
           setDraggingOver(true);
@@ -619,9 +627,16 @@ export function SearchView({
           }}
           className="flex items-center gap-2"
         >
-          <div className="relative flex-1 min-w-0">
+          <div
+            className="flex-1 flex items-center gap-2.5 h-11 px-4 rounded-full border transition-colors focus-within:border-[var(--accent-border)] min-w-0"
+            style={{
+              backgroundColor: 'var(--surface)',
+              borderColor: draggingOver ? 'var(--accent)' : query ? 'var(--accent-border)' : 'var(--border-strong)',
+              boxShadow: draggingOver ? '0 0 0 2px var(--accent-soft)' : undefined,
+            }}
+          >
             <Search
-              className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              className="w-4 h-4 shrink-0"
               style={{ color: query ? 'var(--accent)' : 'var(--muted)' }}
             />
             <input
@@ -633,219 +648,255 @@ export function SearchView({
                 }
                 setQuery(e.target.value);
               }}
-              placeholder="Поиск по смыслу, сьюту, месту, камере... или перетащи фото"
-              className="w-full pl-10 pr-9 py-2.5 rounded-xl border text-sm focus:outline-none transition-colors"
-              style={{
-                backgroundColor: 'var(--surface-2)',
-                borderColor: query ? 'var(--accent-border)' : 'var(--border)',
-                color: 'var(--text)',
-              }}
+              placeholder="поиск по фото, местам, камерам, сьютам..."
+              className="w-full bg-transparent text-[13.5px] focus:outline-none min-w-0"
+              style={{ color: 'var(--text)' }}
             />
             {(query || hasSearched) && (
               <button
                 type="button"
                 onClick={handleResetAll}
                 aria-label="Сбросить поиск"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg opacity-70 hover:opacity-100 cursor-pointer"
+                className="w-6 h-6 rounded-full flex items-center justify-center hover:bg-[var(--surface-hover)] cursor-pointer shrink-0"
                 style={{ color: 'var(--muted)' }}
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
 
-          {/* Search by Photo Button ("Найти себя по фото") */}
+          {/* Toggleable Filters & AI Controls button */}
+          {(() => {
+            const activeFiltersCount = (albumId ? 1 : 0) + (camera ? 1 : 0) + (lens ? 1 : 0) + (mode !== 'auto' ? 1 : 0);
+            return (
+              <button
+                type="button"
+                onClick={() => setFiltersOpen((v) => !v)}
+                title="Фильтры и параметры ИИ-поиска"
+                aria-label="Фильтры"
+                aria-expanded={filtersOpen}
+                className="relative h-11 w-11 sm:w-auto sm:px-3.5 rounded-full border inline-flex items-center justify-center gap-1.5 text-[13px] font-medium shrink-0 transition-colors cursor-pointer hover:border-[var(--accent-border)]"
+                style={{
+                  backgroundColor: filtersOpen || activeFiltersCount > 0 ? 'var(--accent-soft)' : 'var(--surface)',
+                  borderColor: filtersOpen || activeFiltersCount > 0 ? 'var(--accent-border)' : 'var(--border-strong)',
+                  color: filtersOpen || activeFiltersCount > 0 ? 'var(--accent)' : 'var(--text-2)',
+                }}
+              >
+                <SlidersHorizontal className="w-4 h-4" />
+                <span className="hidden md:inline">фильтры</span>
+                {activeFiltersCount > 0 && (
+                  <span
+                    className="w-4 h-4 rounded-full text-[10px] font-mono flex items-center justify-center"
+                    style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                  >
+                    {activeFiltersCount}
+                  </span>
+                )}
+              </button>
+            );
+          })()}
+
+          {/* Search by Photo Outline Pill */}
           <button
             type="button"
             onClick={() => imageInputRef.current?.click()}
             title="Найти по фото (сьют или лицо)"
             aria-label="Найти по фото"
-            className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl text-xs font-semibold cursor-pointer transition-opacity hover:opacity-90 shrink-0"
-            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+            className="h-11 px-3.5 sm:px-4 rounded-full border inline-flex items-center gap-2 text-[13px] font-medium shrink-0 transition-colors cursor-pointer hover:border-[var(--accent-border)]"
+            style={{
+              backgroundColor: queryImagePreview ? 'var(--accent-soft)' : 'var(--surface)',
+              borderColor: queryImagePreview ? 'var(--accent-border)' : 'var(--border-strong)',
+              color: queryImagePreview ? 'var(--accent)' : 'var(--text)',
+            }}
           >
-            <ScanSearch className="w-4 h-4" />
-            <span className="hidden sm:inline">По фото</span>
+            <ImagePlus className="w-4 h-4" />
+            <span className="hidden sm:inline">по фото</span>
           </button>
         </form>
 
-        {/* Compact Mode & Facet Filters */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {/* Search Mode Pills */}
-            <div
-              className="inline-flex p-0.5 rounded-xl border text-[11px]"
-              style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-              role="group"
-              aria-label="Режим поиска"
-            >
-              {(
-                [
-                  { id: 'auto', label: 'Умный' },
-                  { id: 'semantic', label: 'По смыслу' },
-                  { id: 'text', label: 'По тексту' },
-                ] as const
-              ).map((m) => {
-                const active = mode === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setMode(m.id)}
-                    className="px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
-                    style={
-                      active
-                        ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
-                        : { color: 'var(--text-secondary)' }
-                    }
-                  >
-                    {m.label}
-                  </button>
-                );
-              })}
+        {/* Compact Collapsible Filters & Owner AI Indexing Drawer */}
+        {(filtersOpen || isIndexingNow) && (
+          <div
+            className="rounded-2xl border p-3 flex flex-wrap items-center justify-between gap-2.5 animate-fade"
+            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              {/* Search Mode Pills */}
+              <div
+                className="inline-flex p-0.5 rounded-full border text-[11px]"
+                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+                role="group"
+                aria-label="Режим поиска"
+              >
+                {(
+                  [
+                    { id: 'auto', label: 'Умный' },
+                    { id: 'semantic', label: 'По смыслу' },
+                    { id: 'text', label: 'По тексту' },
+                  ] as const
+                ).map((m) => {
+                  const active = mode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setMode(m.id)}
+                      className="px-2.5 py-1 rounded-full transition-colors cursor-pointer"
+                      style={
+                        active
+                          ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
+                          : { color: 'var(--text-secondary)' }
+                      }
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {albums.length > 0 && (
+                <select
+                  value={albumId}
+                  onChange={(e) => {
+                    clearSpecialModes();
+                    setAlbumId(e.target.value);
+                  }}
+                  aria-label="Фильтр по альбому"
+                  className="px-3 py-1.5 rounded-full border text-xs cursor-pointer focus:outline-none"
+                  style={{
+                    backgroundColor: albumId ? 'var(--accent-soft)' : 'var(--surface-2)',
+                    borderColor: albumId ? 'var(--accent-border)' : 'var(--border)',
+                    color: albumId ? 'var(--accent)' : 'var(--text-secondary)',
+                  }}
+                >
+                  <option value="">Все альбомы</option>
+                  {albums.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {facets.cameras.length > 0 && (
+                <select
+                  value={camera}
+                  onChange={(e) => {
+                    clearSpecialModes();
+                    setCamera(e.target.value);
+                  }}
+                  aria-label="Фильтр по камере"
+                  className="px-3 py-1.5 rounded-full border text-xs cursor-pointer focus:outline-none"
+                  style={{
+                    backgroundColor: camera ? 'var(--accent-soft)' : 'var(--surface-2)',
+                    borderColor: camera ? 'var(--accent-border)' : 'var(--border)',
+                    color: camera ? 'var(--accent)' : 'var(--text-secondary)',
+                  }}
+                >
+                  <option value="">Камера</option>
+                  {facets.cameras.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {facets.lenses.length > 0 && (
+                <select
+                  value={lens}
+                  onChange={(e) => {
+                    clearSpecialModes();
+                    setLens(e.target.value);
+                  }}
+                  aria-label="Фильтр по объективу"
+                  className="px-3 py-1.5 rounded-full border text-xs cursor-pointer focus:outline-none max-w-[180px]"
+                  style={{
+                    backgroundColor: lens ? 'var(--accent-soft)' : 'var(--surface-2)',
+                    borderColor: lens ? 'var(--accent-border)' : 'var(--border)',
+                    color: lens ? 'var(--accent)' : 'var(--text-secondary)',
+                  }}
+                >
+                  <option value="">Объектив</option>
+                  {facets.lenses.map((l) => (
+                    <option key={l} value={l}>
+                      {l}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
-            {albums.length > 0 && (
-              <select
-                value={albumId}
-                onChange={(e) => {
-                  clearSpecialModes();
-                  setAlbumId(e.target.value);
-                }}
-                aria-label="Фильтр по альбому"
-                className="px-2.5 py-1.5 rounded-xl border text-xs cursor-pointer focus:outline-none"
-                style={{
-                  backgroundColor: albumId ? 'var(--accent-soft)' : 'var(--surface-2)',
-                  borderColor: albumId ? 'var(--accent-border)' : 'var(--border)',
-                  color: albumId ? 'var(--accent)' : 'var(--text-secondary)',
-                }}
-              >
-                <option value="">Все альбомы</option>
-                {albums.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-            )}
+            {/* Indexing status & owner actions */}
+            {(isIndexingNow || isOwner) && status && (
+              <div className="flex items-center gap-2 text-[11px]" style={{ color: 'var(--muted)' }}>
+                {isIndexingNow ? (
+                  <span className="inline-flex items-center gap-1.5" style={{ color: 'var(--accent)' }}>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>
+                      {status.modelProgress || `Индексация: ${status.indexedPhotos} / ${status.totalPhotos}`}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="font-mono tabular-nums">
+                    Индекс: {status.indexedPhotos}/{status.totalPhotos}
+                  </span>
+                )}
 
-            {facets.cameras.length > 0 && (
-              <select
-                value={camera}
-                onChange={(e) => {
-                  clearSpecialModes();
-                  setCamera(e.target.value);
-                }}
-                aria-label="Фильтр по камере"
-                className="px-2.5 py-1.5 rounded-xl border text-xs cursor-pointer focus:outline-none"
-                style={{
-                  backgroundColor: camera ? 'var(--accent-soft)' : 'var(--surface-2)',
-                  borderColor: camera ? 'var(--accent-border)' : 'var(--border)',
-                  color: camera ? 'var(--accent)' : 'var(--text-secondary)',
-                }}
-              >
-                <option value="">Камера</option>
-                {facets.cameras.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            {facets.lenses.length > 0 && (
-              <select
-                value={lens}
-                onChange={(e) => {
-                  clearSpecialModes();
-                  setLens(e.target.value);
-                }}
-                aria-label="Фильтр по объективу"
-                className="px-2.5 py-1.5 rounded-xl border text-xs cursor-pointer focus:outline-none max-w-[180px]"
-                style={{
-                  backgroundColor: lens ? 'var(--accent-soft)' : 'var(--surface-2)',
-                  borderColor: lens ? 'var(--accent-border)' : 'var(--border)',
-                  color: lens ? 'var(--accent)' : 'var(--text-secondary)',
-                }}
-              >
-                <option value="">Объектив</option>
-                {facets.lenses.map((l) => (
-                  <option key={l} value={l}>
-                    {l}
-                  </option>
-                ))}
-              </select>
+                {isOwner && !isIndexingNow && (
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={() => void handleRecluster()}
+                      title="Перегруппировать сьюты и лица"
+                      aria-label="Перегруппировать сьюты и лица"
+                      className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
+                      style={{
+                        backgroundColor: 'var(--surface-2)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={() => void openModelsModal()}
+                      title="Свои ONNX-модели (YOLO11 / Re-ID)"
+                      aria-label="Свои ONNX-модели"
+                      className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
+                      style={{
+                        backgroundColor: 'var(--surface-2)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <Cpu className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={() => void handleTriggerReindex(status.pendingPhotos === 0)}
+                      title={status.pendingPhotos > 0 ? 'Доиндексировать новые фото' : 'Полная переиндексация'}
+                      aria-label="Индексация"
+                      className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
+                      style={{
+                        backgroundColor: 'var(--surface-2)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
           </div>
-
-          {/* Indexing status & owner actions */}
-          {(isIndexingNow || isOwner) && status && (
-            <div className="flex items-center gap-2 text-[11px]" style={{ color: 'var(--muted)' }}>
-              {isIndexingNow ? (
-                <span className="inline-flex items-center gap-1.5" style={{ color: 'var(--accent)' }}>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>
-                    {status.modelProgress || `Индексация: ${status.indexedPhotos} / ${status.totalPhotos}`}
-                  </span>
-                </span>
-              ) : (
-                <span className="font-mono tabular-nums">
-                  Индекс: {status.indexedPhotos}/{status.totalPhotos}
-                </span>
-              )}
-
-              {isOwner && !isIndexingNow && (
-                <div className="inline-flex items-center gap-1">
-                  <button
-                    type="button"
-                    disabled={busyAction}
-                    onClick={() => void handleRecluster()}
-                    title="Перегруппировать сьюты и лица"
-                    aria-label="Перегруппировать сьюты и лица"
-                    className="w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer transition-colors"
-                    style={{
-                      backgroundColor: 'var(--surface-2)',
-                      borderColor: 'var(--border)',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyAction}
-                    onClick={() => void openModelsModal()}
-                    title="Свои ONNX-модели (YOLO11 / Re-ID)"
-                    aria-label="Свои ONNX-модели"
-                    className="w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer transition-colors"
-                    style={{
-                      backgroundColor: 'var(--surface-2)',
-                      borderColor: 'var(--border)',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    <Cpu className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyAction}
-                    onClick={() => void handleTriggerReindex(status.pendingPhotos === 0)}
-                    title={status.pendingPhotos > 0 ? 'Доиндексировать новые фото' : 'Полная переиндексация'}
-                    aria-label="Индексация"
-                    className="w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer transition-colors"
-                    style={{
-                      backgroundColor: 'var(--surface-2)',
-                      borderColor: 'var(--border)',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      </section>
+        )}
+      </div>
 
       {/* Active Visual Query Banner ("Поиск по фото") */}
       {queryImagePreview && (
@@ -1138,199 +1189,300 @@ export function SearchView({
         </div>
       )}
 
-      {/* Default Search Home: "люди" & "места" Showcase */}
+      {/* Default Search Home: Horizontal "люди" & "места" Strips */}
       {showSubjectsHome && (() => {
         const primarySubjects = subjects.filter((s) => s.photoCount >= 2 || Boolean(s.name) || s.isHidden);
         const singletonCount = subjects.length - primarySubjects.length;
         const visibleSubjects =
           showSingletons || primarySubjects.length === 0 ? subjects : primarySubjects;
-        const displayedSubjects = showAllPeople ? visibleSubjects : visibleSubjects.slice(0, 12);
-        const displayedPlaces = showAllPlaces ? facets.places : facets.places.slice(0, 8);
+        const placeCards = facets.placeCards || [];
+        const scrollStrip = (ref: React.RefObject<HTMLDivElement | null>, dir: -1 | 1) => {
+          ref.current?.scrollBy({ left: dir * 420, behavior: 'smooth' });
+        };
+
+        const renderPersonCard = (sub: SubjectCluster) => (
+          <div
+            key={sub.id}
+            className={`group relative text-left space-y-1.5 ${sub.isHidden ? 'opacity-50' : ''}`}
+          >
+            <button
+              type="button"
+              onClick={() => void openCluster(sub)}
+              className="w-full text-left space-y-1.5 cursor-pointer"
+            >
+              <div
+                className="relative aspect-square rounded-2xl overflow-hidden border transition-all group-hover:border-[var(--accent-border)]"
+                style={{
+                  backgroundColor: 'var(--surface-2)',
+                  borderColor: 'var(--border)',
+                }}
+              >
+                <img
+                  src={sub.coverCropUrl}
+                  alt={sub.name || 'Персонаж'}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full h-full object-cover block transition-transform duration-300 group-hover:scale-105"
+                />
+                <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-medium bg-black/70 text-white">
+                  {sub.photoCount}
+                </span>
+              </div>
+              {sub.name && (
+                <div className="text-xs font-medium truncate px-0.5" style={{ color: 'var(--text)' }}>
+                  {sub.name}
+                </div>
+              )}
+            </button>
+            {isOwner && (
+              <button
+                type="button"
+                title="Удалить кропы этой группы"
+                aria-label="Удалить кропы группы"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleDeleteCluster(sub);
+                }}
+                className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/70 text-white/85 hover:bg-red-600 hover:text-white flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+        );
+
+        const renderPlaceCard = (pl: PlaceCard) => (
+          <button
+            key={pl.name}
+            type="button"
+            onClick={() => {
+              clearSpecialModes();
+              setQuery(pl.name);
+              void runTextSearch(pl.name, { mode: 'text' });
+            }}
+            className="group relative w-full aspect-[16/10] rounded-2xl overflow-hidden border text-left cursor-pointer transition-all hover:border-[var(--accent-border)]"
+            style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+          >
+            <img
+              src={pl.coverUrl}
+              alt={pl.name}
+              loading="lazy"
+              decoding="async"
+              className="w-full h-full object-cover block transition-transform duration-300 group-hover:scale-105"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
+            <div className="absolute bottom-2.5 inset-x-3 flex items-end justify-between gap-2">
+              <span className="text-xs font-semibold text-white truncate drop-shadow">{pl.name}</span>
+              <span className="text-[10px] font-mono text-white/80 shrink-0">{pl.count}</span>
+            </div>
+          </button>
+        );
 
         return (
-        <div className="space-y-8">
-          <section className="space-y-3">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="inline-flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--text)' }}>
-                <span>люди</span>
-                {visibleSubjects.length > 0 && (
-                  <span className="text-[11px] font-mono font-normal" style={{ color: 'var(--muted)' }}>
-                    {visibleSubjects.length}
-                  </span>
-                )}
-              </div>
+          <div className="space-y-8">
+            {/* Section 1: люди */}
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text)' }}>
+                    люди
+                  </h2>
+                  {visibleSubjects.length > 0 && (
+                    <span
+                      className="text-xs font-mono px-2 py-0.5 rounded-full tabular-nums"
+                      style={{ backgroundColor: 'var(--surface-2)', color: 'var(--muted)' }}
+                    >
+                      {visibleSubjects.length}
+                    </span>
+                  )}
+                </div>
 
-              <div className="flex items-center gap-3">
-                {visibleSubjects.length > 12 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllPeople((v) => !v)}
-                    className="text-xs font-medium cursor-pointer transition-colors"
-                    style={{ color: 'var(--accent)' }}
-                  >
-                    {showAllPeople ? 'свернуть' : 'все посмотреть'}
-                  </button>
-                )}
-
-                {primarySubjects.length > 0 && singletonCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowSingletons((v) => !v)}
-                    className="text-xs cursor-pointer transition-colors"
-                    style={{ color: showSingletons ? 'var(--accent)' : 'var(--muted)' }}
-                  >
-                    {showSingletons ? 'Скрыть одиночные' : `Ещё одиночные (${singletonCount})`}
-                  </button>
-                )}
-
-                {isOwner && (
-                  <button
-                    type="button"
-                    onClick={() => setShowHiddenSubjects((v) => !v)}
-                    className="text-xs cursor-pointer transition-colors"
-                    style={{ color: showHiddenSubjects ? 'var(--accent)' : 'var(--muted)' }}
-                  >
-                    {showHiddenSubjects ? 'Скрыть скрытые' : 'Показать скрытые'}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {loadingSubjects ? (
-              <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 gap-3">
-                {Array.from({ length: 8 }).map((_, i) => (
-                  <div
-                    key={i}
-                    className="aspect-square rounded-2xl border animate-pulse"
-                    style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-                  />
-                ))}
-              </div>
-            ) : visibleSubjects.length === 0 ? (
-              <div
-                className="rounded-2xl border border-dashed py-12 px-6 flex flex-col items-center text-center gap-2.5"
-                style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
-              >
-                {isIndexingNow ? (
-                  <>
-                    <Loader2 className="w-6 h-6 animate-spin" style={{ color: 'var(--accent)' }} />
-                    <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
-                      {status?.modelProgress || `Индексация фото: ${status?.indexedPhotos || 0} / ${status?.totalPhotos || 0}`}
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <PawPrint className="w-6 h-6" style={{ color: 'var(--muted)' }} />
-                    <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
-                      Сьюты и лица появятся после индексации
-                    </div>
-                  </>
-                )}
-              </div>
-            ) : (
-              <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-9 gap-2.5">
-                {displayedSubjects.map((sub) => (
-                  <div
-                    key={sub.id}
-                    className={`group relative text-left space-y-1.5 ${sub.isHidden ? 'opacity-50' : ''}`}
-                  >
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {primarySubjects.length > 0 && singletonCount > 0 && (
                     <button
                       type="button"
-                      onClick={() => void openCluster(sub)}
-                      className="w-full text-left space-y-1.5 cursor-pointer"
+                      onClick={() => setShowSingletons((v) => !v)}
+                      className="text-xs px-2.5 py-1 rounded-full cursor-pointer transition-colors"
+                      style={{ color: showSingletons ? 'var(--accent)' : 'var(--muted)' }}
                     >
-                      <div
-                        className="relative aspect-square rounded-2xl overflow-hidden border transition-all"
-                        style={{
-                          backgroundColor: 'var(--surface-2)',
-                          borderColor: 'var(--border)',
-                        }}
-                      >
-                        <img
-                          src={sub.coverCropUrl}
-                          alt={sub.name || 'Персонаж'}
-                          loading="lazy"
-                          decoding="async"
-                          className="w-full h-full object-cover block transition-transform duration-300 group-hover:scale-105"
-                        />
-                        <span
-                          className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-medium bg-black/70 text-white"
-                        >
-                          {sub.photoCount}
-                        </span>
-                      </div>
-                      {sub.name && (
-                        <div className="text-xs font-medium truncate px-0.5" style={{ color: 'var(--text)' }}>
-                          {sub.name}
-                        </div>
-                      )}
+                      {showSingletons ? 'скрыть одиночные' : `одиночные (${singletonCount})`}
                     </button>
-                    {isOwner && (
+                  )}
+
+                  {isOwner && (
+                    <button
+                      type="button"
+                      onClick={() => setShowHiddenSubjects((v) => !v)}
+                      className="text-xs px-2.5 py-1 rounded-full cursor-pointer transition-colors"
+                      style={{ color: showHiddenSubjects ? 'var(--accent)' : 'var(--muted)' }}
+                    >
+                      {showHiddenSubjects ? 'без скрытых' : 'скрытые'}
+                    </button>
+                  )}
+
+                  {!showAllPeople && visibleSubjects.length > 5 && (
+                    <div className="hidden sm:flex items-center gap-1 mr-0.5">
                       <button
                         type="button"
-                        title="Удалить кропы этой группы"
-                        aria-label="Удалить кропы группы"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handleDeleteCluster(sub);
-                        }}
-                        className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/70 text-white/85 hover:bg-red-600 hover:text-white flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                        onClick={() => scrollStrip(peopleStripRef, -1)}
+                        aria-label="Влево"
+                        className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
+                        style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }}
                       >
-                        <Trash2 className="w-3 h-3" />
+                        <ChevronLeft className="w-4 h-4" />
                       </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          {facets.places.length > 0 && (
-            <section className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--text)' }}>
-                  <span>места</span>
-                  <span className="text-[11px] font-mono font-normal" style={{ color: 'var(--muted)' }}>
-                    {facets.places.length}
-                  </span>
-                </div>
-                {facets.places.length > 8 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllPlaces((v) => !v)}
-                    className="text-xs font-medium cursor-pointer transition-colors"
-                    style={{ color: 'var(--accent)' }}
-                  >
-                    {showAllPlaces ? 'свернуть' : 'все посмотреть'}
-                  </button>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-                {displayedPlaces.map((placeName) => (
-                  <button
-                    key={placeName}
-                    type="button"
-                    onClick={() => {
-                      clearSpecialModes();
-                      setQuery(placeName);
-                      void runTextSearch(placeName, { mode: 'text' });
-                    }}
-                    className="px-4 py-3 rounded-2xl border text-left transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
-                    style={{
-                      backgroundColor: 'var(--surface)',
-                      borderColor: 'var(--border)',
-                    }}
-                  >
-                    <div className="text-xs font-medium truncate" style={{ color: 'var(--text)' }}>
-                      {placeName}
+                      <button
+                        type="button"
+                        onClick={() => scrollStrip(peopleStripRef, 1)}
+                        aria-label="Вправо"
+                        className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
+                        style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }}
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
                     </div>
-                  </button>
-                ))}
+                  )}
+
+                  {visibleSubjects.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllPeople((v) => !v)}
+                      className="text-xs font-medium px-3 py-1.5 rounded-full border transition-colors cursor-pointer hover:border-[var(--accent-border)]"
+                      style={{
+                        backgroundColor: showAllPeople ? 'var(--accent-soft)' : 'var(--surface)',
+                        borderColor: showAllPeople ? 'var(--accent-border)' : 'var(--border)',
+                        color: showAllPeople ? 'var(--accent)' : 'var(--text-2)',
+                      }}
+                    >
+                      {showAllPeople ? 'свернуть' : 'все посмотреть'}
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {loadingSubjects ? (
+                <div className="flex items-stretch gap-3 overflow-hidden">
+                  {Array.from({ length: 8 }).map((_, i) => (
+                    <div
+                      key={i}
+                      className="w-[126px] sm:w-[140px] aspect-square rounded-2xl border animate-pulse shrink-0"
+                      style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+                    />
+                  ))}
+                </div>
+              ) : visibleSubjects.length === 0 ? (
+                <div
+                  className="rounded-2xl border border-dashed py-12 px-6 flex flex-col items-center text-center gap-2.5"
+                  style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+                >
+                  {isIndexingNow ? (
+                    <>
+                      <Loader2 className="w-6 h-6 animate-spin" style={{ color: 'var(--accent)' }} />
+                      <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
+                        {status?.modelProgress || `Индексация фото: ${status?.indexedPhotos || 0} / ${status?.totalPhotos || 0}`}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <PawPrint className="w-6 h-6" style={{ color: 'var(--muted)' }} />
+                      <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
+                        Сьюты и лица появятся после индексации
+                      </div>
+                    </>
+                  )}
+                </div>
+              ) : showAllPeople ? (
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-3">
+                  {visibleSubjects.map((sub) => renderPersonCard(sub))}
+                </div>
+              ) : (
+                <div
+                  ref={peopleStripRef}
+                  className="flex items-stretch gap-3 overflow-x-auto no-scrollbar pb-1"
+                >
+                  {visibleSubjects.slice(0, 28).map((sub) => (
+                    <div key={sub.id} className="w-[124px] sm:w-[140px] shrink-0">
+                      {renderPersonCard(sub)}
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
-          )}
-        </div>
+
+            {/* Section 2: места (with real photo cover cards!) */}
+            {placeCards.length > 0 && (
+              <section className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text)' }}>
+                      места
+                    </h2>
+                    <span
+                      className="text-xs font-mono px-2 py-0.5 rounded-full tabular-nums"
+                      style={{ backgroundColor: 'var(--surface-2)', color: 'var(--muted)' }}
+                    >
+                      {placeCards.length}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    {!showAllPlaces && placeCards.length > 4 && (
+                      <div className="hidden sm:flex items-center gap-1 mr-0.5">
+                        <button
+                          type="button"
+                          onClick={() => scrollStrip(placesStripRef, -1)}
+                          aria-label="Влево"
+                          className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
+                          style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }}
+                        >
+                          <ChevronLeft className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => scrollStrip(placesStripRef, 1)}
+                          aria-label="Вправо"
+                          className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
+                          style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }}
+                        >
+                          <ChevronRight className="w-4 h-4" />
+                        </button>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setShowAllPlaces((v) => !v)}
+                      className="text-xs font-medium px-3 py-1.5 rounded-full border transition-colors cursor-pointer hover:border-[var(--accent-border)]"
+                      style={{
+                        backgroundColor: showAllPlaces ? 'var(--accent-soft)' : 'var(--surface)',
+                        borderColor: showAllPlaces ? 'var(--accent-border)' : 'var(--border)',
+                        color: showAllPlaces ? 'var(--accent)' : 'var(--text-2)',
+                      }}
+                    >
+                      {showAllPlaces ? 'свернуть' : 'все посмотреть'}
+                    </button>
+                  </div>
+                </div>
+
+                {showAllPlaces ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                    {placeCards.map((pl) => renderPlaceCard(pl))}
+                  </div>
+                ) : (
+                  <div
+                    ref={placesStripRef}
+                    className="flex items-stretch gap-3 overflow-x-auto no-scrollbar pb-1"
+                  >
+                    {placeCards.map((pl) => (
+                      <div key={pl.name} className="w-[180px] sm:w-[210px] shrink-0">
+                        {renderPlaceCard(pl)}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
         );
       })()}
 

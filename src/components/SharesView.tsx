@@ -30,12 +30,15 @@ function kindLabel(share: ShareSummary): string {
 export function SharesView({ shares, loading, onCopyLink, onOpenLink, onDeleteShare }: SharesViewProps) {
   const confirm = useConfirm();
   return (
-    <div className="space-y-5">
-      <div className="flex items-center justify-between gap-3">
+    <div className="space-y-5 animate-fade-in">
+      <div className="flex items-center gap-2">
         <h1 className="text-base font-semibold" style={{ color: 'var(--text)' }}>
-          Ссылки общего доступа
+          ссылки
         </h1>
-        <span className="text-xs font-mono tabular-nums" style={{ color: 'var(--muted)' }}>
+        <span
+          className="text-xs font-mono px-2 py-0.5 rounded-full tabular-nums"
+          style={{ backgroundColor: 'var(--surface-2)', color: 'var(--muted)' }}
+        >
           {shares.length}
         </span>
       </div>
@@ -58,6 +61,9 @@ export function SharesView({ shares, loading, onCopyLink, onOpenLink, onDeleteSh
           <Link2 className="w-6 h-6" style={{ color: 'var(--muted)' }} />
           <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
             Ссылок пока нет
+          </div>
+          <div className="text-xs max-w-sm" style={{ color: 'var(--muted)' }}>
+            Выдели нужные фото или открой альбом и нажми «Поделиться», чтобы создать ссылку
           </div>
         </div>
       ) : (
@@ -92,21 +98,21 @@ export function SharesView({ shares, loading, onCopyLink, onOpenLink, onDeleteSh
                         {share.title}
                       </span>
                       <span
-                        className="text-[11px] px-2 py-0.5 rounded-md"
-                        style={{ backgroundColor: 'var(--surface-2)', color: 'var(--text-secondary)' }}
+                        className="text-[11px] px-2 py-0.5 rounded-full"
+                        style={{ backgroundColor: 'var(--surface-2)', color: 'var(--text-2)' }}
                       >
                         {kindLabel(share)}
                       </span>
                     </div>
 
                     {share.description && (
-                      <div className="text-xs truncate" style={{ color: 'var(--text-secondary)' }}>
+                      <div className="text-xs truncate" style={{ color: 'var(--text-2)' }}>
                         {share.description}
                       </div>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-2.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-                      <span className="font-mono" style={{ color: 'var(--accent)' }}>
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px]" style={{ color: 'var(--muted)' }}>
+                      <span className="font-mono truncate max-w-[200px]" style={{ color: 'var(--accent)' }}>
                         {path}
                       </span>
                       <span className="inline-flex items-center gap-1">
@@ -114,7 +120,7 @@ export function SharesView({ shares, loading, onCopyLink, onOpenLink, onDeleteSh
                         <span>{share.isExpired ? 'Истекла' : formatExpiry(share.expiresAt)}</span>
                       </span>
                       {share.hasPassword && (
-                        <span className="inline-flex items-center gap-1" style={{ color: 'var(--text-secondary)' }}>
+                        <span className="inline-flex items-center gap-1" style={{ color: 'var(--text-2)' }}>
                           <Lock className="w-3 h-3" />
                           <span>Пароль</span>
                         </span>
@@ -140,7 +146,7 @@ export function SharesView({ shares, loading, onCopyLink, onOpenLink, onDeleteSh
                     type="button"
                     onClick={() => onCopyLink(share.token)}
                     title="Копировать ссылку"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs cursor-pointer transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs cursor-pointer transition-colors hover:border-[var(--accent-border)]"
                     style={{
                       backgroundColor: 'var(--surface-2)',
                       borderColor: 'var(--border)',
@@ -155,11 +161,12 @@ export function SharesView({ shares, loading, onCopyLink, onOpenLink, onDeleteSh
                     type="button"
                     onClick={() => onOpenLink(share.token)}
                     title="Открыть"
-                    className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer transition-colors"
+                    aria-label="Открыть ссылку"
+                    className="w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
                     style={{
                       backgroundColor: 'var(--surface-2)',
                       borderColor: 'var(--border)',
-                      color: 'var(--text-secondary)',
+                      color: 'var(--text-2)',
                     }}
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
@@ -177,11 +184,12 @@ export function SharesView({ shares, loading, onCopyLink, onOpenLink, onDeleteSh
                       })();
                     }}
                     title="Удалить ссылку"
-                    className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer transition-colors"
+                    aria-label="Удалить ссылку"
+                    className="w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--danger-soft)]"
                     style={{
-                      backgroundColor: 'var(--private-bg)',
-                      borderColor: 'var(--private-border)',
-                      color: 'var(--private-text)',
+                      backgroundColor: 'var(--surface-2)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--danger)',
                     }}
                   >
                     <Trash2 className="w-3.5 h-3.5" />

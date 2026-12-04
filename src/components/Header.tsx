@@ -121,28 +121,28 @@ export function Header({
   return (
     <div className="sticky top-0 z-40 shrink-0">
       <header
-        className="h-14 border-b backdrop-blur-xl px-4 md:px-5 flex items-center justify-between gap-3"
+        className="h-14 border-b backdrop-blur-xl px-3 sm:px-4 md:px-5 flex items-center justify-between gap-2 sm:gap-3"
         style={{
           backgroundColor: 'var(--header-bg)',
           borderColor: 'var(--border)',
         }}
       >
-        {/* Left: Brand + pill tabs (+ inline About sub-tabs with identical pill style) */}
-        <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
+        {/* Left: Brand + pill tabs (+ inline About sub-tabs on desktop) */}
+        <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
           <a
             href="/"
             onClick={handleLogoClick}
-            className="text-lg font-bold tracking-tight px-2 py-1 rounded-lg mr-2 shrink-0 cursor-pointer select-none transition-opacity hover:opacity-80"
+            className="text-base sm:text-lg font-bold tracking-tight px-1.5 sm:px-2 py-1 rounded-lg mr-1 sm:mr-2 shrink-0 cursor-pointer select-none transition-opacity hover:opacity-80"
             style={{ color: 'var(--text)' }}
           >
             {siteName || 'фыр'}
           </a>
 
-          <nav className="flex items-center gap-1 shrink-0" aria-label="Навигация по сайту">
+          <nav className="flex items-center gap-0.5 sm:gap-1 shrink-0" aria-label="Навигация по сайту">
             <a
               href="/"
               onClick={(e) => handleLinkClick(e, '/')}
-              className="px-3.5 py-1.5 rounded-xl text-[13px] font-medium whitespace-nowrap transition-all cursor-pointer border"
+              className="px-2.5 sm:px-3.5 py-1.5 rounded-xl text-[13px] font-medium whitespace-nowrap transition-all cursor-pointer border"
               style={activeTab === 'gallery' ? pillActiveStyle : pillIdleStyle}
             >
               галерея
@@ -151,7 +151,7 @@ export function Header({
             <a
               href="/about"
               onClick={(e) => handleLinkClick(e, '/about')}
-              className="px-3.5 py-1.5 rounded-xl text-[13px] font-medium whitespace-nowrap transition-all cursor-pointer border"
+              className="px-2.5 sm:px-3.5 py-1.5 rounded-xl text-[13px] font-medium whitespace-nowrap transition-all cursor-pointer border"
               style={activeTab === 'about' ? pillActiveStyle : pillIdleStyle}
             >
               обо мне
@@ -200,9 +200,9 @@ export function Header({
               <button
                 type="button"
                 onClick={onToggleHidePrivate}
-                title={hidePrivate ? 'Приватные скрыты — нажми чтобы показать' : 'Скрыть приватные фото'}
-                aria-label={hidePrivate ? 'Показать личные фото' : 'Скрыть личные фото'}
-                className="w-8 h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer"
+                title={hidePrivate ? 'Скрытые фото спрятаны — нажми чтобы показать' : 'Спрятать скрытые фото'}
+                aria-label={hidePrivate ? 'Показать скрытые фото' : 'Спрятать скрытые фото'}
+                className="hidden sm:flex w-8 h-8 rounded-full border items-center justify-center transition-colors cursor-pointer"
                 style={{
                   backgroundColor: hidePrivate ? 'var(--accent-soft)' : 'var(--surface)',
                   borderColor: hidePrivate ? 'var(--accent-border)' : 'var(--border)',
@@ -217,14 +217,14 @@ export function Header({
                 onClick={onOpenUpload}
                 title="Загрузить фото"
                 aria-label="Загрузить фото"
-                className="inline-flex items-center gap-1.5 h-8 px-3 sm:px-3.5 rounded-full text-xs font-medium border transition-opacity hover:opacity-90 cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center justify-center gap-1.5 h-8 w-8 sm:w-auto sm:px-3.5 rounded-full text-xs font-medium border transition-opacity hover:opacity-90 cursor-pointer whitespace-nowrap"
                 style={{
                   backgroundColor: 'var(--accent)',
                   borderColor: 'var(--accent)',
                   color: 'var(--accent-fg)',
                 }}
               >
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                 <span className="hidden sm:inline">загрузить</span>
               </button>
             </>
@@ -250,7 +250,7 @@ export function Header({
             onClick={onToggleExifOverlay}
             aria-label={showExifOverlay ? 'Скрыть EXIF на фото' : 'Показать EXIF на фото'}
             title={showExifOverlay ? 'Скрыть EXIF на фото' : 'Показать EXIF на фото'}
-            className="w-8 h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer"
+            className="hidden sm:flex w-8 h-8 rounded-full border items-center justify-center transition-colors cursor-pointer"
             style={{
               backgroundColor: showExifOverlay ? 'var(--accent-soft)' : 'var(--surface)',
               borderColor: showExifOverlay ? 'var(--accent-border)' : 'var(--border)',
@@ -260,7 +260,7 @@ export function Header({
             <Camera className="w-4 h-4" />
           </button>
 
-          {/* Owner Account Chip */}
+          {/* Owner Account Chip (includes mobile quick toggles for Hide Private & EXIF!) */}
           {isOwner && (
             <div className="relative" ref={accountRef}>
               <button
@@ -291,14 +291,52 @@ export function Header({
 
               {accountMenuOpen && (
                 <div
-                  className="animate-fade-in absolute right-0 mt-2 w-48 rounded-2xl border p-2 shadow-2xl z-50 space-y-1"
+                  className="animate-fade-in absolute right-0 mt-2 w-52 rounded-2xl border p-2 shadow-2xl z-50 space-y-1"
                   style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
                 >
                   <div className="px-3 py-1.5 border-b" style={{ borderColor: 'var(--border)' }}>
-                    <div className="text-xs font-medium" style={{ color: 'var(--text)' }}>
+                    <div className="text-xs font-medium truncate" style={{ color: 'var(--text)' }}>
                       {ownerName}
                     </div>
                   </div>
+
+                  {/* Mobile quick toggles */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleHidePrivate();
+                      setAccountMenuOpen(false);
+                    }}
+                    className="sm:hidden w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs cursor-pointer hover:bg-[var(--surface-hover)]"
+                    style={{ color: 'var(--text)' }}
+                  >
+                    <span className="flex items-center gap-2">
+                      {hidePrivate ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      <span>Скрытые фото</span>
+                    </span>
+                    <span className="text-[11px]" style={{ color: hidePrivate ? 'var(--accent)' : 'var(--muted)' }}>
+                      {hidePrivate ? 'Спрятаны' : 'Видны'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleExifOverlay();
+                      setAccountMenuOpen(false);
+                    }}
+                    className="sm:hidden w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs cursor-pointer hover:bg-[var(--surface-hover)]"
+                    style={{ color: 'var(--text)' }}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>EXIF на фото</span>
+                    </span>
+                    <span className="text-[11px]" style={{ color: showExifOverlay ? 'var(--accent)' : 'var(--muted)' }}>
+                      {showExifOverlay ? 'Вкл' : 'Выкл'}
+                    </span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => {
@@ -333,7 +371,7 @@ export function Header({
                 key={sub.id}
                 href={sub.path}
                 onClick={(e) => handleLinkClick(e, sub.path)}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl border text-xs font-medium whitespace-nowrap transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium whitespace-nowrap transition-colors"
                 style={active ? pillActiveStyle : pillIdleStyle}
               >
                 <span>{sub.label}</span>

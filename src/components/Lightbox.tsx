@@ -16,6 +16,7 @@ import {
   Lock,
   MapPin,
   Maximize2,
+  MoreHorizontal,
   PawPrint,
   Pencil,
   Plus,
@@ -127,6 +128,7 @@ export function Lightbox({
   const photo = currentPhoto;
 
   const [infoOpen, setInfoOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [detectedSubjects, setDetectedSubjects] = useState<PhotoSubjectDetection[]>([]);
   const [hoveredSubjectId, setHoveredSubjectId] = useState<string | null>(null);
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
@@ -151,6 +153,7 @@ export function Lightbox({
   const dragStartRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
   const movedDuringDrag = useRef(false);
   const touchStartX = useRef<number | null>(null);
+  const pinchStartRef = useRef<{ dist: number; scale: number; midX: number; midY: number } | null>(null);
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -257,6 +260,7 @@ export function Lightbox({
     if (!photo) return;
     setImgNatSize({ w: 0, h: 0 });
     setEditing(false);
+    setMobileMenuOpen(false);
     setCreatingAlbum(false);
     setEditMapOpen(false);
     resetZoom();
@@ -493,13 +497,14 @@ export function Lightbox({
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 pointer-events-auto shrink-0">
+          <div className="flex items-center gap-1.5 pointer-events-auto shrink-0 relative">
+            {/* Desktop full action bar */}
             <button
               type="button"
               onClick={() => void onSharePhoto(photo)}
               title="Поделиться"
               aria-label="Поделиться"
-              className="w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 flex items-center justify-center text-zinc-200 cursor-pointer transition-colors"
+              className="hidden sm:flex w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 items-center justify-center text-zinc-200 cursor-pointer transition-colors"
             >
               <Share2 className="w-4 h-4" />
             </button>
@@ -509,7 +514,7 @@ export function Lightbox({
               onClick={() => void onCopyPhoto(photo)}
               title="Копировать"
               aria-label="Копировать"
-              className="w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 flex items-center justify-center text-zinc-200 cursor-pointer transition-colors"
+              className="hidden sm:flex w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 items-center justify-center text-zinc-200 cursor-pointer transition-colors"
             >
               <Copy className="w-4 h-4" />
             </button>
@@ -520,7 +525,7 @@ export function Lightbox({
                 download={`${photo.title}.jpg`}
                 title="Скачать"
                 aria-label="Скачать"
-                className="w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 flex items-center justify-center text-zinc-200 transition-colors"
+                className="hidden sm:flex w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 items-center justify-center text-zinc-200 transition-colors"
               >
                 <Download className="w-4 h-4" />
               </a>
@@ -531,8 +536,8 @@ export function Lightbox({
                 <button
                   type="button"
                   onClick={() => void onUpdatePhoto(photo.id, { isFavorite: !photo.isFavorite })}
-                  title="Лайк"
-                  aria-label="Лайк"
+                  title={photo.isFavorite ? 'Убрать из избранного' : 'В избранное'}
+                  aria-label="Избранное"
                   className="w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 flex items-center justify-center cursor-pointer transition-colors"
                   style={{ color: photo.isFavorite ? '#f43f5e' : '#e4e4e7' }}
                 >
@@ -541,9 +546,9 @@ export function Lightbox({
                 <button
                   type="button"
                   onClick={() => void onUpdatePhoto(photo.id, { isPrivate: !photo.isPrivate })}
-                  title={photo.isPrivate ? 'Сделать публичным' : 'Сделать приватным'}
-                  aria-label={photo.isPrivate ? 'Сделать публичным' : 'Сделать приватным'}
-                  className="w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 flex items-center justify-center cursor-pointer transition-colors"
+                  title={photo.isPrivate ? 'Сделать публичным' : 'Перенести в скрытое'}
+                  aria-label={photo.isPrivate ? 'Сделать публичным' : 'Перенести в скрытое'}
+                  className="hidden sm:flex w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 items-center justify-center cursor-pointer transition-colors"
                   style={{ color: photo.isPrivate ? '#fda4af' : '#e4e4e7' }}
                 >
                   {photo.isPrivate ? <Lock className="w-4 h-4" /> : <Globe className="w-4 h-4" />}
@@ -557,7 +562,7 @@ export function Lightbox({
                 onClick={() => onFindSimilar(photo)}
                 title="Найти похожие фото и сьюты"
                 aria-label="Найти похожие"
-                className="w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 flex items-center justify-center text-zinc-200 cursor-pointer transition-colors"
+                className="hidden sm:flex w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 items-center justify-center text-zinc-200 cursor-pointer transition-colors"
               >
                 <Sparkles className="w-4 h-4" />
               </button>
@@ -566,7 +571,10 @@ export function Lightbox({
             {allowMetadata && (
               <button
                 type="button"
-                onClick={() => setInfoOpen((v) => !v)}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setInfoOpen((v) => !v);
+                }}
                 title="Информация"
                 aria-label="Информация о фото"
                 aria-pressed={infoOpen}
@@ -584,12 +592,105 @@ export function Lightbox({
               <button
                 type="button"
                 onClick={() => void handleDelete()}
-                title="Удалить"
-                aria-label="Удалить фотографию"
-                className="w-9 h-9 rounded-full bg-black/55 hover:bg-rose-950/90 backdrop-blur-md border border-rose-500/35 flex items-center justify-center text-rose-300 cursor-pointer transition-colors"
+                title="В корзину"
+                aria-label="Переместить в корзину"
+                className="hidden sm:flex w-9 h-9 rounded-full bg-black/55 hover:bg-rose-950/90 backdrop-blur-md border border-rose-500/35 items-center justify-center text-rose-300 cursor-pointer transition-colors"
               >
                 <Trash2 className="w-4 h-4" />
               </button>
+            )}
+
+            {/* Mobile overflow menu button */}
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label="Ещё действия"
+              aria-expanded={mobileMenuOpen}
+              className="sm:hidden w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 flex items-center justify-center text-zinc-200 cursor-pointer transition-colors"
+            >
+              <MoreHorizontal className="w-4 h-4" />
+            </button>
+
+            {mobileMenuOpen && (
+              <div className="sm:hidden absolute right-0 top-11 w-56 rounded-2xl border border-white/15 bg-[#14161b]/95 backdrop-blur-xl p-1.5 shadow-2xl z-50 space-y-0.5 animate-fade-in">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    void onSharePhoto(photo);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs text-zinc-100 hover:bg-white/10 cursor-pointer"
+                >
+                  <Share2 className="w-4 h-4 text-zinc-400" />
+                  <span>Поделиться</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    void onCopyPhoto(photo);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs text-zinc-100 hover:bg-white/10 cursor-pointer"
+                >
+                  <Copy className="w-4 h-4 text-zinc-400" />
+                  <span>Копировать</span>
+                </button>
+                {allowDownload && (
+                  <a
+                    href={photo.originalUrl}
+                    download={`${photo.title}.jpg`}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs text-zinc-100 hover:bg-white/10"
+                  >
+                    <Download className="w-4 h-4 text-zinc-400" />
+                    <span>Скачать оригинал</span>
+                  </a>
+                )}
+                {onFindSimilar && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onFindSimilar(photo);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs text-zinc-100 hover:bg-white/10 cursor-pointer"
+                  >
+                    <Sparkles className="w-4 h-4 text-zinc-400" />
+                    <span>Найти похожие</span>
+                  </button>
+                )}
+                {isOwner && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        void onUpdatePhoto(photo.id, { isPrivate: !photo.isPrivate });
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs text-zinc-100 hover:bg-white/10 cursor-pointer"
+                    >
+                      {photo.isPrivate ? (
+                        <Globe className="w-4 h-4 text-zinc-400" />
+                      ) : (
+                        <Lock className="w-4 h-4 text-zinc-400" />
+                      )}
+                      <span>{photo.isPrivate ? 'Сделать публичным' : 'Перенести в скрытое'}</span>
+                    </button>
+                    <div className="my-1 h-px bg-white/10" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        void handleDelete();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs text-rose-300 hover:bg-rose-500/15 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      <span>Переместить в корзину</span>
+                    </button>
+                  </>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -613,10 +714,34 @@ export function Lightbox({
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
           onTouchStart={(e) => {
+            if (e.touches.length === 2) {
+              touchStartX.current = null;
+              const dx = e.touches[0].clientX - e.touches[1].clientX;
+              const dy = e.touches[0].clientY - e.touches[1].clientY;
+              pinchStartRef.current = {
+                dist: Math.hypot(dx, dy) || 1,
+                scale,
+                midX: (e.touches[0].clientX + e.touches[1].clientX) / 2,
+                midY: (e.touches[0].clientY + e.touches[1].clientY) / 2,
+              };
+              return;
+            }
             if (isZoomed) return;
             touchStartX.current = e.touches[0]?.clientX ?? null;
           }}
+          onTouchMove={(e) => {
+            if (e.touches.length === 2 && pinchStartRef.current) {
+              const dx = e.touches[0].clientX - e.touches[1].clientX;
+              const dy = e.touches[0].clientY - e.touches[1].clientY;
+              const dist = Math.hypot(dx, dy) || 1;
+              const nextScale = pinchStartRef.current.scale * (dist / pinchStartRef.current.dist);
+              zoomToPoint(nextScale, pinchStartRef.current.midX, pinchStartRef.current.midY);
+            }
+          }}
           onTouchEnd={(e) => {
+            if (e.touches.length < 2) {
+              pinchStartRef.current = null;
+            }
             if (touchStartX.current === null || isZoomed) return;
             const endX = e.changedTouches[0]?.clientX ?? touchStartX.current;
             const dx = endX - touchStartX.current;
@@ -735,9 +860,10 @@ export function Lightbox({
         </div>
       </div>
 
-      {/* Rich Structured Photo Info & Owner Edit Panel (pure monochrome) */}
+      {/* Rich Structured Photo Info & Owner Edit Panel */}
       {infoOpen && allowMetadata && (
-        <aside className="animate-fade-in fixed inset-x-0 bottom-0 md:static md:w-96 shrink-0 z-40 border-t md:border-t-0 md:border-l border-zinc-800 bg-[#121215]/98 backdrop-blur-md p-5 overflow-y-auto space-y-4 max-h-[62vh] md:max-h-none">
+        <aside className="animate-fade-in fixed inset-x-0 bottom-0 md:static md:w-96 shrink-0 z-40 rounded-t-3xl md:rounded-none border-t md:border-t-0 md:border-l border-zinc-800 bg-[#14161b]/98 backdrop-blur-xl p-5 pb-safe overflow-y-auto space-y-4 max-h-[68vh] md:max-h-none shadow-2xl md:shadow-none">
+          <div className="md:hidden w-10 h-1 rounded-full bg-white/20 mx-auto -mt-1 mb-1" />
           {/* Header */}
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">

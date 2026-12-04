@@ -62,6 +62,7 @@ import {
   mergeSubjectClusters,
   rejectWithMeBatchRows,
   repairInfoZipEncodedTitles,
+  restoreAllTrashedPhotos,
   restorePhoto,
   revokeAlbumShareToken,
   revokePhotoShareToken,
@@ -974,6 +975,11 @@ app.post('/api/photos/:id/restore', requireOwner, (req, res) => {
   res.json({ ok: true });
 });
 
+app.post('/api/trash/restore-all', requireOwner, (_req, res) => {
+  const restored = restoreAllTrashedPhotos();
+  res.json({ ok: true, restored });
+});
+
 app.delete('/api/trash', requireOwner, async (_req, res) => {
   const rows = listAllTrashedPhotoRows();
   let deleted = 0;
@@ -1081,6 +1087,12 @@ app.put('/api/about', requireOwner, (req, res) => {
       makerUrl: typeof inF?.makerUrl === 'string' ? inF.makerUrl.trim() : current.fursuiter.makerUrl,
       refSheetUrl: current.fursuiter.refSheetUrl,
       suitPhotos: current.fursuiter.suitPhotos,
+      palette: Array.isArray(inF?.palette)
+        ? inF.palette
+            .filter((x): x is string => typeof x === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(x.trim()))
+            .map((x) => x.trim())
+            .slice(0, 12)
+        : current.fursuiter.palette,
       allowedRules: cleanStringList(inF?.allowedRules, current.fursuiter.allowedRules),
       forbiddenRules: cleanStringList(inF?.forbiddenRules, current.fursuiter.forbiddenRules),
       talksInSuit:

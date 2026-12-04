@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FolderOpen, Pencil, Plus, Share2, Trash2, X } from 'lucide-react';
+import { FolderOpen, Lock, Pencil, Plus, Share2, Trash2, X } from 'lucide-react';
 import { useConfirm } from './ConfirmDialog';
 import type { Album } from '../../shared/types';
 
@@ -65,37 +65,47 @@ export function AlbumsView({
   }
 
   return (
-    <div className="space-y-5">
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-base font-semibold" style={{ color: 'var(--text)' }}>
-          Альбомы
-        </h1>
+    <div className="space-y-5 animate-fade-in">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <h1 className="text-base font-semibold" style={{ color: 'var(--text)' }}>
+            альбомы
+          </h1>
+          <span
+            className="text-xs font-mono px-2 py-0.5 rounded-full tabular-nums"
+            style={{ backgroundColor: 'var(--surface-2)', color: 'var(--muted)' }}
+          >
+            {albums.length}
+          </span>
+        </div>
 
         {isOwner && (
           <button
             type="button"
             onClick={openCreate}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border text-xs font-medium transition-colors cursor-pointer hover:border-[var(--accent-border)]"
             style={{
               backgroundColor: 'var(--surface)',
-              borderColor: 'var(--border-strong)',
+              borderColor: 'var(--border)',
               color: 'var(--text)',
             }}
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Новый альбом</span>
+            <span>новый альбом</span>
           </button>
         )}
       </div>
 
       {loading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div
-              key={i}
-              className="h-56 rounded-2xl border animate-pulse"
-              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-            />
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <div key={i} className="space-y-2">
+              <div
+                className="aspect-square rounded-2xl border animate-pulse"
+                style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+              />
+              <div className="h-3.5 w-2/3 rounded-md animate-pulse" style={{ backgroundColor: 'var(--surface-2)' }} />
+            </div>
           ))}
         </div>
       ) : albums.length === 0 ? (
@@ -109,36 +119,42 @@ export function AlbumsView({
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
           {albums.map((album) => (
             <article
               key={album.id}
               onClick={() => onOpenAlbum(album)}
-              className={`group rounded-2xl overflow-hidden transition-all duration-200 hover:-translate-y-0.5 cursor-pointer flex flex-col ${
-                album.isPrivate ? 'border-2' : 'border'
-              }`}
-              style={{
-                backgroundColor: 'var(--surface)',
-                borderColor: album.isPrivate ? 'var(--private-border)' : 'var(--border)',
-              }}
+              className="group text-left space-y-2 cursor-pointer"
             >
               <div
-                className="relative h-44 overflow-hidden flex items-center justify-center"
-                style={{ backgroundColor: 'var(--surface-2)' }}
+                className="relative aspect-square rounded-2xl overflow-hidden border transition-all group-hover:border-[var(--accent-border)]"
+                style={{
+                  backgroundColor: 'var(--surface-2)',
+                  borderColor: album.isPrivate ? 'var(--private-border)' : 'var(--border)',
+                }}
               >
                 {album.coverUrl ? (
                   <img
                     src={album.coverUrl}
                     alt={album.name}
                     loading="lazy"
-                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                    decoding="async"
+                    className="w-full h-full object-cover block transition-transform duration-300 group-hover:scale-105"
                   />
                 ) : (
-                  <FolderOpen className="w-8 h-8 opacity-40" style={{ color: 'var(--muted)' }} />
+                  <div className="w-full h-full flex items-center justify-center" style={{ color: 'var(--muted)' }}>
+                    <FolderOpen className="w-8 h-8 opacity-40" />
+                  </div>
                 )}
 
-                <div className="absolute top-2.5 right-2.5 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <button
+                {album.isPrivate && (
+                  <span className="absolute top-2.5 left-2.5 w-6 h-6 rounded-full bg-black/65 backdrop-blur-sm text-white flex items-center justify-center">
+                    <Lock className="w-3 h-3" />
+                  </span>
+                )}
+
+                <div className="absolute top-2.5 right-2.5 flex items-center gap-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
+                  <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
@@ -146,7 +162,7 @@ export function AlbumsView({
                     }}
                     title="Поделиться альбомом"
                     aria-label="Поделиться альбомом"
-                    className="w-7 h-7 rounded-full bg-black/70 text-zinc-200 hover:text-white flex items-center justify-center cursor-pointer"
+                    className="w-7 h-7 rounded-full bg-black/70 backdrop-blur-sm text-zinc-100 hover:bg-black flex items-center justify-center cursor-pointer"
                   >
                     <Share2 className="w-3.5 h-3.5" />
                   </button>
@@ -159,7 +175,8 @@ export function AlbumsView({
                           openEdit(album);
                         }}
                         title="Редактировать альбом"
-                        className="w-7 h-7 rounded-full bg-black/70 text-zinc-200 hover:text-white flex items-center justify-center cursor-pointer"
+                        aria-label="Редактировать альбом"
+                        className="w-7 h-7 rounded-full bg-black/70 backdrop-blur-sm text-zinc-100 hover:bg-black flex items-center justify-center cursor-pointer"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
@@ -177,7 +194,8 @@ export function AlbumsView({
                           })();
                         }}
                         title="Удалить альбом"
-                        className="w-7 h-7 rounded-full bg-black/70 text-rose-300 hover:text-rose-200 flex items-center justify-center cursor-pointer"
+                        aria-label="Удалить альбом"
+                        className="w-7 h-7 rounded-full bg-black/70 backdrop-blur-sm text-rose-300 hover:bg-rose-600 hover:text-white flex items-center justify-center cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -186,23 +204,13 @@ export function AlbumsView({
                 </div>
               </div>
 
-              <div className="p-3.5 flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-sm font-medium truncate" style={{ color: 'var(--text)' }}>
-                    {album.name}
-                  </div>
-                  {album.description && (
-                    <div className="text-xs truncate mt-0.5" style={{ color: 'var(--muted)' }}>
-                      {album.description}
-                    </div>
-                  )}
+              <div className="px-0.5 space-y-0.5">
+                <div className="text-[13.5px] font-medium truncate" style={{ color: 'var(--text)' }}>
+                  {album.name}
                 </div>
-                <span
-                  className="text-xs font-mono tabular-nums px-2 py-0.5 rounded-full shrink-0"
-                  style={{ backgroundColor: 'var(--surface-2)', color: 'var(--text-secondary)' }}
-                >
-                  {album.photoCount}
-                </span>
+                <div className="text-[11px] font-mono tabular-nums truncate" style={{ color: 'var(--muted)' }}>
+                  {album.photoCount} фото{album.description ? ` · ${album.description}` : ''}
+                </div>
               </div>
             </article>
           ))}
@@ -212,7 +220,7 @@ export function AlbumsView({
       {/* Create / Edit Album Modal */}
       {modalOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-label={editing ? 'Редактировать альбом' : 'Новый альбом'}
@@ -221,7 +229,7 @@ export function AlbumsView({
           <form
             onSubmit={handleSubmit}
             onClick={(e) => e.stopPropagation()}
-            className="animate-fade-in w-full max-w-md rounded-2xl border p-5 space-y-4 shadow-2xl"
+            className="animate-fade-in w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border p-5 space-y-4 shadow-2xl"
             style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
           >
             <div className="flex items-center justify-between">
@@ -276,15 +284,18 @@ export function AlbumsView({
                 />
               </label>
 
-              <label className="flex items-center justify-between px-3 py-2.5 rounded-xl border cursor-pointer" style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}>
+              <label
+                className="flex items-center justify-between px-3 py-2.5 rounded-xl border cursor-pointer"
+                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+              >
                 <span className="text-xs font-medium" style={{ color: 'var(--text)' }}>
-                  Приватный альбом
+                  Скрытый альбом
                 </span>
                 <input
                   type="checkbox"
                   checked={isPrivate}
                   onChange={(e) => setIsPrivate(e.target.checked)}
-                  className="w-4 h-4 accent-zinc-500 cursor-pointer"
+                  className="w-4 h-4 accent-[var(--accent)] cursor-pointer"
                 />
               </label>
             </div>
@@ -293,7 +304,7 @@ export function AlbumsView({
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="px-3.5 py-2 rounded-xl text-xs cursor-pointer"
+                className="px-3.5 py-2 rounded-full text-xs cursor-pointer"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 Отмена
@@ -301,7 +312,7 @@ export function AlbumsView({
               <button
                 type="submit"
                 disabled={saving || !name.trim()}
-                className="px-4 py-2 rounded-xl text-xs font-medium cursor-pointer disabled:opacity-50"
+                className="px-4 py-2 rounded-full text-xs font-medium cursor-pointer disabled:opacity-50"
                 style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
               >
                 {saving ? 'Сохраняю...' : editing ? 'Сохранить' : 'Создать'}
