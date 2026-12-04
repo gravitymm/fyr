@@ -86,7 +86,7 @@ export function FursuitProfileView({
   }
 
   return (
-    <div className="w-full px-3 md:px-5 py-4 space-y-4 animate-fade-in">
+    <div className="w-full px-5 md:px-8 py-5 space-y-4 animate-fade-in">
       {/* Top Bar */}
       <div className="flex items-center justify-between gap-3">
         <button

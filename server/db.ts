@@ -80,7 +80,7 @@ db.exec(`
   );
 `);
 
-// Safe migration: add share_token & file_hash columns to photos if missing
+// Safe migration: add share_token, file_hash & deleted_at columns to photos if missing
 const photoCols = db.prepare('PRAGMA table_info(photos)').all() as Array<{ name: string }>;
 if (!photoCols.some((c) => c.name === 'share_token')) {
   db.exec('ALTER TABLE photos ADD COLUMN share_token TEXT');
@@ -88,8 +88,12 @@ if (!photoCols.some((c) => c.name === 'share_token')) {
 if (!photoCols.some((c) => c.name === 'file_hash')) {
   db.exec('ALTER TABLE photos ADD COLUMN file_hash TEXT');
 }
+if (!photoCols.some((c) => c.name === 'deleted_at')) {
+  db.exec('ALTER TABLE photos ADD COLUMN deleted_at TEXT');
+}
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_photos_share_token ON photos(share_token) WHERE share_token IS NOT NULL');
 db.exec('CREATE INDEX IF NOT EXISTS idx_photos_file_hash ON photos(file_hash) WHERE file_hash IS NOT NULL');
+db.exec('CREATE INDEX IF NOT EXISTS idx_photos_deleted_at ON photos(deleted_at) WHERE deleted_at IS NOT NULL');
 
 // Safe migration: shares table for photos, albums & multi-photo collections
 db.exec(`
@@ -263,6 +267,7 @@ interface PhotoRow {
   lat: number | null;
   lng: number | null;
   created_at: string;
+  deleted_at?: string | null;
 }
 
 function mapPhoto(
@@ -294,13 +299,15 @@ function mapPhoto(
     lat: row.lat,
     lng: row.lng,
     createdAt: row.created_at,
+    deletedAt: row.deleted_at ?? null,
     thumbUrl: `/api/media/thumb/${row.id}${shareSuffix}`,
     mediumUrl: `/api/media/medium/${row.id}${shareSuffix}`,
     originalUrl: `/api/media/original/${row.id}${shareSuffix}`,
   };
 }
 
-const PUBLIC_PHOTO_FILTER = '(p.is_private = 0 AND (a.is_private IS NULL OR a.is_private = 0))';
+const ACTIVE_PHOTO_FILTER = 'p.deleted_at IS NULL';
+const PUBLIC_PHOTO_FILTER = '(p.deleted_at IS NULL AND p.is_private = 0 AND (a.is_private IS NULL OR a.is_private = 0))';
 
 function normalizeSearchText(value: string): string {
   return value.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');
@@ -314,8 +321,23 @@ export function listPhotos(opts: {
   search?: string;
   sort?: 'newest' | 'oldest';
 }): Photo[] {
+  if (opts.section === 'trash') {
+    if (!opts.isOwner) return [];
+    const rows = db.prepare(`
+      SELECT
+        p.*,
+        a.name AS album_name,
+        a.is_private AS album_is_private
+      FROM photos p
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE p.deleted_at IS NOT NULL
+      ORDER BY p.deleted_at DESC, p.created_at DESC
+    `).all() as unknown as PhotoRow[];
+    return rows.map((row) => mapPhoto(row, true));
+  }
+
   const allowPrivate = opts.isOwner && opts.includePrivate;
-  const conditions: string[] = [];
+  const conditions: string[] = [ACTIVE_PHOTO_FILTER];
   const params: Array<string | number> = [];
 
   if (!allowPrivate) {
@@ -451,6 +473,7 @@ export function getPhotoRowForAccess(
   `).get(id) as unknown as PhotoRow | undefined;
 
   if (!row) return null;
+  if (row.deleted_at && !isOwner) return null;
 
   // Enforce download restriction on share links even for public photos when accessed via shareCol
   if (!isOwner && shareColToken) {
@@ -484,7 +507,7 @@ export function getPhotoByShareToken(token: string): Photo | null {
       a.is_private AS album_is_private
     FROM photos p
     LEFT JOIN albums a ON a.id = p.album_id
-    WHERE p.share_token = ?
+    WHERE p.share_token = ? AND p.deleted_at IS NULL
   `).get(token) as unknown as PhotoRow | undefined;
   if (!row) return null;
   return mapPhoto(row, false, { param: 'share', token });
@@ -586,14 +609,14 @@ export function listShares(): ShareSummary[] {
         | { name: string; cover_photo_id: string | null }
         | undefined;
       if (album) title = album.name;
-      const cnt = db.prepare('SELECT COUNT(*) AS cnt FROM photos WHERE album_id = ?').get(share.album_id) as {
+      const cnt = db.prepare('SELECT COUNT(*) AS cnt FROM photos WHERE album_id = ? AND deleted_at IS NULL').get(share.album_id) as {
         cnt: number;
       };
       photoCount = cnt.cnt || 0;
       coverId = album?.cover_photo_id || null;
       if (!coverId) {
         const first = db
-          .prepare('SELECT id FROM photos WHERE album_id = ? ORDER BY COALESCE(taken_at, created_at) DESC LIMIT 1')
+          .prepare('SELECT id FROM photos WHERE album_id = ? AND deleted_at IS NULL ORDER BY COALESCE(taken_at, created_at) DESC LIMIT 1')
           .get(share.album_id) as { id: string } | undefined;
         coverId = first?.id || null;
       }
@@ -607,7 +630,7 @@ export function listShares(): ShareSummary[] {
       if (ids.length > 0) {
         const placeholders = ids.map(() => '?').join(', ');
         const existing = db
-          .prepare(`SELECT id FROM photos WHERE id IN (${placeholders}) ORDER BY COALESCE(taken_at, created_at) DESC`)
+          .prepare(`SELECT id FROM photos WHERE id IN (${placeholders}) AND deleted_at IS NULL ORDER BY COALESCE(taken_at, created_at) DESC`)
           .all(...ids) as Array<{ id: string }>;
         photoCount = existing.length;
         coverId = existing[0]?.id || null;
@@ -693,7 +716,7 @@ export function getSharedCollection(
       SELECT p.*, a.name AS album_name, a.is_private AS album_is_private
       FROM photos p
       LEFT JOIN albums a ON a.id = p.album_id
-      WHERE p.album_id = ?
+      WHERE p.album_id = ? AND p.deleted_at IS NULL
       ORDER BY COALESCE(p.taken_at, p.created_at) DESC, p.created_at DESC
     `).all(album.id) as unknown as PhotoRow[];
   } else {
@@ -709,7 +732,7 @@ export function getSharedCollection(
         SELECT p.*, a.name AS album_name, a.is_private AS album_is_private
         FROM photos p
         LEFT JOIN albums a ON a.id = p.album_id
-        WHERE p.id IN (${placeholders})
+        WHERE p.id IN (${placeholders}) AND p.deleted_at IS NULL
         ORDER BY COALESCE(p.taken_at, p.created_at) DESC, p.created_at DESC
       `).all(...ids) as unknown as PhotoRow[];
     }
@@ -773,7 +796,7 @@ export function revokePhotoShareToken(id: string): boolean {
 
 export function getCounts(isOwner: boolean, includePrivate: boolean): GalleryCounts {
   const allowPrivate = isOwner && includePrivate;
-  const visibilitySql = allowPrivate ? '1 = 1' : PUBLIC_PHOTO_FILTER;
+  const visibilitySql = allowPrivate ? ACTIVE_PHOTO_FILTER : PUBLIC_PHOTO_FILTER;
 
   const photoStats = db.prepare(`
     SELECT
@@ -803,14 +826,18 @@ export function getCounts(isOwner: boolean, includePrivate: boolean): GalleryCou
       SELECT COUNT(*) AS cnt
       FROM photos p
       LEFT JOIN albums a ON a.id = p.album_id
-      WHERE p.is_private = 1 OR a.is_private = 1
+      WHERE p.deleted_at IS NULL AND (p.is_private = 1 OR a.is_private = 1)
     `).get() as unknown as { cnt: number };
     const shareCountRow = db.prepare('SELECT COUNT(*) AS cnt FROM shares').get() as unknown as { cnt: number };
+    const trashCountRow = db
+      .prepare('SELECT COUNT(*) AS cnt FROM photos WHERE deleted_at IS NOT NULL')
+      .get() as unknown as { cnt: number };
     const pendingWithMeRow = db
       .prepare("SELECT COUNT(*) AS cnt FROM photos_with_me WHERE status = 'pending'")
       .get() as unknown as { cnt: number };
     result.private = privRow.cnt || 0;
     result.shares = shareCountRow.cnt || 0;
+    result.trash = trashCountRow.cnt || 0;
     result.pendingWithMe = pendingWithMeRow.cnt || 0;
   }
 
@@ -883,7 +910,7 @@ export function findPhotoByFileHash(
 ): { id: string; title: string; filename: string } | null {
   if (!fileHash) return null;
   const row = db
-    .prepare('SELECT id, title, filename FROM photos WHERE file_hash = ? LIMIT 1')
+    .prepare('SELECT id, title, filename FROM photos WHERE file_hash = ? AND deleted_at IS NULL LIMIT 1')
     .get(fileHash) as { id: string; title: string; filename: string } | undefined;
   return row ?? null;
 }
@@ -894,7 +921,7 @@ export function findExistingFileHashes(hashes: string[]): string[] {
   ).slice(0, 2000);
   if (clean.length === 0) return [];
   const existing: string[] = [];
-  const stmt = db.prepare('SELECT 1 FROM photos WHERE file_hash = ? LIMIT 1');
+  const stmt = db.prepare('SELECT 1 FROM photos WHERE file_hash = ? AND deleted_at IS NULL LIMIT 1');
   for (const h of clean) {
     if (stmt.get(h)) existing.push(h);
   }
@@ -1001,6 +1028,33 @@ export function updatePhoto(
   return getPhotoById(id, true);
 }
 
+export function softDeletePhoto(id: string): boolean {
+  const existing = getPhotoRowForAccess(id, true);
+  if (!existing || existing.deleted_at) return false;
+  const now = new Date().toISOString();
+  db.prepare('UPDATE albums SET cover_photo_id = NULL WHERE cover_photo_id = ?').run(id);
+  const res = db.prepare('UPDATE photos SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL').run(now, id);
+  return Number(res.changes) > 0;
+}
+
+export function restorePhoto(id: string): boolean {
+  const res = db.prepare('UPDATE photos SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL').run(id);
+  return Number(res.changes) > 0;
+}
+
+export function listAllTrashedPhotoRows(): Array<{ id: string; filename: string }> {
+  return db
+    .prepare('SELECT id, filename FROM photos WHERE deleted_at IS NOT NULL')
+    .all() as unknown as Array<{ id: string; filename: string }>;
+}
+
+export function listExpiredTrashedPhotoRows(retentionDays = 30): Array<{ id: string; filename: string }> {
+  const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
+  return db
+    .prepare('SELECT id, filename FROM photos WHERE deleted_at IS NOT NULL AND deleted_at < ?')
+    .all(cutoff) as unknown as Array<{ id: string; filename: string }>;
+}
+
 export function deletePhotoRow(id: string): PhotoRow | null {
   const existing = getPhotoRowForAccess(id, true);
   if (!existing) return null;
@@ -1027,7 +1081,9 @@ export function listAlbums(isOwner: boolean, includePrivate: boolean): Album[] {
   ).all() as unknown as AlbumRow[];
 
   return rows.map((row) => {
-    const photoFilter = allowPrivate ? 'album_id = ?' : 'album_id = ? AND is_private = 0';
+    const photoFilter = allowPrivate
+      ? 'album_id = ? AND deleted_at IS NULL'
+      : 'album_id = ? AND is_private = 0 AND deleted_at IS NULL';
     const countRow = db.prepare(`SELECT COUNT(*) AS cnt FROM photos WHERE ${photoFilter}`).get(row.id) as unknown as {
       cnt: number;
     };
@@ -1161,6 +1217,7 @@ export function getAboutProfile(): AboutProfile {
         talksInSuit,
         note: rawF?.note ?? DEFAULT_FURSUITER.note,
       },
+      bentoTiles: Array.isArray(parsed.bentoTiles) ? parsed.bentoTiles : undefined,
     };
   } catch {
     return DEFAULT_ABOUT;
@@ -1642,7 +1699,7 @@ export function getUnindexedPhotos(limit = 500): Array<{ id: string; filename: s
       SELECT p.id, p.filename
       FROM photos p
       LEFT JOIN photo_embeddings e ON e.photo_id = p.id AND e.model_version = ?
-      WHERE e.photo_id IS NULL
+      WHERE e.photo_id IS NULL AND p.deleted_at IS NULL
       ORDER BY p.created_at DESC
       LIMIT ?
     `)
@@ -1655,9 +1712,14 @@ export function getAiIndexCounts(): {
   clustersCount: number;
   detectionsCount: number;
 } {
-  const totalRow = db.prepare('SELECT COUNT(*) AS cnt FROM photos').get() as { cnt: number };
+  const totalRow = db.prepare('SELECT COUNT(*) AS cnt FROM photos WHERE deleted_at IS NULL').get() as { cnt: number };
   const idxRow = db
-    .prepare('SELECT COUNT(*) AS cnt FROM photo_embeddings WHERE model_version = ?')
+    .prepare(`
+      SELECT COUNT(*) AS cnt
+      FROM photo_embeddings e
+      INNER JOIN photos p ON p.id = e.photo_id
+      WHERE e.model_version = ? AND p.deleted_at IS NULL
+    `)
     .get(AI_MODEL_VERSION) as { cnt: number };
   const clRow = db.prepare('SELECT COUNT(*) AS cnt FROM subject_clusters WHERE is_hidden = 0').get() as { cnt: number };
   const detRow = db.prepare('SELECT COUNT(*) AS cnt FROM subject_detections').get() as { cnt: number };
@@ -2354,7 +2416,7 @@ export function listSubjectClusters(options: {
   includeHidden?: boolean;
 }): SubjectCluster[] {
   const allowPrivate = options.isOwner && !options.hidePrivate;
-  const visibilitySql = allowPrivate ? '1 = 1' : PUBLIC_PHOTO_FILTER;
+  const visibilitySql = allowPrivate ? ACTIVE_PHOTO_FILTER : PUBLIC_PHOTO_FILTER;
   const hiddenSql = options.isOwner && options.includeHidden ? '1 = 1' : 'c.is_hidden = 0';
 
   const rows = db
@@ -2433,7 +2495,7 @@ export function listPhotosByCluster(
   options: { isOwner: boolean; hidePrivate: boolean }
 ): Photo[] {
   const allowPrivate = options.isOwner && !options.hidePrivate;
-  const visibilitySql = allowPrivate ? '1 = 1' : PUBLIC_PHOTO_FILTER;
+  const visibilitySql = allowPrivate ? ACTIVE_PHOTO_FILTER : PUBLIC_PHOTO_FILTER;
 
   const rows = db
     .prepare(`
@@ -2642,7 +2704,7 @@ export function getAccessibleEmbeddings(options: {
   hidePrivate: boolean;
 }): Array<{ photoId: string; semanticVec: Float32Array | null; visualVec: Float32Array | null }> {
   const allowPrivate = options.isOwner && !options.hidePrivate;
-  const visibilitySql = allowPrivate ? '1 = 1' : PUBLIC_PHOTO_FILTER;
+  const visibilitySql = allowPrivate ? ACTIVE_PHOTO_FILTER : PUBLIC_PHOTO_FILTER;
 
   const rows = db
     .prepare(`
@@ -2670,7 +2732,7 @@ export function getAccessibleDetectionEmbeddings(options: {
   hidePrivate: boolean;
 }): Array<{ detectionId: string; photoId: string; clusterId: string | null; embedding: Float32Array }> {
   const allowPrivate = options.isOwner && !options.hidePrivate;
-  const visibilitySql = allowPrivate ? '1 = 1' : PUBLIC_PHOTO_FILTER;
+  const visibilitySql = allowPrivate ? ACTIVE_PHOTO_FILTER : PUBLIC_PHOTO_FILTER;
 
   const rows = db
     .prepare(`
@@ -2717,7 +2779,7 @@ export function getPhotosMapByIds(
   const map = new Map<string, Photo>();
   if (ids.length === 0) return map;
   const allowPrivate = options.isOwner && !options.hidePrivate;
-  const visibilitySql = allowPrivate ? '1 = 1' : PUBLIC_PHOTO_FILTER;
+  const visibilitySql = allowPrivate ? ACTIVE_PHOTO_FILTER : PUBLIC_PHOTO_FILTER;
   const placeholders = ids.map(() => '?').join(',');
   const rows = db
     .prepare(`
@@ -2739,7 +2801,7 @@ export function getSearchFacets(options: { isOwner: boolean; hidePrivate: boolea
   places: string[];
 } {
   const allowPrivate = options.isOwner && !options.hidePrivate;
-  const visibilitySql = allowPrivate ? '1 = 1' : PUBLIC_PHOTO_FILTER;
+  const visibilitySql = allowPrivate ? ACTIVE_PHOTO_FILTER : PUBLIC_PHOTO_FILTER;
   const rows = db
     .prepare(`
       SELECT p.camera, p.lens, p.place

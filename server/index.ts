@@ -18,6 +18,7 @@ import {
 import {
   approveWithMeBatch,
   approveWithMePhoto,
+  cleanupEmptyClusters,
   createAlbum,
   createCollectionShare,
   createEvent,
@@ -48,7 +49,9 @@ import {
   getWithMeRowForAccess,
   isShareExpired,
   listAlbums,
+  listAllTrashedPhotoRows,
   listEvents,
+  listExpiredTrashedPhotoRows,
   listPhotoDetections,
   listPhotos,
   listPhotosByCluster,
@@ -59,9 +62,11 @@ import {
   mergeSubjectClusters,
   rejectWithMeBatchRows,
   repairInfoZipEncodedTitles,
+  restorePhoto,
   revokeAlbumShareToken,
   revokePhotoShareToken,
   saveAboutProfile,
+  softDeletePhoto,
   updateAlbum,
   updateEvent,
   updatePhoto,
@@ -506,6 +511,27 @@ app.delete('/api/photos/:id/share', requireOwner, (req, res) => {
   res.json({ ok: true });
 });
 
+async function permanentlyDeletePhotoById(id: string): Promise<boolean> {
+  const cropFiles = getPhotoCropFilenames(id);
+  const deleted = deletePhotoRow(id);
+  if (!deleted) return false;
+  await removePhotoFiles(deleted.id, deleted.filename);
+  for (const fn of cropFiles) {
+    fs.unlink(path.join(config.cropsDir, fn), () => undefined);
+  }
+  return true;
+}
+
+async function purgeExpiredTrash(retentionDays = 30): Promise<number> {
+  const expired = listExpiredTrashedPhotoRows(retentionDays);
+  let purged = 0;
+  for (const row of expired) {
+    if (await permanentlyDeletePhotoById(row.id)) purged += 1;
+  }
+  if (purged > 0) cleanupEmptyClusters();
+  return purged;
+}
+
 // Batch actions for selected photos (owner only)
 app.post('/api/photos/batch', requireOwner, async (req, res) => {
   const body = req.body || {};
@@ -520,12 +546,17 @@ app.post('/api/photos/batch', requireOwner, async (req, res) => {
   let affected = 0;
   if (action === 'delete') {
     for (const id of ids) {
-      const deleted = deletePhotoRow(id);
-      if (deleted) {
-        await removePhotoFiles(deleted.id, deleted.filename);
-        affected += 1;
-      }
+      if (softDeletePhoto(id)) affected += 1;
     }
+  } else if (action === 'restore') {
+    for (const id of ids) {
+      if (restorePhoto(id)) affected += 1;
+    }
+  } else if (action === 'purge') {
+    for (const id of ids) {
+      if (await permanentlyDeletePhotoById(id)) affected += 1;
+    }
+    if (affected > 0) cleanupEmptyClusters();
   } else if (action === 'favorite') {
     const val = Boolean(body.value);
     for (const id of ids) {
@@ -916,17 +947,41 @@ app.patch('/api/photos/:id', requireOwner, (req, res) => {
 
 app.delete('/api/photos/:id', requireOwner, async (req, res) => {
   const id = String(req.params.id);
-  const cropFiles = getPhotoCropFilenames(id);
-  const deleted = deletePhotoRow(id);
-  if (!deleted) {
+  const permanent = req.query.permanent === '1';
+  if (permanent) {
+    const ok = await permanentlyDeletePhotoById(id);
+    if (!ok) {
+      res.status(404).json({ error: 'Фото не найдено' });
+      return;
+    }
+    cleanupEmptyClusters();
+    res.json({ ok: true, permanent: true });
+    return;
+  }
+  if (!softDeletePhoto(id)) {
     res.status(404).json({ error: 'Фото не найдено' });
     return;
   }
-  await removePhotoFiles(deleted.id, deleted.filename);
-  for (const fn of cropFiles) {
-    fs.unlink(path.join(config.cropsDir, fn), () => undefined);
+  res.json({ ok: true, permanent: false });
+});
+
+app.post('/api/photos/:id/restore', requireOwner, (req, res) => {
+  const id = String(req.params.id);
+  if (!restorePhoto(id)) {
+    res.status(404).json({ error: 'Фото не найдено в корзине' });
+    return;
   }
   res.json({ ok: true });
+});
+
+app.delete('/api/trash', requireOwner, async (_req, res) => {
+  const rows = listAllTrashedPhotoRows();
+  let deleted = 0;
+  for (const row of rows) {
+    if (await permanentlyDeletePhotoById(row.id)) deleted += 1;
+  }
+  if (deleted > 0) cleanupEmptyClusters();
+  res.json({ ok: true, deleted });
 });
 
 // ---- Albums API ----
@@ -1034,6 +1089,7 @@ app.put('/api/about', requireOwner, (req, res) => {
           : current.fursuiter.talksInSuit,
       note: typeof inF?.note === 'string' ? inF.note.trim() : current.fursuiter.note,
     },
+    bentoTiles: Array.isArray(body.bentoTiles) ? body.bentoTiles : current.bentoTiles,
   };
   res.json(saveAboutProfile(next));
 });
@@ -1576,6 +1632,17 @@ const server = app.listen(config.port, () => {
       )
     )
     .catch(() => undefined);
+  // Auto-purge trashed photos older than 30 days on startup & periodically
+  void purgeExpiredTrash(30)
+    .then((count) => {
+      if (count > 0) console.log(`[trash] Permanently purged ${count} expired photo(s) (>30 days)`);
+    })
+    .catch(() => undefined);
+  const trashTimer = setInterval(() => {
+    void purgeExpiredTrash(30).catch(() => undefined);
+  }, 6 * 60 * 60 * 1000);
+  trashTimer.unref();
+
   // Auto-repair any #Uxxxx Info-ZIP escaped titles from earlier archive imports
   const repaired = repairInfoZipEncodedTitles();
   if (repaired > 0) {

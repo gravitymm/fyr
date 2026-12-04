@@ -366,7 +366,7 @@ export function PhotosWithMeView({
   }
 
   return (
-    <div className="w-full max-w-[1440px] mx-auto px-4 md:px-7 py-6 space-y-5 animate-fade-in">
+    <div className="w-full px-5 md:px-8 py-5 space-y-5 animate-fade-in">
       {/* 1. Clean Editorial Header + Dashed Drag-and-Drop Upload Zone */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1">

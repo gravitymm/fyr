@@ -255,7 +255,7 @@ export const api = {
 
   batchPhotos: (payload: {
     ids: string[];
-    action: 'delete' | 'favorite' | 'private' | 'album' | 'place';
+    action: 'delete' | 'restore' | 'purge' | 'favorite' | 'private' | 'album' | 'place';
     value?: boolean;
     albumId?: string | null;
     place?: string;
@@ -449,8 +449,18 @@ export const api = {
       body: JSON.stringify(patch),
     }),
 
-  deletePhoto: (id: string) =>
-    request<{ ok: boolean }>(`/api/photos/${id}`, {
+  deletePhoto: (id: string, permanent = false) =>
+    request<{ ok: boolean; permanent?: boolean }>(`/api/photos/${id}${permanent ? '?permanent=1' : ''}`, {
+      method: 'DELETE',
+    }),
+
+  restorePhoto: (id: string) =>
+    request<{ ok: boolean }>(`/api/photos/${id}/restore`, {
+      method: 'POST',
+    }),
+
+  emptyTrash: () =>
+    request<{ ok: boolean; deleted: number }>('/api/trash', {
       method: 'DELETE',
     }),
 

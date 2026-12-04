@@ -92,6 +92,8 @@ export function SearchView({
   const [loadingSubjects, setLoadingSubjects] = useState(true);
   const [showHiddenSubjects, setShowHiddenSubjects] = useState(false);
   const [showSingletons, setShowSingletons] = useState(false);
+  const [showAllPeople, setShowAllPeople] = useState(false);
+  const [showAllPlaces, setShowAllPlaces] = useState(false);
 
   // Active filter mode: text/facets, subject cluster, uploaded image, or similar photo
   const [activeCluster, setActiveCluster] = useState<SubjectCluster | null>(null);
@@ -1136,139 +1138,199 @@ export function SearchView({
         </div>
       )}
 
-      {/* Default Search Home: "Сьюты и люди" Clusters Showcase */}
+      {/* Default Search Home: "люди" & "места" Showcase */}
       {showSubjectsHome && (() => {
         const primarySubjects = subjects.filter((s) => s.photoCount >= 2 || Boolean(s.name) || s.isHidden);
         const singletonCount = subjects.length - primarySubjects.length;
         const visibleSubjects =
           showSingletons || primarySubjects.length === 0 ? subjects : primarySubjects;
+        const displayedSubjects = showAllPeople ? visibleSubjects : visibleSubjects.slice(0, 12);
+        const displayedPlaces = showAllPlaces ? facets.places : facets.places.slice(0, 8);
 
         return (
-        <section className="space-y-3">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="inline-flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--text)' }}>
-              <PawPrint className="w-4 h-4" style={{ color: 'var(--accent)' }} />
-              <span>Сьюты и люди</span>
-              {visibleSubjects.length > 0 && (
-                <span className="text-[11px] font-mono font-normal" style={{ color: 'var(--muted)' }}>
-                  {visibleSubjects.length}
-                </span>
-              )}
-            </div>
+        <div className="space-y-8">
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="inline-flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                <span>люди</span>
+                {visibleSubjects.length > 0 && (
+                  <span className="text-[11px] font-mono font-normal" style={{ color: 'var(--muted)' }}>
+                    {visibleSubjects.length}
+                  </span>
+                )}
+              </div>
 
-            <div className="flex items-center gap-3">
-              {primarySubjects.length > 0 && singletonCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setShowSingletons((v) => !v)}
-                  className="text-xs cursor-pointer transition-colors"
-                  style={{ color: showSingletons ? 'var(--accent)' : 'var(--muted)' }}
-                >
-                  {showSingletons ? 'Скрыть одиночные' : `Ещё одиночные (${singletonCount})`}
-                </button>
-              )}
-
-              {isOwner && (
-                <button
-                  type="button"
-                  onClick={() => setShowHiddenSubjects((v) => !v)}
-                  className="text-xs cursor-pointer transition-colors"
-                  style={{ color: showHiddenSubjects ? 'var(--accent)' : 'var(--muted)' }}
-                >
-                  {showHiddenSubjects ? 'Скрыть скрытые' : 'Показать скрытые'}
-                </button>
-              )}
-            </div>
-          </div>
-
-          {loadingSubjects ? (
-            <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 gap-3">
-              {Array.from({ length: 8 }).map((_, i) => (
-                <div
-                  key={i}
-                  className="aspect-square rounded-2xl border animate-pulse"
-                  style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-                />
-              ))}
-            </div>
-          ) : visibleSubjects.length === 0 ? (
-            <div
-              className="rounded-2xl border border-dashed py-12 px-6 flex flex-col items-center text-center gap-2.5"
-              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
-            >
-              {isIndexingNow ? (
-                <>
-                  <Loader2 className="w-6 h-6 animate-spin" style={{ color: 'var(--accent)' }} />
-                  <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
-                    {status?.modelProgress || `Индексация фото: ${status?.indexedPhotos || 0} / ${status?.totalPhotos || 0}`}
-                  </div>
-                </>
-              ) : (
-                <>
-                  <PawPrint className="w-6 h-6" style={{ color: 'var(--muted)' }} />
-                  <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
-                    Сьюты и лица появятся после индексации
-                  </div>
-                </>
-              )}
-            </div>
-          ) : (
-            <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-9 gap-2.5">
-              {visibleSubjects.map((sub) => (
-                <div
-                  key={sub.id}
-                  className={`group relative text-left space-y-1.5 ${sub.isHidden ? 'opacity-50' : ''}`}
-                >
+              <div className="flex items-center gap-3">
+                {visibleSubjects.length > 12 && (
                   <button
                     type="button"
-                    onClick={() => void openCluster(sub)}
-                    className="w-full text-left space-y-1.5 cursor-pointer"
+                    onClick={() => setShowAllPeople((v) => !v)}
+                    className="text-xs font-medium cursor-pointer transition-colors"
+                    style={{ color: 'var(--accent)' }}
                   >
-                    <div
-                      className="relative aspect-square rounded-2xl overflow-hidden border transition-all"
-                      style={{
-                        backgroundColor: 'var(--surface-2)',
-                        borderColor: 'var(--border)',
-                      }}
-                    >
-                      <img
-                        src={sub.coverCropUrl}
-                        alt={sub.name || 'Персонаж'}
-                        loading="lazy"
-                        decoding="async"
-                        className="w-full h-full object-cover block transition-transform duration-300 group-hover:scale-105"
-                      />
-                      <span
-                        className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-medium bg-black/70 text-white"
-                      >
-                        {sub.photoCount}
-                      </span>
-                    </div>
-                    {sub.name && (
-                      <div className="text-xs font-medium truncate px-0.5" style={{ color: 'var(--text)' }}>
-                        {sub.name}
-                      </div>
-                    )}
+                    {showAllPeople ? 'свернуть' : 'все посмотреть'}
                   </button>
-                  {isOwner && (
+                )}
+
+                {primarySubjects.length > 0 && singletonCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowSingletons((v) => !v)}
+                    className="text-xs cursor-pointer transition-colors"
+                    style={{ color: showSingletons ? 'var(--accent)' : 'var(--muted)' }}
+                  >
+                    {showSingletons ? 'Скрыть одиночные' : `Ещё одиночные (${singletonCount})`}
+                  </button>
+                )}
+
+                {isOwner && (
+                  <button
+                    type="button"
+                    onClick={() => setShowHiddenSubjects((v) => !v)}
+                    className="text-xs cursor-pointer transition-colors"
+                    style={{ color: showHiddenSubjects ? 'var(--accent)' : 'var(--muted)' }}
+                  >
+                    {showHiddenSubjects ? 'Скрыть скрытые' : 'Показать скрытые'}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {loadingSubjects ? (
+              <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 gap-3">
+                {Array.from({ length: 8 }).map((_, i) => (
+                  <div
+                    key={i}
+                    className="aspect-square rounded-2xl border animate-pulse"
+                    style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+                  />
+                ))}
+              </div>
+            ) : visibleSubjects.length === 0 ? (
+              <div
+                className="rounded-2xl border border-dashed py-12 px-6 flex flex-col items-center text-center gap-2.5"
+                style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+              >
+                {isIndexingNow ? (
+                  <>
+                    <Loader2 className="w-6 h-6 animate-spin" style={{ color: 'var(--accent)' }} />
+                    <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
+                      {status?.modelProgress || `Индексация фото: ${status?.indexedPhotos || 0} / ${status?.totalPhotos || 0}`}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <PawPrint className="w-6 h-6" style={{ color: 'var(--muted)' }} />
+                    <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
+                      Сьюты и лица появятся после индексации
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-9 gap-2.5">
+                {displayedSubjects.map((sub) => (
+                  <div
+                    key={sub.id}
+                    className={`group relative text-left space-y-1.5 ${sub.isHidden ? 'opacity-50' : ''}`}
+                  >
                     <button
                       type="button"
-                      title="Удалить кропы этой группы"
-                      aria-label="Удалить кропы группы"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void handleDeleteCluster(sub);
-                      }}
-                      className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/70 text-white/85 hover:bg-red-600 hover:text-white flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                      onClick={() => void openCluster(sub)}
+                      className="w-full text-left space-y-1.5 cursor-pointer"
                     >
-                      <Trash2 className="w-3 h-3" />
+                      <div
+                        className="relative aspect-square rounded-2xl overflow-hidden border transition-all"
+                        style={{
+                          backgroundColor: 'var(--surface-2)',
+                          borderColor: 'var(--border)',
+                        }}
+                      >
+                        <img
+                          src={sub.coverCropUrl}
+                          alt={sub.name || 'Персонаж'}
+                          loading="lazy"
+                          decoding="async"
+                          className="w-full h-full object-cover block transition-transform duration-300 group-hover:scale-105"
+                        />
+                        <span
+                          className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-medium bg-black/70 text-white"
+                        >
+                          {sub.photoCount}
+                        </span>
+                      </div>
+                      {sub.name && (
+                        <div className="text-xs font-medium truncate px-0.5" style={{ color: 'var(--text)' }}>
+                          {sub.name}
+                        </div>
+                      )}
                     </button>
-                  )}
+                    {isOwner && (
+                      <button
+                        type="button"
+                        title="Удалить кропы этой группы"
+                        aria-label="Удалить кропы группы"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleDeleteCluster(sub);
+                        }}
+                        className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/70 text-white/85 hover:bg-red-600 hover:text-white flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {facets.places.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                  <span>места</span>
+                  <span className="text-[11px] font-mono font-normal" style={{ color: 'var(--muted)' }}>
+                    {facets.places.length}
+                  </span>
                 </div>
-              ))}
-            </div>
+                {facets.places.length > 8 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllPlaces((v) => !v)}
+                    className="text-xs font-medium cursor-pointer transition-colors"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    {showAllPlaces ? 'свернуть' : 'все посмотреть'}
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                {displayedPlaces.map((placeName) => (
+                  <button
+                    key={placeName}
+                    type="button"
+                    onClick={() => {
+                      clearSpecialModes();
+                      setQuery(placeName);
+                      void runTextSearch(placeName, { mode: 'text' });
+                    }}
+                    className="px-4 py-3 rounded-2xl border text-left transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--surface)',
+                      borderColor: 'var(--border)',
+                    }}
+                  >
+                    <div className="text-xs font-medium truncate" style={{ color: 'var(--text)' }}>
+                      {placeName}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
           )}
-        </section>
+        </div>
         );
       })()}
 

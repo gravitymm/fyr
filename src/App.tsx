@@ -23,6 +23,7 @@ import { MapView } from './components/MapView';
 import { SearchView, type SearchTrigger } from './components/SearchView';
 import { Lightbox } from './components/Lightbox';
 import { AboutPage } from './components/AboutPage';
+import { TrashView } from './components/TrashView';
 import { AboutEditorModal, type AboutEditorTab } from './components/AboutEditorModal';
 import { FursuitProfileView } from './components/FursuitProfileView';
 import { EventsView } from './components/EventsView';
@@ -40,6 +41,7 @@ import type {
   AboutProfile,
   Album,
   AuthStatus,
+  BentoTile,
   EventItem,
   GalleryCounts,
   Photo,
@@ -135,6 +137,9 @@ function parsePathname(pathname: string): ParsedRoute {
   if (clean === '/shares') {
     return { ...base, section: 'shares' };
   }
+  if (clean === '/trash') {
+    return { ...base, section: 'trash' };
+  }
   if (clean.startsWith('/photo/')) {
     const id = decodeURIComponent(clean.slice('/photo/'.length));
     return { ...base, photoId: id || null };
@@ -174,6 +179,7 @@ function sectionToPath(section: GallerySection): string {
   if (section === 'search') return '/search';
   if (section === 'private') return '/private';
   if (section === 'shares') return '/shares';
+  if (section === 'trash') return '/trash';
   return '/photos';
 }
 
@@ -297,16 +303,30 @@ export default function App() {
     lastSelectedIdRef.current = null;
   }, [route.tab, effectiveSection, route.albumId]);
 
-  // Redirect guests away from /private or /shares once auth is known
+  // Redirect guests away from owner-only sections once auth is known
   useEffect(() => {
-    if (authLoaded && !auth.isOwner && (route.section === 'private' || route.section === 'shares')) {
+    if (
+      authLoaded &&
+      !auth.isOwner &&
+      (route.section === 'private' || route.section === 'shares' || route.section === 'trash')
+    ) {
       navigate('/', true);
     }
   }, [authLoaded, auth.isOwner, route.section, navigate]);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
+    const root = document.documentElement;
+    root.classList.add('theme-switching');
+    root.classList.toggle('dark', theme === 'dark');
+    void root.offsetHeight;
     localStorage.setItem('fyr_theme', theme);
+    const raf = window.requestAnimationFrame(() => {
+      root.classList.remove('theme-switching');
+    });
+    return () => {
+      window.cancelAnimationFrame(raf);
+      root.classList.remove('theme-switching');
+    };
   }, [theme]);
 
   useEffect(() => {
@@ -323,7 +343,9 @@ export default function App() {
     else if (effectiveSection === 'albums') document.title = `${about.siteName} — альбомы`;
     else if (effectiveSection === 'map') document.title = `${about.siteName} — карта`;
     else if (effectiveSection === 'search') document.title = `${about.siteName} — поиск`;
-    else if (effectiveSection === 'private') document.title = `${about.siteName} — приватные`;
+    else if (effectiveSection === 'private') document.title = `${about.siteName} — скрытое`;
+    else if (effectiveSection === 'shares') document.title = `${about.siteName} — ссылки`;
+    else if (effectiveSection === 'trash') document.title = `${about.siteName} — корзина`;
     else document.title = `${about.siteName} — фотогалерея`;
   }, [about.siteName, route.tab, route.aboutSubTab, effectiveSection]);
 
@@ -436,8 +458,15 @@ export default function App() {
     if (route.tab === 'about') {
       void loadEvents();
       void loadWithMe();
+      // Ensure gallery photos are loaded so Bento showcase tiles have real photos even on direct /about visits
+      if (photos.length === 0) {
+        void api
+          .getPhotos({ section: 'all', hidePrivate, sort: 'newest' })
+          .then((list) => setPhotos(list))
+          .catch(() => undefined);
+      }
     }
-  }, [route.tab, loadEvents, loadWithMe]);
+  }, [route.tab, loadEvents, loadWithMe, hidePrivate]);
 
   useEffect(() => {
     if (route.tab === 'gallery' && route.section === 'shares' && auth.isOwner) {
@@ -635,7 +664,7 @@ export default function App() {
   }
 
   async function handleBatchAction(payload: {
-    action: 'delete' | 'favorite' | 'private' | 'album' | 'place';
+    action: 'delete' | 'restore' | 'purge' | 'favorite' | 'private' | 'album' | 'place';
     value?: boolean;
     albumId?: string | null;
     place?: string;
@@ -651,11 +680,13 @@ export default function App() {
       setSelectionMode(false);
       await Promise.all([loadCountsAndAlbums(), loadPhotos()]);
 
-      if (payload.action === 'delete') pushToast(`Удалено фотографий: ${res.affected}`);
+      if (payload.action === 'delete') pushToast(`Перемещено в корзину: ${res.affected}`);
+      else if (payload.action === 'restore') pushToast(`Восстановлено из корзины: ${res.affected}`);
+      else if (payload.action === 'purge') pushToast(`Удалено навсегда: ${res.affected}`);
       else if (payload.action === 'favorite')
         pushToast(payload.value ? `Добавлено в избранное: ${res.affected}` : `Убрано из избранного: ${res.affected}`);
       else if (payload.action === 'private')
-        pushToast(payload.value ? `Переведено в приватные: ${res.affected}` : `Сделано публичными: ${res.affected}`);
+        pushToast(payload.value ? `Переведено в скрытое: ${res.affected}` : `Сделано публичными: ${res.affected}`);
       else if (payload.action === 'album') pushToast(`Обновлён альбом для ${res.affected} фото`);
       else if (payload.action === 'place') pushToast(`Обновлено место для ${res.affected} фото`);
     } catch (err) {
@@ -767,7 +798,13 @@ export default function App() {
     setHidePrivate(false);
     setSelectedIds(new Set());
     setSelectionMode(false);
-    if (route.section === 'private' || activeAlbum?.isPrivate || route.photoId) {
+    if (
+      route.section === 'private' ||
+      route.section === 'shares' ||
+      route.section === 'trash' ||
+      activeAlbum?.isPrivate ||
+      route.photoId
+    ) {
       navigate('/', true);
     }
     await loadCountsAndAlbums();
@@ -876,10 +913,31 @@ export default function App() {
   }
 
   async function handleDeletePhoto(id: string) {
-    await api.deletePhoto(id);
+    await api.deletePhoto(id, false);
     setPhotos((prev) => prev.filter((p) => p.id !== id));
     await loadCountsAndAlbums();
-    pushToast('Фотография удалена');
+    pushToast('Фото перемещено в корзину (хранится 30 дней)');
+  }
+
+  async function handleRestorePhoto(id: string) {
+    await api.restorePhoto(id);
+    setPhotos((prev) => prev.filter((p) => p.id !== id));
+    await loadCountsAndAlbums();
+    pushToast('Фото восстановлено');
+  }
+
+  async function handleDeletePhotoPermanent(id: string) {
+    await api.deletePhoto(id, true);
+    setPhotos((prev) => prev.filter((p) => p.id !== id));
+    await loadCountsAndAlbums();
+    pushToast('Фото удалено навсегда');
+  }
+
+  async function handleEmptyTrash() {
+    const res = await api.emptyTrash();
+    setPhotos([]);
+    await loadCountsAndAlbums();
+    pushToast(`Корзина очищена (${res.deleted})`);
   }
 
   function handleStartUpload(payload: UploadStartPayload) {
@@ -1291,6 +1349,11 @@ export default function App() {
     pushToast('Страница «Обо мне» обновлена');
   }
 
+  async function handleSaveBentoTiles(bentoTiles: BentoTile[]) {
+    const saved = await api.saveAbout({ ...about, bentoTiles });
+    setAbout(saved);
+  }
+
   async function handleUploadAvatar(file: File) {
     const saved = await api.uploadAvatar(file);
     setAbout(saved);
@@ -1506,18 +1569,20 @@ export default function App() {
     return (
       <AboutPage
         profile={about}
+        photos={photos}
+        counts={counts}
         events={events}
-        photosWithMe={withMePhotos}
         isOwner={effectiveOwner}
-        onOpenEditor={(t) => openAboutEditor(t)}
+        onSaveBentoTiles={handleSaveBentoTiles}
         onUploadAvatar={handleUploadAvatar}
+        onDeleteAvatar={handleDeleteAvatar}
         onOpenFursuitPage={() => navigate(`${sharePrefix}/about/fursuit`)}
         onOpenAboutPhotos={() => {
           setSelectedWithMeEventId('');
           navigate(`${sharePrefix}/about/photos`);
         }}
         onOpenAboutEvents={() => navigate(`${sharePrefix}/about/events`)}
-        onOpenSubmitWithMe={() => setSubmitWithMeOpen(true)}
+        onOpenPhotoById={(id) => navigate(`/photo/${id}`)}
         onCopySuccess={(msg) => pushToast(msg)}
       />
     );
@@ -1808,10 +1873,19 @@ export default function App() {
             onSelectSection={handleSelectSection}
             counts={counts}
             isOwner={auth.isOwner}
+            hidePrivate={hidePrivate}
           />
 
-          <main className="flex-1 min-w-0 px-3 md:px-5 py-3 pb-28 md:pb-16">
-            {effectiveSection === 'shares' && auth.isOwner ? (
+          <main className="flex-1 min-w-0 px-4 md:px-6 py-4 pb-28 md:pb-16">
+            {effectiveSection === 'trash' && auth.isOwner ? (
+              <TrashView
+                photos={photos}
+                loading={loadingPhotos}
+                onRestorePhoto={handleRestorePhoto}
+                onDeletePermanent={handleDeletePhotoPermanent}
+                onEmptyTrash={handleEmptyTrash}
+              />
+            ) : effectiveSection === 'shares' && auth.isOwner ? (
               <SharesView
                 shares={shares}
                 loading={loadingShares}

@@ -20,6 +20,7 @@ export interface Photo {
   lat: number | null;
   lng: number | null;
   createdAt: string;
+  deletedAt?: string | null;
   thumbUrl: string;
   mediumUrl: string;
   originalUrl: string;
@@ -72,6 +73,7 @@ export interface GalleryCounts {
   map: number;
   private?: number;
   shares?: number;
+  trash?: number;
   pendingWithMe?: number;
 }
 
@@ -106,6 +108,73 @@ export interface FursuiterInfo {
   note: string;
 }
 
+export type BentoTileType =
+  | 'profile'
+  | 'text'
+  | 'gear'
+  | 'links'
+  | 'stats'
+  | 'showcase'
+  | 'character'
+  | 'events';
+
+export type BentoTone = 'default' | 'accent' | 'photo';
+
+export interface BentoLinkItem {
+  id: string;
+  label: string;
+  value: string;
+  url: string;
+}
+
+export interface BentoListItem {
+  id: string;
+  label: string;
+  value: string;
+  sub?: string;
+}
+
+export interface BentoStatItem {
+  id: string;
+  label: string;
+  value: string;
+  autoKey?: 'photos' | 'albums' | 'people' | 'events';
+}
+
+export interface BentoEventItem {
+  id: string;
+  title: string;
+  location: string;
+  dateLabel: string;
+}
+
+export interface BentoTile {
+  id: string;
+  type: BentoTileType;
+  title: string;
+  col: number;
+  row: number;
+  w: number;
+  h: number;
+  tone: BentoTone;
+  displayName?: string;
+  tagline?: string;
+  bio?: string;
+  avatarDataUrl?: string | null;
+  contactsTitle?: string;
+  showContacts?: boolean;
+  text?: string;
+  buttonLabel?: string;
+  buttonUrl?: string;
+  customImageUrl?: string | null;
+  links?: BentoLinkItem[];
+  items?: BentoListItem[];
+  statsItems?: BentoStatItem[];
+  eventItems?: BentoEventItem[];
+  photoIds?: string[];
+  coverPhotoId?: string;
+}
+
 export interface AboutProfile {
   siteName: string;
   displayName: string;
@@ -116,6 +185,7 @@ export interface AboutProfile {
   discordTag: string;
   gear: GearItem[];
   fursuiter: FursuiterInfo;
+  bentoTiles?: BentoTile[];
 }
 
 export interface EventItem {

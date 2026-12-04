@@ -1,12 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  CheckSquare,
+  CheckCheck,
   Download,
-  FolderInput,
+  FolderPlus,
   Globe,
   Heart,
   Lock,
   MapPin,
+  MoreHorizontal,
   Plus,
   Share2,
   Trash2,
@@ -31,7 +32,7 @@ interface SelectionBarProps {
   onShareSelected: () => Promise<void>;
   onCreateAlbum: (payload: { name: string; description: string; isPrivate: boolean }) => Promise<Album>;
   onBatchAction: (payload: {
-    action: 'delete' | 'favorite' | 'private' | 'album' | 'place';
+    action: 'delete' | 'restore' | 'purge' | 'favorite' | 'private' | 'album' | 'place';
     value?: boolean;
     albumId?: string | null;
     place?: string;
@@ -57,6 +58,7 @@ export function SelectionBar({
   onBatchAction,
 }: SelectionBarProps) {
   const confirm = useConfirm();
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [albumMenuOpen, setAlbumMenuOpen] = useState(false);
   const [creatingAlbum, setCreatingAlbum] = useState(false);
   const [newAlbumName, setNewAlbumName] = useState('');
@@ -67,10 +69,19 @@ export function SelectionBar({
   const [mapVisible, setMapVisible] = useState(false);
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
 
+  useEffect(() => {
+    if (selectedPhotos.length === 0) {
+      setMoreMenuOpen(false);
+      setAlbumMenuOpen(false);
+      setPlaceOpen(false);
+    }
+  }, [selectedPhotos.length]);
+
   if (selectedPhotos.length === 0) return null;
 
   const allFavorite = selectedPhotos.every((p) => p.isFavorite);
   const allPrivate = selectedPhotos.every((p) => p.isPrivate);
+  const allSelected = selectedPhotos.length >= totalCount && totalCount > 0;
 
   async function handleCreateAndMove(e: React.FormEvent) {
     e.preventDefault();
@@ -88,11 +99,11 @@ export function SelectionBar({
   }
 
   return (
-    <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-1.5rem)] animate-fade-in">
+    <div className="fixed bottom-16 md:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-1.5rem)] animate-fade-in">
       {/* Album picker + inline new album */}
       {albumMenuOpen && (
         <div
-          className="mb-2 mx-auto w-72 rounded-2xl border p-2.5 shadow-2xl space-y-1.5"
+          className="mb-2.5 mx-auto w-72 rounded-2xl border p-2.5 shadow-2xl space-y-1.5 backdrop-blur-xl"
           style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
         >
           <div className="flex items-center justify-between px-1.5 pb-1">
@@ -166,10 +177,8 @@ export function SelectionBar({
                   setAlbumMenuOpen(false);
                   void onBatchAction({ action: 'album', albumId: null });
                 }}
-                className="w-full text-left px-2.5 py-1.5 rounded-xl text-xs cursor-pointer transition-colors"
-                style={{ color: 'var(--text-secondary)' }}
-                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--surface-2)')}
-                onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                className="w-full text-left px-2.5 py-1.5 rounded-xl text-xs cursor-pointer transition-colors hover:bg-[var(--surface-2)]"
+                style={{ color: 'var(--text-2)' }}
               >
                 Без альбома
               </button>
@@ -182,14 +191,15 @@ export function SelectionBar({
                     setAlbumMenuOpen(false);
                     void onBatchAction({ action: 'album', albumId: a.id });
                   }}
-                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs cursor-pointer transition-colors"
+                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs cursor-pointer transition-colors hover:bg-[var(--surface-2)]"
                   style={{ color: 'var(--text)' }}
-                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--surface-2)')}
-                  onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                 >
                   <span className="truncate">{a.name}</span>
                   {a.isPrivate && (
-                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: 'var(--private-border)' }} />
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: 'var(--private-border)' }}
+                    />
                   )}
                 </button>
               ))}
@@ -214,7 +224,7 @@ export function SelectionBar({
             setPlaceValue('');
             setCoords(null);
           }}
-          className="mb-2 mx-auto w-80 sm:w-96 rounded-2xl border p-3 shadow-2xl space-y-2.5"
+          className="mb-2.5 mx-auto w-80 sm:w-96 rounded-2xl border p-3 shadow-2xl space-y-2.5 backdrop-blur-xl"
           style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
         >
           <div className="flex items-center justify-between gap-2">
@@ -280,166 +290,216 @@ export function SelectionBar({
         </form>
       )}
 
-      {/* Main Floating Bar */}
+      {/* Expandable Labeled "More" Menu */}
+      {moreMenuOpen && (
+        <div
+          className="mb-2.5 ml-auto w-60 rounded-2xl border p-1.5 shadow-2xl backdrop-blur-xl animate-fade space-y-0.5"
+          style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+        >
+          {allowDownload && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setMoreMenuOpen(false);
+                onDownloadSelected();
+              }}
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition-colors hover:bg-[var(--surface-hover)] cursor-pointer text-left"
+              style={{ color: 'var(--text)' }}
+            >
+              <Download className="w-4 h-4 shrink-0" style={{ color: 'var(--muted)' }} />
+              <span>Скачать выбранные</span>
+            </button>
+          )}
+
+          {isOwner && (
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  void onBatchAction({ action: 'private', value: !allPrivate });
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition-colors hover:bg-[var(--surface-hover)] cursor-pointer text-left"
+                style={{ color: 'var(--text)' }}
+              >
+                {allPrivate ? (
+                  <Globe className="w-4 h-4 shrink-0" style={{ color: 'var(--muted)' }} />
+                ) : (
+                  <Lock className="w-4 h-4 shrink-0" style={{ color: 'var(--muted)' }} />
+                )}
+                <span>{allPrivate ? 'Сделать публичными' : 'Скрыть в приватные'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  setAlbumMenuOpen(false);
+                  setPlaceOpen(true);
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition-colors hover:bg-[var(--surface-hover)] cursor-pointer text-left"
+                style={{ color: 'var(--text)' }}
+              >
+                <MapPin className="w-4 h-4 shrink-0" style={{ color: 'var(--muted)' }} />
+                <span>Указать место на карте</span>
+              </button>
+
+              <div className="my-1 h-px" style={{ backgroundColor: 'var(--border)' }} />
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  void (async () => {
+                    const ok = await confirm({
+                      title: `Переместить в корзину (${selectedPhotos.length} шт.)?`,
+                      description: 'Фотографии будут храниться в корзине 30 дней, после чего удалятся автоматически.',
+                      confirmLabel: 'В корзину',
+                    });
+                    if (ok) await onBatchAction({ action: 'delete' });
+                  })();
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition-colors hover:bg-[var(--danger-soft)] cursor-pointer text-left"
+                style={{ color: 'var(--danger)' }}
+              >
+                <Trash2 className="w-4 h-4 shrink-0" />
+                <span>Переместить в корзину</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Compact Icon-Only Floating Pill Bar */}
       <div
-        className="flex flex-wrap items-center gap-1.5 px-2.5 py-2 rounded-2xl border shadow-2xl backdrop-blur-md"
+        className="flex items-center gap-1 px-2.5 py-1.5 rounded-full border shadow-2xl backdrop-blur-xl"
         style={{
           backgroundColor: 'var(--surface)',
           borderColor: 'var(--border-strong)',
         }}
       >
-        <div className="flex items-center gap-1.5 pr-2 border-r" style={{ borderColor: 'var(--border)' }}>
-          <span
-            className="px-2 py-0.5 rounded-full text-xs font-semibold tabular-nums"
-            style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-          >
-            {selectedPhotos.length}
-          </span>
-          {selectedPhotos.length < totalCount && (
-            <button
-              type="button"
-              onClick={onSelectAll}
-              title="Выбрать все"
-              aria-label="Выбрать все"
-              className="w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer transition-opacity hover:opacity-100 opacity-80"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              <CheckSquare className="w-4 h-4" />
-            </button>
-          )}
-        </div>
+        <span
+          className="px-2 py-0.5 rounded-full text-xs font-mono font-semibold tabular-nums"
+          style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+        >
+          {selectedPhotos.length}
+        </span>
 
-        {/* Download Selected (Guest + Owner) */}
-        {allowDownload && (
+        <div className="h-4 w-px mx-0.5" style={{ backgroundColor: 'var(--border)' }} />
+
+        {/* Select all / deselect all */}
+        <button
+          type="button"
+          onClick={() => (allSelected ? onClear() : onSelectAll())}
+          title={allSelected ? 'Снять выделение со всех' : 'Выбрать все'}
+          aria-label="Выбрать все"
+          className="w-8 h-8 rounded-full flex items-center justify-center transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
+          style={{ color: allSelected ? 'var(--accent)' : 'var(--text-2)' }}
+        >
+          <CheckCheck className="w-4 h-4" />
+        </button>
+
+        {/* Share */}
+        {canShare && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void onShareSelected()}
+            title="Поделиться"
+            aria-label="Поделиться"
+            className="w-8 h-8 rounded-full flex items-center justify-center transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
+            style={{ color: 'var(--text-2)' }}
+          >
+            <Share2 className="w-4 h-4" />
+          </button>
+        )}
+
+        {/* Favorite (Owner) */}
+        {isOwner && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void onBatchAction({ action: 'favorite', value: !allFavorite })}
+            title={allFavorite ? 'Убрать из избранного' : 'В избранное'}
+            aria-label="В избранное"
+            className="w-8 h-8 rounded-full flex items-center justify-center transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
+            style={{ color: allFavorite ? '#f43f5e' : 'var(--text-2)' }}
+          >
+            <Heart className="w-4 h-4" fill={allFavorite ? 'currentColor' : 'none'} />
+          </button>
+        )}
+
+        {/* Album (Owner) */}
+        {isOwner && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setMoreMenuOpen(false);
+              setPlaceOpen(false);
+              setAlbumMenuOpen((v) => !v);
+            }}
+            title="В альбом"
+            aria-label="В альбом"
+            className="w-8 h-8 rounded-full flex items-center justify-center transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
+            style={{
+              backgroundColor: albumMenuOpen ? 'var(--accent-soft)' : 'transparent',
+              color: albumMenuOpen ? 'var(--accent)' : 'var(--text-2)',
+            }}
+          >
+            <FolderPlus className="w-4 h-4" />
+          </button>
+        )}
+
+        {/* Download icon directly for guests */}
+        {!isOwner && allowDownload && (
           <button
             type="button"
             disabled={busy}
             onClick={onDownloadSelected}
             title="Скачать выбранные"
             aria-label="Скачать выбранные"
-            className="w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer transition-colors"
-            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+            className="w-8 h-8 rounded-full flex items-center justify-center transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
+            style={{ color: 'var(--accent)' }}
           >
             <Download className="w-4 h-4" />
           </button>
         )}
 
-        {/* Share Selected Group (Guest + Owner on public gallery) */}
-        {canShare && (
+        {/* Expandable More Menu (Owner or when extra actions exist) */}
+        {(isOwner || allowDownload) && (
           <button
             type="button"
-            disabled={busy}
-            onClick={() => void onShareSelected()}
-            title="Поделиться подборкой"
-            aria-label="Поделиться подборкой"
-            className="w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer transition-colors"
-            style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+            onClick={() => {
+              setAlbumMenuOpen(false);
+              setPlaceOpen(false);
+              setMoreMenuOpen((v) => !v);
+            }}
+            title="Ещё действия"
+            aria-label="Ещё действия"
+            aria-expanded={moreMenuOpen}
+            className="w-8 h-8 rounded-full flex items-center justify-center transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
+            style={{
+              backgroundColor: moreMenuOpen ? 'var(--accent-soft)' : 'transparent',
+              color: moreMenuOpen ? 'var(--accent)' : 'var(--text-2)',
+            }}
           >
-            <Share2 className="w-4 h-4" />
+            <MoreHorizontal className="w-4 h-4" />
           </button>
         )}
 
-        {isOwner && (
-          <>
-            {/* Toggle Like */}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void onBatchAction({ action: 'favorite', value: !allFavorite })}
-              title={allFavorite ? 'Убрать лайк' : 'Лайк'}
-              aria-label={allFavorite ? 'Убрать лайк' : 'Лайк'}
-              className="w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer transition-colors"
-              style={{ backgroundColor: 'var(--surface-2)', color: allFavorite ? '#f43f5e' : 'var(--text)' }}
-            >
-              <Heart className="w-4 h-4" fill={allFavorite ? 'currentColor' : 'none'} />
-            </button>
+        <div className="h-4 w-px mx-0.5" style={{ backgroundColor: 'var(--border)' }} />
 
-            {/* Toggle Private / Public */}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void onBatchAction({ action: 'private', value: !allPrivate })}
-              title={allPrivate ? 'Сделать публичными' : 'Сделать приватными'}
-              aria-label={allPrivate ? 'Сделать публичными' : 'Сделать приватными'}
-              className="w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer transition-colors"
-              style={
-                allPrivate
-                  ? { backgroundColor: 'var(--surface-2)', color: 'var(--text)' }
-                  : { backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }
-              }
-            >
-              {allPrivate ? <Globe className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
-            </button>
-
-            {/* Move to Album */}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                setPlaceOpen(false);
-                setAlbumMenuOpen((v) => !v);
-              }}
-              title="Альбом"
-              aria-label="Альбом"
-              className="w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer transition-colors"
-              style={{
-                backgroundColor: albumMenuOpen ? 'var(--accent-soft)' : 'var(--surface-2)',
-                color: albumMenuOpen ? 'var(--accent)' : 'var(--text)',
-              }}
-            >
-              <FolderInput className="w-4 h-4" />
-            </button>
-
-            {/* Set Place */}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                setAlbumMenuOpen(false);
-                setPlaceOpen((v) => !v);
-              }}
-              title="Место"
-              aria-label="Место"
-              className="w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer transition-colors"
-              style={{
-                backgroundColor: placeOpen ? 'var(--accent-soft)' : 'var(--surface-2)',
-                color: placeOpen ? 'var(--accent)' : 'var(--text)',
-              }}
-            >
-              <MapPin className="w-4 h-4" />
-            </button>
-
-            {/* Delete */}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                void (async () => {
-                  const ok = await confirm({
-                    title: `Удалить выбранные фото (${selectedPhotos.length} шт.)?`,
-                    description: 'Фотографии будут удалены без возможности восстановления.',
-                    confirmLabel: 'Удалить',
-                  });
-                  if (ok) await onBatchAction({ action: 'delete' });
-                })();
-              }}
-              title="Удалить"
-              aria-label="Удалить"
-              className="w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer transition-colors"
-              style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
-          </>
-        )}
-
-        {/* Clear selection */}
         <button
           type="button"
           onClick={onClear}
           title="Снять выделение"
           aria-label="Снять выделение"
-          className="w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer transition-colors"
+          className="w-8 h-8 rounded-full flex items-center justify-center transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
           style={{ color: 'var(--muted)' }}
         >
           <X className="w-4 h-4" />

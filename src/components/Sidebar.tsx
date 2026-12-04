@@ -6,10 +6,19 @@ import {
   Lock,
   MapPin,
   Search,
+  Trash2,
 } from 'lucide-react';
 import type { GalleryCounts } from '../../shared/types';
 
-export type GallerySection = 'all' | 'favorites' | 'albums' | 'map' | 'search' | 'private' | 'shares';
+export type GallerySection =
+  | 'all'
+  | 'favorites'
+  | 'albums'
+  | 'map'
+  | 'search'
+  | 'private'
+  | 'shares'
+  | 'trash';
 
 const SECTION_PATHS: Record<GallerySection, string> = {
   all: '/photos',
@@ -19,6 +28,7 @@ const SECTION_PATHS: Record<GallerySection, string> = {
   search: '/search',
   private: '/private',
   shares: '/shares',
+  trash: '/trash',
 };
 
 interface SidebarProps {
@@ -26,6 +36,7 @@ interface SidebarProps {
   onSelectSection: (section: GallerySection) => void;
   counts: GalleryCounts;
   isOwner: boolean;
+  hidePrivate?: boolean;
 }
 
 export function Sidebar({
@@ -33,18 +44,32 @@ export function Sidebar({
   onSelectSection,
   counts,
   isOwner,
+  hidePrivate = false,
 }: SidebarProps) {
-  const navItems: Array<{
+  const primaryItems: Array<{
     id: GallerySection;
     label: string;
     icon: typeof ImageIcon;
     count?: number;
   }> = [
-    { id: 'search', label: 'Поиск', icon: Search },
-    { id: 'albums', label: 'Альбомы', icon: FolderOpen, count: counts.albums },
-    { id: 'all', label: 'Все фото', icon: ImageIcon, count: counts.all },
-    { id: 'favorites', label: 'Избранное', icon: Heart, count: counts.favorites },
-    { id: 'map', label: 'Карта', icon: MapPin, count: counts.map },
+    { id: 'search', label: 'поиск', icon: Search },
+    { id: 'all', label: 'фото', icon: ImageIcon, count: counts.all },
+    { id: 'albums', label: 'альбомы', icon: FolderOpen, count: counts.albums },
+    { id: 'map', label: 'карта', icon: MapPin, count: counts.map > 0 ? counts.map : undefined },
+    { id: 'favorites', label: 'избранное', icon: Heart, count: counts.favorites },
+  ];
+
+  const ownerItems: Array<{
+    id: GallerySection;
+    label: string;
+    icon: typeof Lock;
+    count?: number;
+  }> = [
+    ...(!hidePrivate
+      ? [{ id: 'private' as GallerySection, label: 'скрытое', icon: Lock, count: counts.private ?? 0 }]
+      : []),
+    { id: 'shares', label: 'ссылки', icon: Link2, count: counts.shares ?? 0 },
+    { id: 'trash', label: 'корзина', icon: Trash2, count: counts.trash ?? 0 },
   ];
 
   function handleNavClick(e: React.MouseEvent, id: GallerySection) {
@@ -53,168 +78,92 @@ export function Sidebar({
     onSelectSection(id);
   }
 
+  const renderLink = (item: { id: GallerySection; label: string; icon: typeof Search; count?: number }) => {
+    const Icon = item.icon;
+    const active = section === item.id;
+    return (
+      <a
+        key={item.id}
+        href={SECTION_PATHS[item.id]}
+        onClick={(e) => handleNavClick(e, item.id)}
+        className={`w-full flex items-center justify-between gap-2.5 pl-5 pr-4 py-2.5 rounded-r-full rounded-l-none text-[13.5px] transition-colors cursor-pointer ${
+          active
+            ? 'border-y border-r border-l-0 font-semibold'
+            : 'border-y border-r border-l-0 border-transparent hover:bg-[var(--surface-hover)]'
+        }`}
+        style={
+          active
+            ? {
+                backgroundColor: 'var(--surface)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text)',
+              }
+            : {
+                backgroundColor: 'transparent',
+                color: 'var(--text-2)',
+              }
+        }
+      >
+        <span className="flex items-center gap-3 min-w-0">
+          <Icon
+            className="w-4 h-4 shrink-0"
+            style={{ color: active ? 'var(--accent)' : 'var(--muted)' }}
+          />
+          <span className="truncate">{item.label}</span>
+        </span>
+        {typeof item.count === 'number' && item.count > 0 && (
+          <span
+            className="text-[11px] font-mono tabular-nums"
+            style={{ color: active ? 'var(--accent)' : 'var(--muted)' }}
+          >
+            {item.count}
+          </span>
+        )}
+      </a>
+    );
+  };
+
   return (
     <>
-      {/* Desktop Floating Left Sidebar Rail */}
-      <aside className="hidden md:flex w-56 shrink-0 flex-col pl-4 pr-1 py-3 select-none sticky top-16 h-[calc(100vh-4rem)]">
-        <div
-          className="rounded-2xl border p-2.5 flex flex-col gap-2 shadow-sm"
-          style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-        >
-          {/* Public Gallery Sections */}
-          <nav className="space-y-0.5" aria-label="Разделы галереи">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active = section === item.id;
-              return (
-                <a
-                  key={item.id}
-                  href={SECTION_PATHS[item.id]}
-                  onClick={(e) => handleNavClick(e, item.id)}
-                  className="group relative w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-[13px] transition-colors cursor-pointer"
-                  style={
-                    active
-                      ? {
-                          backgroundColor: 'var(--accent-soft)',
-                          color: 'var(--text)',
-                          fontWeight: 500,
-                        }
-                      : { color: 'var(--text-secondary)' }
-                  }
-                  onMouseEnter={(e) => {
-                    if (!active) e.currentTarget.style.backgroundColor = 'var(--surface-2)';
-                  }}
-                  onMouseLeave={(e) => {
-                    if (!active) e.currentTarget.style.backgroundColor = 'transparent';
-                  }}
-                >
-                  {active && (
-                    <span
-                      className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-4 rounded-r-full"
-                      style={{ backgroundColor: 'var(--accent)' }}
-                    />
-                  )}
-                  <span className="flex items-center gap-2.5 pl-1">
-                    <Icon
-                      className="w-4 h-4 shrink-0"
-                      style={{ color: active ? 'var(--accent)' : 'var(--muted)' }}
-                    />
-                    <span>{item.label}</span>
-                  </span>
-                  {item.count !== undefined && (
-                    <span
-                      className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded-md"
-                      style={
-                        active
-                          ? { color: 'var(--accent)' }
-                          : { color: 'var(--muted)' }
-                      }
-                    >
-                      {item.count}
-                    </span>
-                  )}
-                </a>
-              );
-            })}
-          </nav>
+      {/* Desktop Left-Edge Flush Sidebar */}
+      <aside
+        className="hidden md:flex flex-col w-52 shrink-0 border-r sticky top-14 h-[calc(100vh-3.5rem)] pl-0 pr-3 py-4 gap-1 overflow-y-auto select-none"
+        style={{
+          borderColor: 'var(--border)',
+          backgroundColor: 'var(--bg)',
+        }}
+      >
+        <nav className="space-y-1" aria-label="Разделы галереи">
+          {primaryItems.map(renderLink)}
+        </nav>
 
-          {/* Owner-Only Section */}
-          {isOwner && (
-            <div className="pt-2 border-t space-y-0.5" style={{ borderColor: 'var(--border)' }}>
-              <a
-                href="/private"
-                onClick={(e) => handleNavClick(e, 'private')}
-                className="relative w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-[13px] transition-colors cursor-pointer"
-                style={
-                  section === 'private'
-                    ? {
-                        backgroundColor: 'var(--private-bg)',
-                        color: 'var(--private-text)',
-                        fontWeight: 500,
-                      }
-                    : { color: 'var(--text-secondary)' }
-                }
-                onMouseEnter={(e) => {
-                  if (section !== 'private') e.currentTarget.style.backgroundColor = 'var(--surface-2)';
-                }}
-                onMouseLeave={(e) => {
-                  if (section !== 'private') e.currentTarget.style.backgroundColor = 'transparent';
-                }}
-              >
-                {section === 'private' && (
-                  <span
-                    className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-4 rounded-r-full"
-                    style={{ backgroundColor: 'var(--private-border)' }}
-                  />
-                )}
-                <span className="flex items-center gap-2.5 pl-1">
-                  <Lock className="w-4 h-4 shrink-0" />
-                  <span>Приватные</span>
-                </span>
-                <span className="text-[11px] font-mono tabular-nums px-1.5" style={{ color: 'var(--muted)' }}>
-                  {counts.private ?? 0}
-                </span>
-              </a>
-
-              <a
-                href="/shares"
-                onClick={(e) => handleNavClick(e, 'shares')}
-                className="relative w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-[13px] transition-colors cursor-pointer"
-                style={
-                  section === 'shares'
-                    ? {
-                        backgroundColor: 'var(--accent-soft)',
-                        color: 'var(--text)',
-                        fontWeight: 500,
-                      }
-                    : { color: 'var(--text-secondary)' }
-                }
-                onMouseEnter={(e) => {
-                  if (section !== 'shares') e.currentTarget.style.backgroundColor = 'var(--surface-2)';
-                }}
-                onMouseLeave={(e) => {
-                  if (section !== 'shares') e.currentTarget.style.backgroundColor = 'transparent';
-                }}
-              >
-                {section === 'shares' && (
-                  <span
-                    className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-4 rounded-r-full"
-                    style={{ backgroundColor: 'var(--accent)' }}
-                  />
-                )}
-                <span className="flex items-center gap-2.5 pl-1">
-                  <Link2
-                    className="w-4 h-4 shrink-0"
-                    style={{ color: section === 'shares' ? 'var(--accent)' : 'var(--muted)' }}
-                  />
-                  <span>Ссылки</span>
-                </span>
-                <span
-                  className="text-[11px] font-mono tabular-nums px-1.5"
-                  style={{ color: section === 'shares' ? 'var(--accent)' : 'var(--muted)' }}
-                >
-                  {counts.shares ?? 0}
-                </span>
-              </a>
-            </div>
-          )}
-        </div>
+        {isOwner && ownerItems.length > 0 && (
+          <>
+            <div className="my-3 h-px ml-4 mr-1" style={{ backgroundColor: 'var(--border)' }} />
+            <nav className="space-y-1" aria-label="Разделы владельца">
+              {ownerItems.map(renderLink)}
+            </nav>
+          </>
+        )}
       </aside>
 
-      {/* Mobile Floating Glass Bottom Dock */}
+      {/* Mobile Bottom Nav */}
       <nav
-        className="md:hidden fixed bottom-3 inset-x-3 z-40 rounded-2xl border px-1 py-1.5 flex items-center justify-around backdrop-blur-xl shadow-2xl"
-        style={{ backgroundColor: 'var(--header-bg)', borderColor: 'var(--border-strong)' }}
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 h-14 border-t backdrop-blur-xl px-2 flex items-center justify-around"
+        style={{
+          backgroundColor: 'var(--surface)',
+          borderColor: 'var(--border)',
+        }}
         aria-label="Мобильная навигация галереи"
       >
         {[
-          { id: 'albums' as GallerySection, label: 'Альбомы', icon: FolderOpen },
-          { id: 'all' as GallerySection, label: 'Фото', icon: ImageIcon },
-          { id: 'search' as GallerySection, label: 'Поиск', icon: Search },
-          { id: 'map' as GallerySection, label: 'Карта', icon: MapPin },
+          { id: 'search' as GallerySection, label: 'поиск', icon: Search },
+          { id: 'all' as GallerySection, label: 'фото', icon: ImageIcon },
+          { id: 'albums' as GallerySection, label: 'альбомы', icon: FolderOpen },
+          { id: 'map' as GallerySection, label: 'карта', icon: MapPin },
           isOwner
-            ? { id: 'private' as GallerySection, label: 'Личное', icon: Lock }
-            : { id: 'favorites' as GallerySection, label: 'Лайки', icon: Heart },
+            ? { id: 'trash' as GallerySection, label: 'корзина', icon: Trash2 }
+            : { id: 'favorites' as GallerySection, label: 'избранное', icon: Heart },
         ].map((item) => {
           const Icon = item.icon;
           const active = section === item.id;
@@ -223,10 +172,9 @@ export function Sidebar({
               key={item.id}
               href={SECTION_PATHS[item.id]}
               onClick={(e) => handleNavClick(e, item.id)}
-              className="flex flex-col items-center gap-0.5 px-2.5 py-1.5 rounded-xl text-[10px] cursor-pointer transition-colors"
+              className="flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-xl text-[10px] cursor-pointer"
               style={{
                 color: active ? 'var(--accent)' : 'var(--muted)',
-                backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
                 fontWeight: active ? 600 : 400,
               }}
             >

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Check, Heart, ImageOff, MapPin } from 'lucide-react';
+import { Check, Heart, ImageOff, Lock } from 'lucide-react';
 import type { Photo } from '../../shared/types';
 
 export type GroupMode = 'day' | 'month' | 'flat';
@@ -26,11 +26,11 @@ interface LayoutRow {
   items: Array<{ photo: Photo; width: number; height: number }>;
 }
 
-const GAP = 4;
+const GAP = 6;
 
 function getPhotoAspect(photo: Photo): number {
   if (photo.width > 0 && photo.height > 0) {
-    return Math.min(3, Math.max(0.45, photo.width / photo.height));
+    return Math.min(2.8, Math.max(0.45, photo.width / photo.height));
   }
   return 4 / 3;
 }
@@ -39,7 +39,7 @@ function buildJustifiedRows(list: Photo[], containerWidth: number): LayoutRow[] 
   if (list.length === 0) return [];
   const safeWidth = Math.max(220, Math.floor(containerWidth));
   const isMobile = safeWidth < 520;
-  const targetHeight = isMobile ? 156 : safeWidth < 900 ? 205 : 250;
+  const targetHeight = isMobile ? 156 : safeWidth < 900 ? 198 : 230;
   const minComfortHeight = isMobile ? 105 : 135;
   const maxItemsPerRow = isMobile ? 3 : safeWidth < 900 ? 4 : 7;
 
@@ -53,8 +53,7 @@ function buildJustifiedRows(list: Photo[], containerWidth: number): LayoutRow[] 
     const exactHeight = available / sumAspect;
 
     if (justify) {
-      // Never clamp UP above exactHeight — guarantees row width <= safeWidth!
-      const height = Math.round(Math.min(targetHeight * 1.45, exactHeight));
+      const height = Math.round(Math.min(targetHeight * 1.4, exactHeight));
       const rawWidths = entries.map((e) => e.aspect * (available / sumAspect));
       const floored = rawWidths.map((w) => Math.max(1, Math.floor(w)));
       let rem = available - floored.reduce((acc, w) => acc + w, 0);
@@ -74,7 +73,6 @@ function buildJustifiedRows(list: Photo[], containerWidth: number): LayoutRow[] 
       const height = Math.round(Math.min(targetHeight, exactHeight));
       const widths = entries.map((e) => Math.max(1, Math.floor(e.aspect * height)));
       const used = widths.reduce((acc, w) => acc + w, 0);
-      // Guard against any rounding overflow on narrow screens
       if (used > available && widths.length > 0) {
         widths[widths.length - 1] = Math.max(1, widths[widths.length - 1] - (used - available));
       }
@@ -196,7 +194,6 @@ export function PhotoGrid({
       groups.map(([label, list]) => ({
         label,
         list,
-        count: list.length,
         rows: buildJustifiedRows(list, containerWidth),
       })),
     [groups, containerWidth]
@@ -246,55 +243,56 @@ export function PhotoGrid({
   const anySelected = selectionMode || selectedIds.size > 0;
 
   return (
-    <div ref={containerRef} className="space-y-6 w-full min-w-0 overflow-x-hidden">
-      {laidOutGroups.map(({ label, list, count, rows }) => {
+    <div ref={containerRef} className="space-y-7 w-full min-w-0 overflow-x-hidden">
+      {laidOutGroups.map(({ label, list, rows }) => {
         const allInGroupSelected = list.length > 0 && list.every((p) => selectedIds.has(p.id));
         const someInGroupSelected = !allInGroupSelected && list.some((p) => selectedIds.has(p.id));
+        const showCircle = allInGroupSelected || someInGroupSelected || anySelected;
 
         return (
-          <section key={label || 'all'} className="space-y-2.5 group/section">
+          <section key={label || 'all'} className="space-y-2.5">
             {label && (
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  {canSelect && onToggleSelectGroup && (
-                    <button
-                      type="button"
-                      onClick={() => onToggleSelectGroup(list)}
-                      aria-label={allInGroupSelected ? `Снять выделение за ${label}` : `Выбрать все за ${label}`}
-                      aria-pressed={allInGroupSelected}
-                      title={allInGroupSelected ? 'Снять выделение за день' : 'Выбрать все за день'}
-                      className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 transition-opacity cursor-pointer ${
-                        allInGroupSelected || someInGroupSelected || anySelected
-                          ? 'opacity-100'
-                          : 'opacity-45 hover:opacity-100 group-hover/section:opacity-100'
+              <div className="flex items-center select-none">
+                {canSelect && onToggleSelectGroup ? (
+                  <button
+                    type="button"
+                    onClick={() => onToggleSelectGroup(list)}
+                    aria-label={allInGroupSelected ? `Снять выделение за ${label}` : `Выбрать все за ${label}`}
+                    aria-pressed={allInGroupSelected}
+                    title={allInGroupSelected ? 'Снять выделение за эту дату' : 'Выбрать все фото за эту дату'}
+                    className="group/datebtn inline-flex items-center py-0.5 pr-3 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <span
+                      className={`inline-flex items-center justify-center rounded-full overflow-hidden shrink-0 transition-all duration-150 ${
+                        showCircle
+                          ? 'w-[18px] h-[18px] mr-2 opacity-100 scale-100 border-2'
+                          : 'w-0 h-[18px] mr-0 opacity-0 scale-75 border-0 group-hover/datebtn:w-[18px] group-hover/datebtn:mr-2 group-hover/datebtn:opacity-100 group-hover/datebtn:scale-100 group-hover/datebtn:border-2'
                       }`}
-                      style={
-                        allInGroupSelected
-                          ? {
-                              backgroundColor: 'var(--accent)',
-                              borderColor: 'var(--accent)',
-                              color: 'var(--accent-fg)',
-                            }
-                          : {
-                              backgroundColor: someInGroupSelected ? 'var(--accent-soft)' : 'transparent',
-                              borderColor: 'var(--border-strong)',
-                              color: 'var(--text)',
-                            }
-                      }
+                      style={{
+                        backgroundColor: allInGroupSelected ? 'var(--accent)' : 'transparent',
+                        borderColor:
+                          allInGroupSelected || someInGroupSelected ? 'var(--accent)' : 'var(--border-strong)',
+                        color: '#fff',
+                      }}
                     >
-                      {allInGroupSelected && <Check className="w-3 h-3 stroke-[2.5]" />}
+                      {allInGroupSelected && <Check className="w-3 h-3 stroke-[3]" />}
                       {someInGroupSelected && (
-                        <span className="w-2 h-0.5 rounded-full" style={{ backgroundColor: 'var(--text)' }} />
+                        <span className="w-2 h-0.5 rounded-full" style={{ backgroundColor: 'var(--accent)' }} />
                       )}
-                    </button>
-                  )}
-                  <h2 className="text-xs font-medium tracking-wide" style={{ color: 'var(--text-secondary)' }}>
+                    </span>
+
+                    <h2
+                      className="text-[14px] font-semibold tracking-tight transition-colors group-hover/datebtn:text-[var(--accent)]"
+                      style={{ color: allInGroupSelected ? 'var(--accent)' : 'var(--text)' }}
+                    >
+                      {label}
+                    </h2>
+                  </button>
+                ) : (
+                  <h2 className="text-[14px] font-semibold tracking-tight py-0.5" style={{ color: 'var(--text)' }}>
                     {label}
                   </h2>
-                </div>
-                <span className="text-xs font-mono tabular-nums" style={{ color: 'var(--muted)' }}>
-                  {count}
-                </span>
+                )}
               </div>
             )}
 
@@ -302,27 +300,29 @@ export function PhotoGrid({
               {rows.map((row, rowIdx) => (
                 <div key={rowIdx} className="flex items-stretch" style={{ gap: `${GAP}px` }}>
                   {row.items.map(({ photo, width, height }) => {
-                    const exifBits = [photo.focalLength, photo.aperture, photo.iso ? `ISO ${photo.iso}` : null].filter(
-                      Boolean
-                    );
+                    const exifBits = [
+                      photo.focalLength,
+                      photo.aperture,
+                      photo.shutterSpeed,
+                      photo.iso ? `ISO ${photo.iso}` : null,
+                    ].filter(Boolean);
                     const isSelected = selectedIds.has(photo.id);
 
                     return (
                       <article
                         key={photo.id}
-                        className={`group relative rounded-xl overflow-hidden transition-all duration-200 cursor-pointer shrink-0 ${
-                          photo.isPrivate ? 'border-2' : 'border'
+                        className={`group/tile relative rounded-[6px] overflow-hidden select-none cursor-pointer shrink-0 transition-all duration-150 ${
+                          isSelected ? 'p-[7px]' : 'p-0'
                         }`}
                         style={{
                           width: `${width}px`,
                           height: `${height}px`,
-                          backgroundColor: 'var(--surface)',
-                          borderColor: isSelected
-                            ? 'var(--accent)'
+                          backgroundColor: isSelected ? 'var(--accent-soft)' : 'var(--surface-2)',
+                          boxShadow: isSelected
+                            ? 'inset 0 0 0 2px var(--accent)'
                             : photo.isPrivate
-                              ? 'var(--private-border)'
-                              : 'var(--border)',
-                          boxShadow: isSelected ? '0 0 0 2px var(--accent-soft)' : undefined,
+                              ? 'inset 0 0 0 1.5px var(--private-border)'
+                              : undefined,
                         }}
                         onClick={(e) => {
                           if (canSelect && (anySelected || e.shiftKey || e.ctrlKey || e.metaKey)) {
@@ -338,43 +338,57 @@ export function PhotoGrid({
                           alt={photo.title}
                           loading="lazy"
                           decoding="async"
-                          className={`w-full h-full object-cover block transition-transform duration-300 ${
-                            isSelected ? 'scale-[0.96] rounded-lg' : 'group-hover:scale-[1.02]'
+                          className={`w-full h-full object-cover block transition-all duration-150 ${
+                            isSelected ? 'rounded-[4px]' : 'group-hover/tile:brightness-[1.04]'
                           }`}
                         />
 
-                        {/* Top overlay controls */}
-                        <div className="absolute top-2 left-2 right-2 flex items-center justify-between pointer-events-none">
-                          {canSelect ? (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onToggleSelect(photo, e.shiftKey);
-                              }}
-                              aria-label={isSelected ? 'Снять выделение' : 'Выбрать фото'}
-                              aria-pressed={isSelected}
-                              className={`pointer-events-auto w-6 h-6 rounded-full border flex items-center justify-center transition-opacity cursor-pointer ${
-                                isSelected || anySelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                              }`}
-                              style={
-                                isSelected
-                                  ? {
-                                      backgroundColor: 'var(--accent)',
-                                      borderColor: 'var(--accent)',
-                                      color: 'var(--accent-fg)',
-                                    }
-                                  : {
-                                      backgroundColor: 'rgba(11, 15, 23, 0.72)',
-                                      borderColor: 'rgba(255, 255, 255, 0.55)',
-                                      color: '#ffffff',
-                                    }
-                              }
-                            >
-                              {isSelected && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
-                            </button>
-                          ) : (
-                            <span />
+                        {/* Top subtle scrim on hover / selection */}
+                        <div
+                          className={`pointer-events-none absolute inset-x-0 top-0 h-12 bg-gradient-to-b from-black/45 to-transparent transition-opacity duration-150 ${
+                            isSelected || anySelected
+                              ? 'opacity-100'
+                              : 'opacity-0 group-hover/tile:opacity-100'
+                          }`}
+                        />
+
+                        {/* Top-left selection circle */}
+                        {canSelect && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleSelect(photo, e.shiftKey);
+                            }}
+                            aria-label={isSelected ? 'Снять выделение' : 'Выбрать фото'}
+                            aria-pressed={isSelected}
+                            className={`absolute top-2.5 left-2.5 w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all duration-150 cursor-pointer ${
+                              isSelected || anySelected
+                                ? 'opacity-100 scale-100'
+                                : 'opacity-0 scale-90 group-hover/tile:opacity-100 group-hover/tile:scale-100'
+                            }`}
+                            style={
+                              isSelected
+                                ? {
+                                    backgroundColor: 'var(--accent)',
+                                    borderColor: 'var(--accent)',
+                                    color: '#fff',
+                                  }
+                                : {
+                                    backgroundColor: 'rgba(0, 0, 0, 0.28)',
+                                    borderColor: 'rgba(255, 255, 255, 0.88)',
+                                    color: '#ffffff',
+                                  }
+                            }
+                          >
+                            {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                          </button>
+                        )}
+
+                        {/* Top-right indicators: private lock + clean larger heart (no circle) */}
+                        <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
+                          {photo.isPrivate && (
+                            <Lock className="w-4 h-4 text-white/90 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]" />
                           )}
 
                           {isOwner ? (
@@ -384,56 +398,32 @@ export function PhotoGrid({
                                 e.stopPropagation();
                                 onToggleFavorite(photo);
                               }}
-                              title={photo.isFavorite ? 'Убрать лайк' : 'Лайк'}
-                              className={`pointer-events-auto w-7 h-7 rounded-full flex items-center justify-center transition-all cursor-pointer ${
-                                photo.isFavorite ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                              title={photo.isFavorite ? 'Убрать из избранного' : 'В избранное'}
+                              aria-label="Избранное"
+                              className={`flex items-center justify-center transition-all duration-150 cursor-pointer hover:scale-110 ${
+                                photo.isFavorite
+                                  ? 'opacity-100 text-rose-500'
+                                  : 'opacity-0 group-hover/tile:opacity-100 text-white/95 hover:text-rose-400'
                               }`}
-                              style={{
-                                backgroundColor: 'rgba(12, 12, 14, 0.72)',
-                                color: photo.isFavorite ? '#f43f5e' : '#d4d4d8',
-                              }}
                             >
-                              <Heart className="w-3.5 h-3.5" fill={photo.isFavorite ? 'currentColor' : 'none'} />
+                              <Heart
+                                className="w-5 h-5 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
+                                fill={photo.isFavorite ? 'currentColor' : 'none'}
+                              />
                             </button>
                           ) : photo.isFavorite ? (
-                            <span
-                              className="w-6 h-6 rounded-full flex items-center justify-center"
-                              style={{ backgroundColor: 'rgba(12, 12, 14, 0.68)', color: '#f43f5e' }}
-                            >
-                              <Heart className="w-3 h-3" fill="currentColor" />
-                            </span>
+                            <Heart
+                              className="w-5 h-5 text-rose-500 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
+                              fill="currentColor"
+                            />
                           ) : null}
                         </div>
 
-                        {/* Bottom gradient metadata */}
-                        <div
-                          className={`absolute inset-x-0 bottom-0 px-2.5 py-2 bg-gradient-to-t from-black/85 via-black/45 to-transparent transition-opacity duration-200 ${
-                            showExifOverlay ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                          }`}
-                        >
-                          <div className="flex items-end justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="text-xs font-medium text-white truncate">{photo.title}</div>
-                              {(photo.place || photo.albumName) && (
-                                <div className="flex items-center gap-1.5 text-[11px] text-zinc-300 truncate mt-0.5">
-                                  {photo.place && (
-                                    <span className="inline-flex items-center gap-0.5 truncate">
-                                      <MapPin className="w-2.5 h-2.5 shrink-0" />
-                                      {photo.place}
-                                    </span>
-                                  )}
-                                  {photo.place && photo.albumName && <span className="opacity-50">/</span>}
-                                  {photo.albumName && <span className="truncate">{photo.albumName}</span>}
-                                </div>
-                              )}
-                            </div>
-                            {exifBits.length > 0 && (
-                              <div className="text-[10px] font-mono text-zinc-300 shrink-0 text-right">
-                                {exifBits.slice(0, 2).join(' · ')}
-                              </div>
-                            )}
+                        {showExifOverlay && (exifBits.length > 0 || photo.camera) && (
+                          <div className="pointer-events-none absolute inset-x-0 bottom-0 px-2 py-1.5 bg-gradient-to-t from-black/75 via-black/35 to-transparent text-[10px] font-mono text-white/90 truncate">
+                            {exifBits.join(' · ') || photo.camera}
                           </div>
-                        </div>
+                        )}
                       </article>
                     );
                   })}

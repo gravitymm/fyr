@@ -424,9 +424,9 @@ export function Lightbox({
   async function handleDelete() {
     if (!photo) return;
     const ok = await confirm({
-      title: `Удалить «${photo.title}»?`,
-      description: 'Фотография будет удалена без возможности восстановления.',
-      confirmLabel: 'Удалить',
+      title: `Переместить «${photo.title}» в корзину?`,
+      description: 'Фотография будет храниться в корзине 30 дней, после чего удалится автоматически.',
+      confirmLabel: 'В корзину',
     });
     if (!ok) return;
     const nextTarget = hasNext ? photos[index + 1].id : hasPrev ? photos[index - 1].id : null;
@@ -461,7 +461,7 @@ export function Lightbox({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#080b11] flex text-zinc-100 overflow-hidden"
+      className="fixed inset-0 z-50 bg-black flex text-zinc-100 overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label={photo.title}
@@ -480,12 +480,17 @@ export function Lightbox({
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Назад</span>
             </button>
-            {index >= 0 && (
-              <span className="hidden sm:inline text-xs font-mono text-zinc-300 tabular-nums px-2 py-0.5 rounded-full bg-black/45 backdrop-blur-sm shrink-0">
-                {index + 1} / {photos.length}
-              </span>
-            )}
             <span className="text-sm font-medium text-white truncate drop-shadow">{photo.title}</span>
+            {isZoomed && (
+              <button
+                type="button"
+                onClick={resetZoom}
+                title="Сбросить масштаб"
+                className="px-2 py-0.5 rounded-full bg-white/15 hover:bg-white/25 text-[11px] font-mono text-white cursor-pointer shrink-0 transition-colors"
+              >
+                {Math.round(scale * 100)}%
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5 pointer-events-auto shrink-0">

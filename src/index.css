@@ -1,46 +1,64 @@
 @import "tailwindcss";
 @import "leaflet/dist/leaflet.css";
 
-/* Светлая тема: бело-голубая гамма */
+/* Светлая тема */
 :root {
-  --bg: #f6faff;
+  --bg: #f6f7f9;
   --surface: #ffffff;
-  --surface-2: #edf5fc;
-  --surface-hover: #e1effb;
-  --border: #d8e6f3;
-  --border-strong: #b8d3ec;
-  --text: #0b1623;
-  --text-secondary: #41556b;
-  --muted: #6c8299;
-  --accent: #0284c7;
+  --surface-2: #eef0f4;
+  --surface-hover: #e5e8ef;
+  --border: rgba(15, 23, 42, 0.08);
+  --border-strong: rgba(15, 23, 42, 0.16);
+  --text: #111318;
+  --text-2: #3d4352;
+  --text-secondary: #3d4352;
+  --muted: #6e7585;
+  --accent: #3868e8;
   --accent-fg: #ffffff;
-  --accent-soft: rgba(14, 165, 233, 0.12);
-  --accent-border: rgba(14, 165, 233, 0.36);
-  --private-bg: rgba(225, 29, 72, 0.08);
-  --private-border: rgba(225, 29, 72, 0.5);
+  --accent-soft: rgba(56, 104, 232, 0.1);
+  --accent-border: rgba(56, 104, 232, 0.35);
+  --danger: #dc3545;
+  --danger-soft: rgba(220, 53, 69, 0.1);
+  --private-bg: rgba(220, 53, 69, 0.09);
+  --private-border: rgba(220, 53, 69, 0.45);
   --private-text: #be123c;
-  --header-bg: rgba(255, 255, 255, 0.86);
+  --nav-pill: rgba(15, 23, 42, 0.07);
+  --nav-pill-border: rgba(15, 23, 42, 0.14);
+  --header-bg: rgba(246, 247, 249, 0.9);
 }
 
-/* Тёмная тема: чёрно-голубая гамма */
+/* Тёмная тема */
 .dark {
-  --bg: #070a0f;
-  --surface: #0d121a;
-  --surface-2: #141c27;
-  --surface-hover: #1b2636;
-  --border: #192332;
-  --border-strong: #27374d;
-  --text: #f0f6fc;
-  --text-secondary: #98aec6;
-  --muted: #61768e;
-  --accent: #38bdf8;
-  --accent-fg: #04131e;
-  --accent-soft: rgba(56, 189, 248, 0.14);
-  --accent-border: rgba(56, 189, 248, 0.38);
-  --private-bg: rgba(244, 63, 94, 0.12);
-  --private-border: rgba(244, 63, 94, 0.52);
+  --bg: #0c0d10;
+  --surface: #14161b;
+  --surface-2: #1b1e25;
+  --surface-hover: #222630;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text: #f3f4f6;
+  --text-2: #c5cad4;
+  --text-secondary: #c5cad4;
+  --muted: #7f8694;
+  --accent: #5e8eff;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(94, 142, 255, 0.14);
+  --accent-border: rgba(94, 142, 255, 0.42);
+  --danger: #f45c6c;
+  --danger-soft: rgba(244, 92, 108, 0.14);
+  --private-bg: rgba(244, 92, 108, 0.14);
+  --private-border: rgba(244, 92, 108, 0.48);
   --private-text: #fda4af;
-  --header-bg: rgba(7, 10, 15, 0.84);
+  --nav-pill: rgba(255, 255, 255, 0.09);
+  --nav-pill-border: rgba(255, 255, 255, 0.15);
+  --header-bg: rgba(12, 13, 16, 0.88);
+}
+
+/* Мгновенное синхронное переключение темы без рассинхрона transition */
+html.theme-switching,
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
 }
 
 html,
@@ -58,15 +76,26 @@ body {
 
 /* Custom subtle scrollbars */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
+  background: rgba(127, 134, 148, 0.25);
   border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(127, 134, 148, 0.45);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 /* Leaflet polish — detailed 2GIS street map tiles with crisp dark-mode filter */
@@ -80,17 +109,17 @@ body {
 }
 
 .dark .leaflet-control-zoom a {
-  background-color: #111722 !important;
-  color: #edf2f8 !important;
-  border-color: #243045 !important;
+  background-color: #14161b !important;
+  color: #f3f4f6 !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
 }
 
 .dark .leaflet-control-zoom a:hover {
-  background-color: #1a2334 !important;
+  background-color: #1b1e25 !important;
 }
 
 .leaflet-control-attribution {
-  background: rgba(11, 15, 23, 0.72) !important;
+  background: rgba(12, 13, 16, 0.72) !important;
   color: #8292ab !important;
   font-size: 10px !important;
   border-top-left-radius: 8px;
@@ -116,6 +145,7 @@ body {
   }
 }
 
-.animate-fade-in {
+.animate-fade-in,
+.animate-fade {
   animation: fadeIn 180ms cubic-bezier(0.2, 0, 0, 1);
 }
