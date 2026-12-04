@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Check, Heart, ImageOff, Lock } from 'lucide-react';
 import type { Photo } from '../../shared/types';
 
@@ -141,6 +141,161 @@ function formatGroupLabel(iso: string | null, mode: GroupMode): string {
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
+interface PhotoTileProps {
+  photo: Photo;
+  width: number;
+  height: number;
+  isSelected: boolean;
+  isOwner: boolean;
+  canSelect: boolean;
+  showExifOverlay: boolean;
+  anySelectedRef: React.MutableRefObject<boolean>;
+  onOpenPhoto: (photo: Photo) => void;
+  onToggleSelect: (photo: Photo, shiftKey: boolean) => void;
+  onToggleFavorite: (photo: Photo) => void;
+}
+
+const PhotoTile = memo(function PhotoTile({
+  photo,
+  width,
+  height,
+  isSelected,
+  isOwner,
+  canSelect,
+  showExifOverlay,
+  anySelectedRef,
+  onOpenPhoto,
+  onToggleSelect,
+  onToggleFavorite,
+}: PhotoTileProps) {
+  const exifText = showExifOverlay
+    ? [
+        photo.focalLength,
+        photo.aperture,
+        photo.shutterSpeed,
+        photo.iso ? `ISO ${photo.iso}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ') || photo.camera || ''
+    : '';
+
+  return (
+    <article
+      className={`fyr-photo-tile group/tile relative rounded-[6px] overflow-hidden select-none cursor-pointer shrink-0 ${
+        isSelected ? 'p-[7px]' : 'p-0'
+      }`}
+      style={{
+        width: `${width}px`,
+        height: `${height}px`,
+        backgroundColor: isSelected ? 'var(--accent-soft)' : 'var(--surface-2)',
+        boxShadow: isSelected
+          ? 'inset 0 0 0 2px var(--accent)'
+          : photo.isPrivate
+            ? 'inset 0 0 0 1.5px var(--private-border)'
+            : undefined,
+      }}
+      onClick={(e) => {
+        if (canSelect && (anySelectedRef.current || e.shiftKey || e.ctrlKey || e.metaKey)) {
+          e.preventDefault();
+          onToggleSelect(photo, e.shiftKey);
+        } else {
+          onOpenPhoto(photo);
+        }
+      }}
+    >
+      <img
+        src={photo.thumbUrl}
+        alt={photo.title}
+        loading="lazy"
+        decoding="async"
+        className={`w-full h-full object-cover block ${
+          isSelected ? 'rounded-[4px]' : 'group-hover/tile:brightness-[1.04]'
+        }`}
+      />
+
+      {/* Top subtle scrim on hover / selection (CSS-driven via .fyr-selecting so 0 sibling re-renders!) */}
+      <div
+        className={`fyr-sel-scrim pointer-events-none absolute inset-x-0 top-0 h-12 bg-gradient-to-b from-black/45 to-transparent transition-opacity duration-100 ${
+          isSelected ? 'opacity-100' : 'opacity-0 group-hover/tile:opacity-100'
+        }`}
+      />
+
+      {/* Top-left selection circle */}
+      {canSelect && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleSelect(photo, e.shiftKey);
+          }}
+          aria-label={isSelected ? 'Снять выделение' : 'Выбрать фото'}
+          aria-pressed={isSelected}
+          className={`fyr-sel-circle absolute top-2.5 left-2.5 w-6 h-6 rounded-full border-2 flex items-center justify-center transition-opacity duration-100 cursor-pointer ${
+            isSelected
+              ? 'opacity-100 scale-100'
+              : 'opacity-0 scale-90 group-hover/tile:opacity-100 group-hover/tile:scale-100'
+          }`}
+          style={
+            isSelected
+              ? {
+                  backgroundColor: 'var(--accent)',
+                  borderColor: 'var(--accent)',
+                  color: '#fff',
+                }
+              : {
+                  backgroundColor: 'rgba(0, 0, 0, 0.28)',
+                  borderColor: 'rgba(255, 255, 255, 0.88)',
+                  color: '#ffffff',
+                }
+          }
+        >
+          {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+        </button>
+      )}
+
+      {/* Top-right indicators: private lock + clean larger heart (no circle) */}
+      <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
+        {photo.isPrivate && (
+          <Lock className="w-4 h-4 text-white/90 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]" />
+        )}
+
+        {isOwner ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleFavorite(photo);
+            }}
+            title={photo.isFavorite ? 'Убрать из избранного' : 'В избранное'}
+            aria-label="Избранное"
+            className={`flex items-center justify-center transition-opacity duration-100 cursor-pointer hover:scale-110 ${
+              photo.isFavorite
+                ? 'opacity-100 text-rose-500'
+                : 'opacity-0 group-hover/tile:opacity-100 text-white/95 hover:text-rose-400'
+            }`}
+          >
+            <Heart
+              className="w-5 h-5 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
+              fill={photo.isFavorite ? 'currentColor' : 'none'}
+            />
+          </button>
+        ) : photo.isFavorite ? (
+          <Heart
+            className="w-5 h-5 text-rose-500 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
+            fill="currentColor"
+          />
+        ) : null}
+      </div>
+
+      {exifText && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 px-2 py-1.5 bg-gradient-to-t from-black/75 via-black/35 to-transparent text-[10px] font-mono text-white/90 truncate">
+          {exifText}
+        </div>
+      )}
+    </article>
+  );
+});
+
 export function PhotoGrid({
   photos,
   loading,
@@ -161,6 +316,10 @@ export function PhotoGrid({
   const [containerWidth, setContainerWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? Math.max(220, window.innerWidth - 32) : 1120
   );
+
+  const anySelected = selectionMode || selectedIds.size > 0;
+  const anySelectedRef = useRef(anySelected);
+  anySelectedRef.current = anySelected;
 
   useLayoutEffect(() => {
     const el = containerRef.current;
@@ -240,10 +399,11 @@ export function PhotoGrid({
     );
   }
 
-  const anySelected = selectionMode || selectedIds.size > 0;
-
   return (
-    <div ref={containerRef} className="space-y-7 w-full min-w-0 overflow-x-hidden">
+    <div
+      ref={containerRef}
+      className={`space-y-7 w-full min-w-0 overflow-x-hidden ${anySelected ? 'fyr-selecting' : ''}`}
+    >
       {laidOutGroups.map(({ label, list, rows }) => {
         const allInGroupSelected = list.length > 0 && list.every((p) => selectedIds.has(p.id));
         const someInGroupSelected = !allInGroupSelected && list.some((p) => selectedIds.has(p.id));
@@ -298,135 +458,27 @@ export function PhotoGrid({
 
             <div className="flex flex-col" style={{ gap: `${GAP}px` }}>
               {rows.map((row, rowIdx) => (
-                <div key={rowIdx} className="flex items-stretch" style={{ gap: `${GAP}px` }}>
-                  {row.items.map(({ photo, width, height }) => {
-                    const exifBits = [
-                      photo.focalLength,
-                      photo.aperture,
-                      photo.shutterSpeed,
-                      photo.iso ? `ISO ${photo.iso}` : null,
-                    ].filter(Boolean);
-                    const isSelected = selectedIds.has(photo.id);
-
-                    return (
-                      <article
-                        key={photo.id}
-                        className={`group/tile relative rounded-[6px] overflow-hidden select-none cursor-pointer shrink-0 transition-all duration-150 ${
-                          isSelected ? 'p-[7px]' : 'p-0'
-                        }`}
-                        style={{
-                          width: `${width}px`,
-                          height: `${height}px`,
-                          backgroundColor: isSelected ? 'var(--accent-soft)' : 'var(--surface-2)',
-                          boxShadow: isSelected
-                            ? 'inset 0 0 0 2px var(--accent)'
-                            : photo.isPrivate
-                              ? 'inset 0 0 0 1.5px var(--private-border)'
-                              : undefined,
-                        }}
-                        onClick={(e) => {
-                          if (canSelect && (anySelected || e.shiftKey || e.ctrlKey || e.metaKey)) {
-                            e.preventDefault();
-                            onToggleSelect(photo, e.shiftKey);
-                          } else {
-                            onOpenPhoto(photo);
-                          }
-                        }}
-                      >
-                        <img
-                          src={photo.thumbUrl}
-                          alt={photo.title}
-                          loading="lazy"
-                          decoding="async"
-                          className={`w-full h-full object-cover block transition-all duration-150 ${
-                            isSelected ? 'rounded-[4px]' : 'group-hover/tile:brightness-[1.04]'
-                          }`}
-                        />
-
-                        {/* Top subtle scrim on hover / selection */}
-                        <div
-                          className={`pointer-events-none absolute inset-x-0 top-0 h-12 bg-gradient-to-b from-black/45 to-transparent transition-opacity duration-150 ${
-                            isSelected || anySelected
-                              ? 'opacity-100'
-                              : 'opacity-0 group-hover/tile:opacity-100'
-                          }`}
-                        />
-
-                        {/* Top-left selection circle */}
-                        {canSelect && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onToggleSelect(photo, e.shiftKey);
-                            }}
-                            aria-label={isSelected ? 'Снять выделение' : 'Выбрать фото'}
-                            aria-pressed={isSelected}
-                            className={`absolute top-2.5 left-2.5 w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all duration-150 cursor-pointer ${
-                              isSelected || anySelected
-                                ? 'opacity-100 scale-100'
-                                : 'opacity-0 scale-90 group-hover/tile:opacity-100 group-hover/tile:scale-100'
-                            }`}
-                            style={
-                              isSelected
-                                ? {
-                                    backgroundColor: 'var(--accent)',
-                                    borderColor: 'var(--accent)',
-                                    color: '#fff',
-                                  }
-                                : {
-                                    backgroundColor: 'rgba(0, 0, 0, 0.28)',
-                                    borderColor: 'rgba(255, 255, 255, 0.88)',
-                                    color: '#ffffff',
-                                  }
-                            }
-                          >
-                            {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                          </button>
-                        )}
-
-                        {/* Top-right indicators: private lock + clean larger heart (no circle) */}
-                        <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
-                          {photo.isPrivate && (
-                            <Lock className="w-4 h-4 text-white/90 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]" />
-                          )}
-
-                          {isOwner ? (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onToggleFavorite(photo);
-                              }}
-                              title={photo.isFavorite ? 'Убрать из избранного' : 'В избранное'}
-                              aria-label="Избранное"
-                              className={`flex items-center justify-center transition-all duration-150 cursor-pointer hover:scale-110 ${
-                                photo.isFavorite
-                                  ? 'opacity-100 text-rose-500'
-                                  : 'opacity-0 group-hover/tile:opacity-100 text-white/95 hover:text-rose-400'
-                              }`}
-                            >
-                              <Heart
-                                className="w-5 h-5 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
-                                fill={photo.isFavorite ? 'currentColor' : 'none'}
-                              />
-                            </button>
-                          ) : photo.isFavorite ? (
-                            <Heart
-                              className="w-5 h-5 text-rose-500 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
-                              fill="currentColor"
-                            />
-                          ) : null}
-                        </div>
-
-                        {showExifOverlay && (exifBits.length > 0 || photo.camera) && (
-                          <div className="pointer-events-none absolute inset-x-0 bottom-0 px-2 py-1.5 bg-gradient-to-t from-black/75 via-black/35 to-transparent text-[10px] font-mono text-white/90 truncate">
-                            {exifBits.join(' · ') || photo.camera}
-                          </div>
-                        )}
-                      </article>
-                    );
-                  })}
+                <div
+                  key={rowIdx}
+                  className="fyr-photo-row flex items-stretch"
+                  style={{ gap: `${GAP}px`, containIntrinsicSize: `auto ${row.height}px` }}
+                >
+                  {row.items.map(({ photo, width, height }) => (
+                    <PhotoTile
+                      key={photo.id}
+                      photo={photo}
+                      width={width}
+                      height={height}
+                      isSelected={selectedIds.has(photo.id)}
+                      isOwner={isOwner}
+                      canSelect={canSelect}
+                      showExifOverlay={showExifOverlay}
+                      anySelectedRef={anySelectedRef}
+                      onOpenPhoto={onOpenPhoto}
+                      onToggleSelect={onToggleSelect}
+                      onToggleFavorite={onToggleFavorite}
+                    />
+                  ))}
                 </div>
               ))}
             </div>

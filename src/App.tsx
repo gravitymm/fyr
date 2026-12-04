@@ -585,9 +585,12 @@ export default function App() {
     navigate(sectionToPath(next));
   }
 
-  function handleOpenPhoto(photo: Photo) {
-    navigate(`/photo/${photo.id}`);
-  }
+  const handleOpenPhoto = useCallback(
+    (photo: Photo) => {
+      navigate(`/photo/${photo.id}`);
+    },
+    [navigate]
+  );
 
   function handleCloseLightbox() {
     navigate(returnPathRef.current || '/');
@@ -599,16 +602,20 @@ export default function App() {
     return photos;
   }, [route.shareColToken, sharedCollection, effectiveSection, searchActivePhotos, photos]);
 
-  function handleToggleSelect(photo: Photo, shiftKey: boolean) {
+  const activePhotoListRef = useRef<Photo[]>(activePhotoList);
+  activePhotoListRef.current = activePhotoList;
+
+  const handleToggleSelect = useCallback((photo: Photo, shiftKey: boolean) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (shiftKey && lastSelectedIdRef.current) {
-        const idxA = activePhotoList.findIndex((p) => p.id === lastSelectedIdRef.current);
-        const idxB = activePhotoList.findIndex((p) => p.id === photo.id);
+        const list = activePhotoListRef.current;
+        const idxA = list.findIndex((p) => p.id === lastSelectedIdRef.current);
+        const idxB = list.findIndex((p) => p.id === photo.id);
         if (idxA >= 0 && idxB >= 0) {
           const [start, end] = idxA < idxB ? [idxA, idxB] : [idxB, idxA];
           for (let i = start; i <= end; i++) {
-            next.add(activePhotoList[i].id);
+            next.add(list[i].id);
           }
           return next;
         }
@@ -618,9 +625,9 @@ export default function App() {
       return next;
     });
     lastSelectedIdRef.current = photo.id;
-  }
+  }, []);
 
-  function handleToggleSelectGroup(groupPhotos: Photo[]) {
+  const handleToggleSelectGroup = useCallback((groupPhotos: Photo[]) => {
     if (groupPhotos.length === 0) return;
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -632,7 +639,7 @@ export default function App() {
       }
       return next;
     });
-  }
+  }, []);
 
   const selectedPhotos = useMemo(
     () => activePhotoList.filter((p) => selectedIds.has(p.id)),
@@ -805,22 +812,32 @@ export default function App() {
     pushToast('Вы вышли из режима владельца');
   }
 
-  async function handleToggleFavorite(photo: Photo) {
-    if (!auth.isOwner) return;
-    try {
-      const updated = await api.updatePhoto(photo.id, { isFavorite: !photo.isFavorite });
-      setPhotos((prev) => {
-        const mapped = prev.map((p) => (p.id === updated.id ? updated : p));
-        if (route.section === 'favorites' && !updated.isFavorite) {
-          return mapped.filter((p) => p.id !== updated.id);
-        }
-        return mapped;
-      });
-      void loadCountsAndAlbums();
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Ошибка обновления', 'error');
-    }
-  }
+  const handleToggleFavorite = useCallback(
+    async (photo: Photo) => {
+      if (!auth.isOwner) return;
+      try {
+        const updated = await api.updatePhoto(photo.id, { isFavorite: !photo.isFavorite });
+        setPhotos((prev) => {
+          const mapped = prev.map((p) => (p.id === updated.id ? updated : p));
+          if (route.section === 'favorites' && !updated.isFavorite) {
+            return mapped.filter((p) => p.id !== updated.id);
+          }
+          return mapped;
+        });
+        void loadCountsAndAlbums();
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Ошибка обновления', 'error');
+      }
+    },
+    [auth.isOwner, route.section, loadCountsAndAlbums, pushToast]
+  );
+
+  const handleToggleFavoriteVoid = useCallback(
+    (photo: Photo) => {
+      void handleToggleFavorite(photo);
+    },
+    [handleToggleFavorite]
+  );
 
   async function handleUpdatePhoto(
     id: string,
@@ -1958,7 +1975,7 @@ export default function App() {
                 onOpenPhoto={handleOpenPhoto}
                 onToggleSelect={handleToggleSelect}
                 onToggleSelectGroup={handleToggleSelectGroup}
-                onToggleFavorite={(p) => void handleToggleFavorite(p)}
+                onToggleFavorite={handleToggleFavoriteVoid}
                 onToast={pushToast}
               />
             ) : effectiveSection === 'albums' && !route.albumId ? (
@@ -2057,7 +2074,7 @@ export default function App() {
                   onOpenPhoto={handleOpenPhoto}
                   onToggleSelect={handleToggleSelect}
                   onToggleSelectGroup={handleToggleSelectGroup}
-                  onToggleFavorite={(p) => void handleToggleFavorite(p)}
+                  onToggleFavorite={handleToggleFavoriteVoid}
                   emptyTitle={
                     route.section === 'favorites'
                       ? 'В избранном пока пусто'

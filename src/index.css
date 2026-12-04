@@ -80,6 +80,21 @@ body {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+/* Instant zero-re-render selection UI visibility for PhotoGrid */
+.fyr-selecting .fyr-sel-scrim {
+  opacity: 1 !important;
+}
+.fyr-selecting .fyr-sel-circle {
+  opacity: 1 !important;
+  transform: scale(1) !important;
+}
+.fyr-photo-tile {
+  contain: strict;
+}
+.fyr-photo-row {
+  content-visibility: auto;
+}
+
 /* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 8px;
