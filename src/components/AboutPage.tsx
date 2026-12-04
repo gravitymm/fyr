@@ -902,7 +902,9 @@ export function AboutPage({
                     : 'p-0 min-h-[260px]'
                   : isCompactH
                     ? 'p-3.5'
-                    : 'p-5'
+                    : tile.type === 'gear' && isDesktop && (tile.h <= 2 || tile.w <= 3)
+                      ? 'p-4'
+                      : 'p-5'
               } ${isBeingMoved ? 'opacity-35' : ''}`}
               style={{
                 ...toneStyle,
@@ -1583,15 +1585,17 @@ function TileContent({
     );
   }
 
-  // 3. GEAR / LIST (top-aligned + compact truncation when shrunk!)
+  // 3. GEAR / LIST (top-aligned + fits 4 items cleanly in 2x3 / 3x2 + compact truncation!)
   if (tile.type === 'gear') {
     const allItems = tile.items || [];
-    const maxItems = compact ? 1 : tile.h === 2 ? 3 : allItems.length;
+    const denseGear = isDesktop && (tile.h === 2 || tile.w <= 3);
+    const veryNarrow = isDesktop && tile.w <= 2;
+    const maxItems = compact ? 1 : tile.h === 2 ? 4 : allItems.length;
     const shownItems = editing ? allItems : allItems.slice(0, maxItems);
     const hiddenCount = !editing ? Math.max(0, allItems.length - shownItems.length) : 0;
 
     return (
-      <div className="space-y-2 w-full">
+      <div className={`${denseGear ? 'space-y-1.5' : 'space-y-2'} w-full`}>
         {editing ? (
           <input
             type="text"
@@ -1615,7 +1619,9 @@ function TileContent({
           {shownItems.map((it, i) => (
             <div
               key={it.id}
-              className={`${compact ? 'py-1' : 'py-2'} first:pt-0 last:pb-0 flex items-center justify-between gap-2.5`}
+              className={`${
+                compact ? 'py-1' : denseGear ? 'py-1.5' : 'py-2'
+              } first:pt-0 last:pb-0 flex items-center justify-between gap-2`}
               style={{ borderColor: 'var(--border)' }}
             >
               {editing ? (
@@ -1669,17 +1675,35 @@ function TileContent({
                 </div>
               ) : (
                 <>
-                  <div className="min-w-0">
-                    <div className={`${compact ? 'text-xs' : 'text-[13px]'} font-medium truncate`}>{it.label}</div>
+                  <div className="min-w-0 flex-1">
+                    <div
+                      className={`${
+                        compact ? 'text-xs' : denseGear ? 'text-[12.5px] leading-tight' : 'text-[13px]'
+                      } font-medium truncate`}
+                    >
+                      {it.label}
+                    </div>
                     {!compact && it.sub && (
-                      <div className="text-xs truncate mt-0.5" style={{ color: mutedColor }}>
+                      <div
+                        className={`${
+                          denseGear ? 'text-[11px] leading-tight mt-0.5' : 'text-xs mt-0.5'
+                        } truncate`}
+                        style={{ color: mutedColor }}
+                      >
                         {it.sub}
                       </div>
                     )}
                   </div>
-                  <span className="text-[11px] font-mono shrink-0" style={{ color: mutedColor }}>
-                    {it.value}
-                  </span>
+                  {!veryNarrow && it.value && (
+                    <span
+                      className={`${
+                        denseGear ? 'text-[10px] max-w-[68px]' : 'text-[11px]'
+                      } font-mono shrink-0 truncate`}
+                      style={{ color: mutedColor }}
+                    >
+                      {it.value}
+                    </span>
+                  )}
                 </>
               )}
             </div>

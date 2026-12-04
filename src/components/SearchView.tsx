@@ -1203,36 +1203,33 @@ export function SearchView({
         const renderPersonCard = (sub: SubjectCluster) => (
           <div
             key={sub.id}
-            className={`group relative text-left space-y-1.5 ${sub.isHidden ? 'opacity-50' : ''}`}
+            className={`group relative ${sub.isHidden ? 'opacity-50' : ''}`}
           >
             <button
               type="button"
               onClick={() => void openCluster(sub)}
-              className="w-full text-left space-y-1.5 cursor-pointer"
+              className="w-full block relative aspect-[4/5] rounded-2xl overflow-hidden border text-left cursor-pointer transition-all duration-200 group-hover:border-[var(--accent-border)]"
+              style={{
+                backgroundColor: 'var(--surface-2)',
+                borderColor: 'var(--border)',
+              }}
             >
-              <div
-                className="relative aspect-square rounded-2xl overflow-hidden border transition-all group-hover:border-[var(--accent-border)]"
-                style={{
-                  backgroundColor: 'var(--surface-2)',
-                  borderColor: 'var(--border)',
-                }}
-              >
-                <img
-                  src={sub.coverCropUrl}
-                  alt={sub.name || 'Персонаж'}
-                  loading="lazy"
-                  decoding="async"
-                  className="w-full h-full object-cover block transition-transform duration-300 group-hover:scale-105"
-                />
-                <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-medium bg-black/70 text-white">
+              <img
+                src={sub.coverCropUrl}
+                alt={sub.name || 'Персонаж'}
+                loading="lazy"
+                decoding="async"
+                className="w-full h-full object-cover block transition-transform duration-300 group-hover:scale-105"
+              />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/80 via-black/35 to-transparent" />
+              <div className="absolute inset-x-2.5 bottom-2.5 flex items-end justify-between gap-1.5">
+                <span className="text-xs font-medium text-white truncate drop-shadow">
+                  {sub.name || 'без имени'}
+                </span>
+                <span className="text-[10px] font-mono text-white/80 shrink-0 tabular-nums">
                   {sub.photoCount}
                 </span>
               </div>
-              {sub.name && (
-                <div className="text-xs font-medium truncate px-0.5" style={{ color: 'var(--text)' }}>
-                  {sub.name}
-                </div>
-              )}
             </button>
             {isOwner && (
               <button
@@ -1243,7 +1240,7 @@ export function SearchView({
                   e.stopPropagation();
                   void handleDeleteCluster(sub);
                 }}
-                className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/70 text-white/85 hover:bg-red-600 hover:text-white flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                className="absolute top-2 right-2 w-6 h-6 rounded-full bg-black/65 text-white/85 hover:bg-red-500 hover:text-white flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
               >
                 <Trash2 className="w-3 h-3" />
               </button>
@@ -1260,7 +1257,7 @@ export function SearchView({
               setQuery(pl.name);
               void runTextSearch(pl.name, { mode: 'text' });
             }}
-            className="group relative w-full aspect-[16/10] rounded-2xl overflow-hidden border text-left cursor-pointer transition-all hover:border-[var(--accent-border)]"
+            className="group relative w-full block aspect-[5/4] rounded-2xl overflow-hidden border text-left cursor-pointer transition-all duration-200 hover:border-[var(--accent-border)]"
             style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
           >
             <img
@@ -1270,10 +1267,10 @@ export function SearchView({
               decoding="async"
               className="w-full h-full object-cover block transition-transform duration-300 group-hover:scale-105"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
-            <div className="absolute bottom-2.5 inset-x-3 flex items-end justify-between gap-2">
-              <span className="text-xs font-semibold text-white truncate drop-shadow">{pl.name}</span>
-              <span className="text-[10px] font-mono text-white/80 shrink-0">{pl.count}</span>
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/80 via-black/35 to-transparent" />
+            <div className="absolute inset-x-3 bottom-2.5 flex items-end justify-between gap-2">
+              <span className="text-[13px] font-semibold text-white truncate drop-shadow">{pl.name}</span>
+              <span className="text-[11px] font-mono text-white/80 shrink-0 tabular-nums">{pl.count}</span>
             </div>
           </button>
         );
@@ -1365,7 +1362,7 @@ export function SearchView({
                   {Array.from({ length: 8 }).map((_, i) => (
                     <div
                       key={i}
-                      className="w-[126px] sm:w-[140px] aspect-square rounded-2xl border animate-pulse shrink-0"
+                      className="w-[132px] sm:w-[144px] aspect-[4/5] rounded-2xl border animate-pulse shrink-0"
                       style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
                     />
                   ))}
@@ -1401,7 +1398,7 @@ export function SearchView({
                   className="flex items-stretch gap-3 overflow-x-auto no-scrollbar pb-1"
                 >
                   {visibleSubjects.slice(0, 28).map((sub) => (
-                    <div key={sub.id} className="w-[124px] sm:w-[140px] shrink-0">
+                    <div key={sub.id} className="w-[132px] sm:w-[144px] shrink-0">
                       {renderPersonCard(sub)}
                     </div>
                   ))}
