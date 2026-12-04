@@ -5,7 +5,6 @@ import {
   Check,
   Images,
   Maximize2,
-  PawPrint,
   Pencil,
   Plus,
   Trash2,
@@ -169,45 +168,38 @@ export function FursuitProfileView({
         }}
       />
 
-      {/* Top Row: Label + Inline Owner Edit Button */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-2 text-xs font-medium" style={{ color: 'var(--accent)' }}>
-          <PawPrint className="w-4 h-4" />
-          <span>карточка персонажа</span>
-        </div>
-
-        {isOwner && (
-          <div className="flex items-center gap-2">
-            {editing && (
-              <button
-                type="button"
-                onClick={() => setEditing(false)}
-                className="h-8 px-3 rounded-full text-xs border cursor-pointer"
-                style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--muted)' }}
-              >
-                Отмена
-              </button>
-            )}
+      {/* Top Row: Owner Edit Button */}
+      {isOwner && (
+        <div className="flex items-center justify-end gap-2">
+          {editing && (
             <button
               type="button"
-              disabled={saving}
-              onClick={() => {
-                if (editing) void handleSave();
-                else setEditing(true);
-              }}
-              className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-xs font-medium border cursor-pointer transition-colors"
-              style={
-                editing
-                  ? { backgroundColor: 'var(--accent)', borderColor: 'var(--accent)', color: '#fff' }
-                  : { backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-2)' }
-              }
+              onClick={() => setEditing(false)}
+              className="h-8 px-3 rounded-full text-xs border cursor-pointer"
+              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--muted)' }}
             >
-              {editing ? <Check className="w-3.5 h-3.5" /> : <Pencil className="w-3.5 h-3.5" />}
-              <span>{editing ? (saving ? 'Сохраняю...' : 'Готово') : 'Редактировать'}</span>
+              Отмена
             </button>
-          </div>
-        )}
-      </div>
+          )}
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => {
+              if (editing) void handleSave();
+              else setEditing(true);
+            }}
+            className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-xs font-medium border cursor-pointer transition-colors"
+            style={
+              editing
+                ? { backgroundColor: 'var(--accent)', borderColor: 'var(--accent)', color: '#fff' }
+                : { backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-2)' }
+            }
+          >
+            {editing ? <Check className="w-3.5 h-3.5" /> : <Pencil className="w-3.5 h-3.5" />}
+            <span>{editing ? (saving ? 'Сохраняю...' : 'Готово') : 'Редактировать'}</span>
+          </button>
+        </div>
+      )}
 
       {/* Main 12-Col Editorial Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -300,6 +292,7 @@ export function FursuitProfileView({
                     className="w-full px-3 py-1.5 rounded-xl border text-xs focus:outline-none"
                     style={fieldStyle}
                   >
+                    <option value="hidden">Не показывать</option>
                     <option value="yes">Говорю в сьюте</option>
                     <option value="quiet">Говорю редко</option>
                     <option value="no">Только жесты</option>
@@ -366,14 +359,19 @@ export function FursuitProfileView({
                         </>
                       )}
                     </div>
-                    <div className="inline-flex items-center gap-1.5 mt-2 px-2.5 py-1 rounded-full text-[11px] border" style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-2)' }}>
-                      {talksInSuit === 'no' ? (
-                        <VolumeX className="w-3.5 h-3.5" style={{ color: 'var(--muted)' }} />
-                      ) : (
-                        <Volume2 className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                      )}
-                      <span>{talksLabel(talksInSuit)}</span>
-                    </div>
+                    {talksInSuit !== 'hidden' && (
+                      <div
+                        className="inline-flex items-center gap-1.5 mt-2 px-2.5 py-1 rounded-full text-[11px] border"
+                        style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-2)' }}
+                      >
+                        {talksInSuit === 'no' ? (
+                          <VolumeX className="w-3.5 h-3.5" style={{ color: 'var(--muted)' }} />
+                        ) : (
+                          <Volume2 className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                        )}
+                        <span>{talksLabel(talksInSuit)}</span>
+                      </div>
+                    )}
                   </div>
                 </div>
 

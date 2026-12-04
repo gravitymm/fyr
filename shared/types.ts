@@ -93,7 +93,7 @@ export interface GearItem {
 }
 
 export type InteractionRule = 'yes' | 'ask' | 'no';
-export type TalksInSuitRule = 'yes' | 'quiet' | 'no';
+export type TalksInSuitRule = 'yes' | 'quiet' | 'no' | 'hidden';
 
 export interface FursuiterInfo {
   characterName: string;

@@ -1096,7 +1096,10 @@ app.put('/api/about', requireOwner, (req, res) => {
       allowedRules: cleanStringList(inF?.allowedRules, current.fursuiter.allowedRules),
       forbiddenRules: cleanStringList(inF?.forbiddenRules, current.fursuiter.forbiddenRules),
       talksInSuit:
-        inF?.talksInSuit === 'yes' || inF?.talksInSuit === 'quiet' || inF?.talksInSuit === 'no'
+        inF?.talksInSuit === 'yes' ||
+        inF?.talksInSuit === 'quiet' ||
+        inF?.talksInSuit === 'no' ||
+        inF?.talksInSuit === 'hidden'
           ? inF.talksInSuit
           : current.fursuiter.talksInSuit,
       note: typeof inF?.note === 'string' ? inF.note.trim() : current.fursuiter.note,

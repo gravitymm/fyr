@@ -1205,7 +1205,9 @@ export function getAboutProfile(): AboutProfile {
     const rawF = parsed.fursuiter;
     const talksRaw = rawF?.talksInSuit ?? rawF?.interactions?.talksInSuit;
     const talksInSuit =
-      talksRaw === 'yes' || talksRaw === 'quiet' || talksRaw === 'no' ? talksRaw : DEFAULT_FURSUITER.talksInSuit;
+      talksRaw === 'yes' || talksRaw === 'quiet' || talksRaw === 'no' || talksRaw === 'hidden'
+        ? talksRaw
+        : DEFAULT_FURSUITER.talksInSuit;
     return {
       siteName: parsed.siteName || DEFAULT_ABOUT.siteName,
       displayName: parsed.displayName || DEFAULT_ABOUT.displayName,
