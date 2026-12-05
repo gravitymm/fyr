@@ -89,8 +89,22 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
   const mapRef = useRef<L.Map | null>(null);
   const tileGroupRef = useRef<L.LayerGroup | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const filmstripRef = useRef<HTMLDivElement>(null);
   const activeThumbRef = useRef<HTMLButtonElement>(null);
   const hasFittedRef = useRef(false);
+
+  // Drag-to-scroll state for the thumbnail filmstrip
+  const dragStateRef = useRef<{
+    active: boolean;
+    pointerId: number;
+    startX: number;
+    startScrollLeft: number;
+    moved: boolean;
+  }>({ active: false, pointerId: -1, startX: 0, startScrollLeft: 0, moved: false });
+  const suppressThumbClickRef = useRef(false);
+  const [draggingFilmstrip, setDraggingFilmstrip] = useState(false);
+  const [filmFade, setFilmFade] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
 
   const mappedPhotos = useMemo(
     () => photos.filter((p) => typeof p.lat === 'number' && typeof p.lng === 'number'),
@@ -129,6 +143,47 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
       activeThumbRef.current.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
     }
   }, [selectedPhoto?.id]);
+
+  // Prevent scroll/click on floating card from zooming or panning the Leaflet map underneath
+  useEffect(() => {
+    const el = cardRef.current;
+    if (!el) return;
+    L.DomEvent.disableClickPropagation(el);
+    L.DomEvent.disableScrollPropagation(el);
+  }, [selectedPhoto?.id]);
+
+  // Mouse-wheel horizontal scroll + dynamic left/right edge fades on the filmstrip
+  useEffect(() => {
+    const el = filmstripRef.current;
+    if (!el) return;
+
+    const updateFade = () => {
+      const left = el.scrollLeft > 4;
+      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+      setFilmFade((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth) return;
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if (delta === 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      el.scrollLeft += delta;
+      updateFade();
+    };
+
+    updateFade();
+    el.addEventListener('wheel', onWheel, { passive: false });
+    el.addEventListener('scroll', updateFade, { passive: true });
+    const ro = new ResizeObserver(updateFade);
+    ro.observe(el);
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('scroll', updateFade);
+      ro.disconnect();
+    };
+  }, [selectedClusterPhotos, selectedPhoto?.id]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -346,6 +401,7 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
 
         {selectedPhoto && (
           <div
+            ref={cardRef}
             className="animate-fade-in absolute bottom-3 left-3 right-3 sm:bottom-4 sm:left-4 sm:right-auto sm:w-[336px] z-20 rounded-[22px] border overflow-hidden shadow-2xl backdrop-blur-2xl"
             style={{
               backgroundColor: theme === 'dark' ? 'rgba(18, 20, 26, 0.92)' : 'rgba(255, 255, 255, 0.95)',
@@ -462,11 +518,83 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
 
               {selectedClusterPhotos.length > 1 && (
                 <div
-                  className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2 border-t"
+                  ref={filmstripRef}
+                  onPointerDown={(e) => {
+                    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+                    const el = filmstripRef.current;
+                    if (!el) return;
+                    dragStateRef.current = {
+                      active: true,
+                      pointerId: e.pointerId,
+                      startX: e.clientX,
+                      startScrollLeft: el.scrollLeft,
+                      moved: false,
+                    };
+                    suppressThumbClickRef.current = false;
+                  }}
+                  onPointerMove={(e) => {
+                    const st = dragStateRef.current;
+                    if (!st.active || st.pointerId !== e.pointerId) return;
+                    const el = filmstripRef.current;
+                    if (!el) return;
+                    const dx = e.clientX - st.startX;
+                    if (!st.moved && Math.abs(dx) > 4) {
+                      st.moved = true;
+                      suppressThumbClickRef.current = true;
+                      setDraggingFilmstrip(true);
+                      try {
+                        el.setPointerCapture(e.pointerId);
+                      } catch {
+                        // ignore
+                      }
+                    }
+                    if (st.moved) {
+                      e.preventDefault();
+                      el.scrollLeft = st.startScrollLeft - dx;
+                    }
+                  }}
+                  onPointerUp={(e) => {
+                    const st = dragStateRef.current;
+                    if (!st.active || st.pointerId !== e.pointerId) return;
+                    dragStateRef.current.active = false;
+                    setDraggingFilmstrip(false);
+                    try {
+                      filmstripRef.current?.releasePointerCapture(e.pointerId);
+                    } catch {
+                      // ignore
+                    }
+                    if (st.moved) {
+                      window.setTimeout(() => {
+                        suppressThumbClickRef.current = false;
+                      }, 0);
+                    }
+                  }}
+                  onPointerCancel={() => {
+                    dragStateRef.current.active = false;
+                    setDraggingFilmstrip(false);
+                    suppressThumbClickRef.current = false;
+                  }}
+                  className={`flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2 border-t select-none ${
+                    draggingFilmstrip ? 'cursor-grabbing' : 'cursor-grab'
+                  }`}
                   style={{
                     borderColor: 'var(--border)',
-                    maskImage: 'linear-gradient(to right, black 88%, transparent)',
-                    WebkitMaskImage: 'linear-gradient(to right, black 88%, transparent)',
+                    maskImage:
+                      filmFade.left && filmFade.right
+                        ? 'linear-gradient(to right, transparent, black 10%, black 90%, transparent)'
+                        : filmFade.left
+                          ? 'linear-gradient(to right, transparent, black 12%)'
+                          : filmFade.right
+                            ? 'linear-gradient(to right, black 88%, transparent)'
+                            : undefined,
+                    WebkitMaskImage:
+                      filmFade.left && filmFade.right
+                        ? 'linear-gradient(to right, transparent, black 10%, black 90%, transparent)'
+                        : filmFade.left
+                          ? 'linear-gradient(to right, transparent, black 12%)'
+                          : filmFade.right
+                            ? 'linear-gradient(to right, black 88%, transparent)'
+                            : undefined,
                   }}
                 >
                   {selectedClusterPhotos.map((p) => {
@@ -476,7 +604,11 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
                         key={p.id}
                         ref={active ? activeThumbRef : undefined}
                         type="button"
-                        onClick={() => setSelectedId(p.id)}
+                        onDragStart={(e) => e.preventDefault()}
+                        onClick={() => {
+                          if (suppressThumbClickRef.current) return;
+                          setSelectedId(p.id);
+                        }}
                         className="w-11 h-11 rounded-xl overflow-hidden shrink-0 cursor-pointer transition-all"
                         style={{
                           outline: active ? '2px solid var(--accent)' : '1px solid var(--border)',
@@ -487,14 +619,15 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
                         <img
                           src={p.thumbUrl}
                           alt=""
+                          draggable={false}
                           loading="lazy"
                           decoding="async"
-                          className="w-full h-full object-cover block"
+                          className="w-full h-full object-cover block pointer-events-none"
                         />
                       </button>
                     );
                   })}
-                  <div className="w-4 shrink-0" />
+                  <div className="w-2 shrink-0" />
                 </div>
               )}
             </div>
