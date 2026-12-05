@@ -53,7 +53,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
 
       {state && (
         <div
-          className="fixed inset-0 z-[95] bg-black/65 flex items-center justify-center p-4"
+          className="fyr-modal-backdrop fixed inset-0 z-[95] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
           role="alertdialog"
           aria-modal="true"
           aria-label={state.title}
@@ -61,7 +61,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="animate-fade-in w-full max-w-sm rounded-2xl border p-5 shadow-2xl space-y-4"
+            className="fyr-modal-panel w-full max-w-sm rounded-2xl border p-5 shadow-2xl space-y-4"
             style={{
               backgroundColor: 'var(--surface)',
               borderColor: 'var(--border-strong)',

@@ -191,7 +191,7 @@ const PhotoTile = memo(function PhotoTile({
   return (
     <article
       data-photo-id={photo.id}
-      className={`fyr-photo-tile group/tile relative rounded-[6px] overflow-hidden select-none cursor-pointer shrink-0 ${
+      className={`fyr-photo-tile group/tile relative rounded-[6px] overflow-hidden select-none cursor-pointer shrink-0 transition-[padding,box-shadow] duration-150 ${
         isSelected ? 'p-[7px]' : 'p-0'
       }`}
       style={{
@@ -240,9 +240,9 @@ const PhotoTile = memo(function PhotoTile({
         decoding="async"
         onLoad={() => setLoaded(true)}
         onError={() => setLoaded(true)}
-        className={`w-full h-full object-cover block transition-opacity duration-200 ${
+        className={`w-full h-full object-cover block transition-[transform,opacity,filter] duration-300 ease-out ${
           loaded ? 'opacity-100' : 'opacity-0'
-        } ${isSelected ? 'rounded-[4px]' : 'group-hover/tile:brightness-[1.04]'}`}
+        } ${isSelected ? 'rounded-[4px]' : 'group-hover/tile:scale-[1.03] group-hover/tile:brightness-[1.04]'}`}
       />
 
       {/* Top subtle scrim on hover / selection (CSS-driven via .fyr-selecting so 0 sibling re-renders!) */}
@@ -351,7 +351,11 @@ const PhotoTile = memo(function PhotoTile({
                 }
           }
         >
-          <ThumbsUp className="w-3 h-3" fill={photo.likedByMe ? 'currentColor' : 'none'} />
+          <ThumbsUp
+            key={photo.likedByMe ? 'liked' : 'idle'}
+            className={`w-3 h-3 ${photo.likedByMe ? 'fyr-pop' : ''}`}
+            fill={photo.likedByMe ? 'currentColor' : 'none'}
+          />
           {photo.likesCount > 0 && <span className="tabular-nums leading-none">{photo.likesCount}</span>}
         </button>
       )}
@@ -613,9 +617,8 @@ export function PhotoGrid({
         {Array.from({ length: 8 }).map((_, i) => (
           <div
             key={i}
-            className="h-52 rounded-xl border animate-pulse"
+            className="h-52 rounded-xl border fyr-shimmer"
             style={{
-              backgroundColor: 'var(--surface)',
               borderColor: 'var(--border)',
             }}
           />

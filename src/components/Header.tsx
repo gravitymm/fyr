@@ -7,6 +7,7 @@ import {
   LogOut,
   Moon,
   Plus,
+  Settings,
   Shield,
   Sun,
 } from 'lucide-react';
@@ -63,7 +64,9 @@ export function Header({
   onOpenShortcuts,
 }: HeaderProps) {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [settingsMenuOpen, setSettingsMenuOpen] = useState(false);
   const accountRef = useRef<HTMLDivElement>(null);
+  const settingsRef = useRef<HTMLDivElement>(null);
   const logoClickCount = useRef(0);
   const logoTimer = useRef<number | null>(null);
 
@@ -72,10 +75,14 @@ export function Header({
       if (accountRef.current && !accountRef.current.contains(e.target as Node)) {
         setAccountMenuOpen(false);
       }
+      if (settingsRef.current && !settingsRef.current.contains(e.target as Node)) {
+        setSettingsMenuOpen(false);
+      }
     }
     function handleKey(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         setAccountMenuOpen(false);
+        setSettingsMenuOpen(false);
       }
     }
     document.addEventListener('mousedown', handleOutside);
@@ -248,37 +255,95 @@ export function Header({
             {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
 
-          <button
-            type="button"
-            onClick={onToggleExifOverlay}
-            aria-label={showExifOverlay ? 'Скрыть EXIF на фото' : 'Показать EXIF на фото'}
-            title={showExifOverlay ? 'Скрыть EXIF на фото' : 'Показать EXIF на фото'}
-            className="hidden sm:flex w-8 h-8 rounded-full border items-center justify-center transition-colors cursor-pointer"
-            style={{
-              backgroundColor: showExifOverlay ? 'var(--accent-soft)' : 'var(--surface)',
-              borderColor: showExifOverlay ? 'var(--accent-border)' : 'var(--border)',
-              color: showExifOverlay ? 'var(--accent)' : 'var(--text-2)',
-            }}
-          >
-            <Camera className="w-4 h-4" />
-          </button>
-
-          {onOpenShortcuts && (
+          {/* Combined Settings Menu (EXIF overlay + Keyboard shortcuts) */}
+          <div className="relative" ref={settingsRef}>
             <button
               type="button"
-              onClick={onOpenShortcuts}
-              title="Управление с клавиатуры (?)"
-              aria-label="Управление с клавиатуры"
-              className="hidden sm:flex w-8 h-8 rounded-full border items-center justify-center transition-colors cursor-pointer hover:bg-[var(--surface-hover)]"
+              onClick={() => {
+                setSettingsMenuOpen((v) => !v);
+                setAccountMenuOpen(false);
+              }}
+              title="Настройки"
+              aria-label="Настройки"
+              aria-expanded={settingsMenuOpen}
+              className="relative w-8 h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer hover:bg-[var(--surface-hover)]"
               style={{
-                backgroundColor: 'var(--surface)',
-                borderColor: 'var(--border)',
-                color: 'var(--text-2)',
+                backgroundColor: settingsMenuOpen ? 'var(--accent-soft)' : 'var(--surface)',
+                borderColor: settingsMenuOpen ? 'var(--accent-border)' : 'var(--border)',
+                color: settingsMenuOpen ? 'var(--accent)' : 'var(--text-2)',
               }}
             >
-              <Keyboard className="w-4 h-4" />
+              <Settings
+                className={`w-4 h-4 transition-transform duration-200 ${settingsMenuOpen ? 'rotate-45' : ''}`}
+              />
+              {showExifOverlay && !settingsMenuOpen && (
+                <span
+                  className="absolute top-0.5 right-0.5 w-2 h-2 rounded-full"
+                  style={{ backgroundColor: 'var(--accent)' }}
+                />
+              )}
             </button>
-          )}
+
+            {settingsMenuOpen && (
+              <div
+                className="fyr-modal-panel absolute right-0 mt-2 w-60 rounded-2xl border p-2 shadow-2xl z-50 space-y-1 backdrop-blur-xl"
+                style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+              >
+                <div className="px-3 py-1.5 border-b text-[11px] font-semibold uppercase tracking-wider" style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
+                  Настройки
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onToggleExifOverlay}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
+                  style={{ color: 'var(--text)' }}
+                >
+                  <span className="flex items-center gap-2">
+                    <Camera className="w-3.5 h-3.5" style={{ color: showExifOverlay ? 'var(--accent)' : 'var(--muted)' }} />
+                    <span>EXIF на фото</span>
+                  </span>
+                  <span
+                    className="px-2 py-0.5 rounded-full text-[10px] font-medium transition-colors"
+                    style={
+                      showExifOverlay
+                        ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }
+                        : { backgroundColor: 'var(--surface-2)', color: 'var(--muted)' }
+                    }
+                  >
+                    {showExifOverlay ? 'Вкл' : 'Выкл'}
+                  </span>
+                </button>
+
+                {onOpenShortcuts && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettingsMenuOpen(false);
+                      onOpenShortcuts();
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
+                    style={{ color: 'var(--text)' }}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Keyboard className="w-3.5 h-3.5" style={{ color: 'var(--muted)' }} />
+                      <span>Горячие клавиши</span>
+                    </span>
+                    <kbd
+                      className="px-1.5 py-0.5 rounded-md border text-[10px] font-mono"
+                      style={{
+                        backgroundColor: 'var(--surface-2)',
+                        borderColor: 'var(--border-strong)',
+                        color: 'var(--muted)',
+                      }}
+                    >
+                      ?
+                    </kbd>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
 
           {/* Owner Account Chip (includes mobile quick toggles for Hide Private & EXIF!) */}
           {isOwner && (
