@@ -1900,17 +1900,15 @@ function TileContent({
     );
   }
 
-  // 5. LINKS (compact crisp horizontal mini-tiles with service icons, titles & copy/open)
+  // 5. LINKS (compact crisp 2x2 grid of horizontal mini-tiles with service icons, titles & copy/open)
   if (tile.type === 'links') {
     const allLinks = tile.links || [];
     const colsClass =
-      tile.w <= 3
+      allLinks.length <= 1 || tile.w <= 2
         ? 'grid-cols-1'
-        : tile.w >= 8
+        : tile.w >= 8 && allLinks.length > 4
           ? 'grid-cols-2 sm:grid-cols-3'
-          : allLinks.length <= 2 && tile.w <= 4
-            ? 'grid-cols-1'
-            : 'grid-cols-2';
+          : 'grid-cols-2';
     const shownLinks = allLinks;
 
     const resolveLinkVisual = (label: string, value: string, url: string) => {
@@ -2022,7 +2020,11 @@ function TileContent({
             ))}
           </div>
         ) : (
-          <div className={`grid ${colsClass} gap-1.5 flex-1 min-h-0 content-start overflow-y-auto no-scrollbar`}>
+          <div
+            className={`grid ${colsClass} ${
+              !compact && shownLinks.length <= 4 ? 'auto-rows-fr' : 'content-start'
+            } gap-2 flex-1 min-h-0 overflow-y-auto no-scrollbar`}
+          >
             {shownLinks.map((link) => {
               const href = resolveHref(link.url, link.value);
               const { Icon, bg, color } = resolveLinkVisual(link.label, link.value, link.url);
