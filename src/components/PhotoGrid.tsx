@@ -649,13 +649,14 @@ export function PhotoGrid({
   }
 
   return (
-    <div
-      ref={containerRef}
-      onPointerDown={() => {
-        if (focusedId) setFocusedId(null);
-      }}
-      className={`space-y-7 w-full min-w-0 overflow-x-hidden ${anySelected ? 'fyr-selecting' : ''}`}
-    >
+    <div className="w-full min-w-0 md:pr-8">
+      <div
+        ref={containerRef}
+        onPointerDown={() => {
+          if (focusedId) setFocusedId(null);
+        }}
+        className={`space-y-7 w-full min-w-0 overflow-x-hidden ${anySelected ? 'fyr-selecting' : ''}`}
+      >
       {laidOutGroups.map(({ label, list, rows }) => {
         const allInGroupSelected = list.length > 0 && list.every((p) => selectedIds.has(p.id));
         const someInGroupSelected = !allInGroupSelected && list.some((p) => selectedIds.has(p.id));
@@ -747,6 +748,7 @@ export function PhotoGrid({
         isDateGrouped={groupMode !== 'flat'}
         totalPhotos={photos.length}
       />
+      </div>
     </div>
   );
 }

@@ -131,6 +131,17 @@ export function TimelineScrubber({
     }, 1500);
   }, []);
 
+  // Replace native browser scrollbar with our custom timeline/scrubber whenever active
+  useEffect(() => {
+    if (!visible) return;
+    document.documentElement.classList.add('fyr-hide-native-scrollbar');
+    document.body.classList.add('fyr-hide-native-scrollbar');
+    return () => {
+      document.documentElement.classList.remove('fyr-hide-native-scrollbar');
+      document.body.classList.remove('fyr-hide-native-scrollbar');
+    };
+  }, [visible]);
+
   // Sync scroll progress & visibility with window scroll and resize
   useEffect(() => {
     const sync = (fromScroll = false) => {
@@ -191,10 +202,11 @@ export function TimelineScrubber({
   const desktopPointerRatio = draggingDesktop ? progress : hoverRatio;
   const desktopTooltip = desktopPointerRatio !== null ? stopForRatio(desktopPointerRatio) : null;
   const mobileTooltip = stopForRatio(progress);
+  const desktopEngaged = draggingDesktop || hoverRatio !== null;
 
   return (
     <>
-      {/* Desktop Timeline Scrubber (Google Photos / Immich style) */}
+      {/* Desktop Timeline Scrollbar — flush against right edge, replacing native browser scrollbar */}
       <div
         ref={desktopRailRef}
         role="slider"
@@ -234,58 +246,69 @@ export function TimelineScrubber({
           setDraggingDesktop(false);
           setHoverRatio(null);
         }}
-        className="hidden md:flex fixed right-3 top-[74px] bottom-5 w-14 z-30 select-none touch-none cursor-ns-resize flex-col items-end"
+        className={`hidden md:flex fixed right-0 top-14 bottom-0 w-16 z-30 select-none touch-none ${
+          draggingDesktop ? 'cursor-grabbing' : 'cursor-pointer'
+        }`}
       >
-        {/* Subtle vertical track line */}
+        {/* Subtle hover backdrop gradient along the right edge for clean label contrast */}
         <div
-          className="pointer-events-none absolute right-[5px] top-0 bottom-0 w-[2px] rounded-full transition-opacity duration-200"
+          className="pointer-events-none absolute inset-0 transition-opacity duration-200"
           style={{
-            backgroundColor: draggingDesktop || hoverRatio !== null ? 'var(--border-strong)' : 'var(--border)',
-            opacity: draggingDesktop || hoverRatio !== null ? 0.95 : 0.45,
+            background: 'linear-gradient(to left, var(--bg) 28%, transparent 100%)',
+            opacity: desktopEngaged ? 0.92 : 0,
           }}
         />
 
-        {/* Month micro-dots */}
+        {/* Wide flush-right scrollbar track */}
+        <div
+          className="pointer-events-none absolute right-0 top-0 bottom-0 transition-[width,background-color] duration-150 border-l"
+          style={{
+            width: desktopEngaged ? '14px' : '10px',
+            backgroundColor: desktopEngaged ? 'var(--surface)' : 'var(--surface-2)',
+            borderColor: desktopEngaged ? 'var(--border-strong)' : 'var(--border)',
+            opacity: desktopEngaged ? 0.96 : 0.72,
+          }}
+        />
+
+        {/* Month notch ticks flush on the right edge */}
         {railMarkers.months.map((m) => (
           <span
             key={m.key}
-            className="pointer-events-none absolute right-[4px] w-1 h-1 rounded-full -translate-y-1/2 transition-opacity"
+            className="pointer-events-none absolute right-0 -translate-y-1/2 h-[1.5px] rounded-l-full transition-all duration-150"
             style={{
-              top: `${m.ratio * 100}%`,
+              top: `${Math.max(1.5, Math.min(98.5, m.ratio * 100))}%`,
+              width: desktopEngaged ? '6px' : '4px',
               backgroundColor: 'var(--muted)',
-              opacity: draggingDesktop || hoverRatio !== null ? 0.65 : 0.3,
+              opacity: desktopEngaged ? 0.65 : 0.35,
             }}
           />
         ))}
 
-        {/* Year labels along the timeline */}
+        {/* Year labels & major ticks along the right edge */}
         {railMarkers.years.map((y) => {
           const isCurrentYear = activeYear === y.year;
           return (
             <div
               key={y.year}
-              className="pointer-events-none absolute right-0 -translate-y-1/2 flex items-center gap-1.5"
-              style={{ top: `${Math.max(2, Math.min(98, y.ratio * 100))}%` }}
+              className="pointer-events-none absolute right-0 -translate-y-1/2 flex items-center gap-1"
+              style={{ top: `${Math.max(2.5, Math.min(97.5, y.ratio * 100))}%` }}
             >
               <span
-                className="px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums transition-all"
+                className="px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums transition-all duration-150"
                 style={{
-                  color: isCurrentYear ? 'var(--accent)' : 'var(--muted)',
-                  backgroundColor:
-                    isCurrentYear || draggingDesktop || hoverRatio !== null ? 'var(--surface)' : 'transparent',
-                  fontWeight: isCurrentYear ? 600 : 400,
-                  opacity: isCurrentYear ? 1 : draggingDesktop || hoverRatio !== null ? 0.92 : 0.6,
-                  boxShadow:
-                    isCurrentYear || draggingDesktop || hoverRatio !== null
-                      ? '0 1px 6px rgba(0,0,0,0.18)'
-                      : undefined,
+                  color: isCurrentYear ? 'var(--accent)' : 'var(--text-2)',
+                  backgroundColor: isCurrentYear || desktopEngaged ? 'var(--surface)' : 'transparent',
+                  fontWeight: isCurrentYear ? 600 : 500,
+                  opacity: isCurrentYear ? 1 : desktopEngaged ? 0.95 : 0.55,
+                  boxShadow: isCurrentYear || desktopEngaged ? '0 1px 6px rgba(0,0,0,0.22)' : undefined,
                 }}
               >
                 {y.year}
               </span>
               <span
-                className="w-2.5 h-[2px] rounded-full shrink-0"
+                className="h-[2px] rounded-l-full shrink-0 transition-all duration-150"
                 style={{
+                  width: desktopEngaged ? '14px' : '10px',
                   backgroundColor: isCurrentYear ? 'var(--accent)' : 'var(--border-strong)',
                 }}
               />
@@ -293,22 +316,22 @@ export function TimelineScrubber({
           );
         })}
 
-        {/* Active scroll position thumb */}
+        {/* Wide flush-right active scrollbar thumb */}
         <div
-          className="pointer-events-none absolute right-[2px] -translate-y-1/2 transition-[width,height] duration-150 rounded-full shadow-md"
+          className="pointer-events-none absolute right-0 -translate-y-1/2 rounded-l-full transition-[width,height] duration-150 shadow-md"
           style={{
-            top: `${progress * 100}%`,
-            width: draggingDesktop || hoverRatio !== null ? '8px' : '6px',
-            height: draggingDesktop ? '28px' : '20px',
+            top: `${Math.max(3, Math.min(97, progress * 100))}%`,
+            width: desktopEngaged ? '14px' : '10px',
+            height: draggingDesktop ? '56px' : desktopEngaged ? '48px' : '40px',
             backgroundColor: 'var(--accent)',
           }}
         />
 
-        {/* Hover / Drag floating date pill */}
+        {/* Hover / Drag floating date pill + hairline pointer */}
         {desktopPointerRatio !== null && desktopTooltip && (
           <div
-            className="pointer-events-none absolute right-14 -translate-y-1/2 flex items-center gap-1.5"
-            style={{ top: `${Math.max(3, Math.min(97, desktopPointerRatio * 100))}%` }}
+            className="pointer-events-none absolute right-4 -translate-y-1/2 flex items-center"
+            style={{ top: `${Math.max(3.5, Math.min(96.5, desktopPointerRatio * 100))}%` }}
           >
             <div
               className="px-3 py-1.5 rounded-full border shadow-xl backdrop-blur-xl whitespace-nowrap flex items-center gap-2"
@@ -326,7 +349,7 @@ export function TimelineScrubber({
               )}
             </div>
             <span
-              className="w-4 h-[2px] rounded-full shrink-0"
+              className="w-3 h-[2px] shrink-0"
               style={{ backgroundColor: 'var(--accent)' }}
             />
           </div>

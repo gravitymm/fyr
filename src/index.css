@@ -119,6 +119,19 @@ body {
   scrollbar-width: none;
 }
 
+/* Hide native browser scrollbar while custom gallery TimelineScrubber is active */
+html.fyr-hide-native-scrollbar,
+body.fyr-hide-native-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+html.fyr-hide-native-scrollbar::-webkit-scrollbar,
+body.fyr-hide-native-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
 /* Leaflet polish — detailed 2GIS street map tiles with crisp dark-mode filter */
 .leaflet-container {
   background: var(--bg) !important;
