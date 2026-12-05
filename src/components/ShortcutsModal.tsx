@@ -41,7 +41,6 @@ export function ShortcutsModal({ open, isOwner, onClose }: ShortcutsModalProps) 
         ...(isOwner ? [{ keys: ['7', '–', '9'], label: 'Скрытое, Ссылки, Корзина' }] : []),
         { keys: ['/', 'Ctrl+K'], label: 'Открыть поиск' },
         { keys: ['Esc', 'Backspace'], label: 'Вернуться назад / сбросить режим' },
-        { keys: ['S'], label: 'Сортировка: Новые / Популярные' },
         { keys: ['E'], label: 'Показать / скрыть EXIF на плитках' },
         { keys: ['T'], label: 'Тёмная / светлая тема' },
         ...(isOwner

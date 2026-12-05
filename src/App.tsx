@@ -453,7 +453,6 @@ export default function App() {
   const [about, setAbout] = useState<AboutProfile>(FALLBACK_ABOUT);
   const [counts, setCounts] = useState<GalleryCounts>({ all: 0, favorites: 0, albums: 0, map: 0 });
   const [photos, setPhotos] = useState<Photo[]>([]);
-  const [photoSort, setPhotoSort] = useState<'newest' | 'popular'>('newest');
   const [albums, setAlbums] = useState<Album[]>([]);
   const [shares, setShares] = useState<ShareSummary[]>([]);
   const [events, setEvents] = useState<EventItem[]>([]);
@@ -713,9 +712,6 @@ export default function App() {
       } else if (e.code === 'KeyE') {
         e.preventDefault();
         setShowExifOverlay((v) => !v);
-      } else if (e.code === 'KeyS' && route.tab === 'gallery' && effectiveSection !== 'search' && effectiveSection !== 'map') {
-        e.preventDefault();
-        setPhotoSort((s) => (s === 'newest' ? 'popular' : 'newest'));
       } else if (e.code === 'KeyU' && auth.isOwner && !route.shareColToken) {
         e.preventDefault();
         setUploadOpen(true);
@@ -772,7 +768,7 @@ export default function App() {
       : effectiveSection === 'albums' || effectiveSection === 'search'
         ? 'all'
         : effectiveSection;
-    const cacheKey = `${reqSection}|${route.albumId || ''}|${hidePrivate ? '1' : '0'}|${photoSort}`;
+    const cacheKey = `${reqSection}|${route.albumId || ''}|${hidePrivate ? '1' : '0'}`;
     const cached = photosCacheRef.current.get(cacheKey);
     if (cached) {
       setPhotos(cached);
@@ -785,7 +781,7 @@ export default function App() {
         section: reqSection,
         albumId: route.albumId || undefined,
         hidePrivate,
-        sort: photoSort,
+        sort: 'newest',
       });
       photosCacheRef.current.set(cacheKey, data);
       setPhotos(data);
@@ -794,7 +790,7 @@ export default function App() {
     } finally {
       setLoadingPhotos(false);
     }
-  }, [effectiveSection, route.albumId, hidePrivate, photoSort, pushToast]);
+  }, [effectiveSection, route.albumId, hidePrivate, pushToast]);
 
   const loadShares = useCallback(async () => {
     if (!auth.isOwner) {
@@ -2457,39 +2453,6 @@ export default function App() {
                     </div>
 
                     <div className="flex items-center gap-1.5 flex-wrap shrink-0">
-                      {photos.length > 1 && (
-                        <div
-                          className="inline-flex p-0.5 rounded-full border text-xs"
-                          style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-                          role="group"
-                          aria-label="Сортировка фото"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => setPhotoSort('newest')}
-                            className="px-2.5 py-1 rounded-full cursor-pointer transition-colors"
-                            style={
-                              photoSort === 'newest'
-                                ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
-                                : { color: 'var(--text-secondary)' }
-                            }
-                          >
-                            Новые
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setPhotoSort('popular')}
-                            className="px-2.5 py-1 rounded-full cursor-pointer transition-colors"
-                            style={
-                              photoSort === 'popular'
-                                ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
-                                : { color: 'var(--text-secondary)' }
-                            }
-                          >
-                            Популярные
-                          </button>
-                        </div>
-                      )}
                       {photos.length > 0 && (
                         <ZipDownloadButton
                           originalUrl={api.getAlbumZipUrl(activeAlbum.id, { quality: 'original', hidePrivate })}
@@ -2534,48 +2497,12 @@ export default function App() {
                   </div>
                 )}
 
-                {!activeAlbum && photos.length > 1 && (
-                  <div className="flex items-center justify-end">
-                    <div
-                      className="inline-flex p-0.5 rounded-full border text-xs"
-                      style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-                      role="group"
-                      aria-label="Сортировка фото"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setPhotoSort('newest')}
-                        className="px-2.5 py-1 rounded-full cursor-pointer transition-colors"
-                        style={
-                          photoSort === 'newest'
-                            ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
-                            : { color: 'var(--text-secondary)' }
-                        }
-                      >
-                        Новые
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPhotoSort('popular')}
-                        className="px-2.5 py-1 rounded-full cursor-pointer transition-colors"
-                        style={
-                          photoSort === 'popular'
-                            ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
-                            : { color: 'var(--text-secondary)' }
-                        }
-                      >
-                        Популярные
-                      </button>
-                    </div>
-                  </div>
-                )}
-
                 <PhotoGrid
                   photos={photos}
                   loading={loadingPhotos}
                   isOwner={auth.isOwner}
                   showExifOverlay={showExifOverlay}
-                  groupMode={photoSort === 'popular' ? 'flat' : 'day'}
+                  groupMode="day"
                   selectedIds={selectedIds}
                   selectionMode={selectionMode}
                   onOpenPhoto={handleOpenPhoto}
