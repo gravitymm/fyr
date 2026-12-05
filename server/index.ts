@@ -1598,9 +1598,11 @@ app.get('/api/photos/:id/subjects', (req, res) => {
 });
 
 app.patch('/api/subjects/:id', requireOwner, (req, res) => {
+  const rawCategory = req.body?.category;
   const updated = updateSubjectCluster(String(req.params.id), {
     name: typeof req.body?.name === 'string' ? req.body.name : undefined,
     link: typeof req.body?.link === 'string' ? req.body.link : undefined,
+    category: rawCategory === 'person' || rawCategory === 'animal' || rawCategory === 'other' ? rawCategory : undefined,
     isHidden: typeof req.body?.isHidden === 'boolean' ? req.body.isHidden : undefined,
     coverDetectionId: typeof req.body?.coverDetectionId === 'string' ? req.body.coverDetectionId : undefined,
   });

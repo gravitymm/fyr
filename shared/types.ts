@@ -241,10 +241,13 @@ export interface PhotoWithMe {
   originalUrl: string;
 }
 
+export type SubjectCategory = 'person' | 'animal' | 'other';
+
 export interface SubjectCluster {
   id: string;
   name: string;
   link: string;
+  category: SubjectCategory;
   isHidden: boolean;
   coverCropUrl: string;
   photoCount: number;

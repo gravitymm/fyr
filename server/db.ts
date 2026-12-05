@@ -15,6 +15,7 @@ import type {
   PlaceCard,
   SharedCollection,
   ShareSummary,
+  SubjectCategory,
   SubjectCluster,
   SubjectSuggestion,
 } from '../shared/types.js';
@@ -225,6 +226,9 @@ if (!subjectClusterCols.has('link')) {
 }
 if (!subjectClusterCols.has('cover_locked')) {
   db.exec('ALTER TABLE subject_clusters ADD COLUMN cover_locked INTEGER NOT NULL DEFAULT 0');
+}
+if (!subjectClusterCols.has('category')) {
+  db.exec("ALTER TABLE subject_clusters ADD COLUMN category TEXT NOT NULL DEFAULT 'person'");
 }
 
 db.exec(`
@@ -2596,6 +2600,10 @@ export function listSimilarSubjectClusters(
   return scored.slice(0, options.limit ?? 40);
 }
 
+function normalizeSubjectCategory(raw: unknown): SubjectCategory {
+  return raw === 'animal' || raw === 'other' ? raw : 'person';
+}
+
 export function listSubjectClusters(options: {
   isOwner: boolean;
   hidePrivate: boolean;
@@ -2611,6 +2619,7 @@ export function listSubjectClusters(options: {
         c.id,
         c.name,
         c.link,
+        c.category,
         c.is_hidden,
         c.cover_detection_id,
         c.created_at,
@@ -2628,6 +2637,7 @@ export function listSubjectClusters(options: {
     id: string;
     name: string;
     link: string;
+    category: string;
     is_hidden: number;
     cover_detection_id: string | null;
     created_at: string;
@@ -2670,6 +2680,7 @@ export function listSubjectClusters(options: {
       id: r.id,
       name: r.name,
       link: r.link || '',
+      category: normalizeSubjectCategory(r.category),
       isHidden: Boolean(r.is_hidden),
       coverCropUrl: `/api/media/crops/${coverId}`,
       photoCount: r.photo_count,
@@ -2818,7 +2829,7 @@ export function getDetectionForAccess(
 
 export function updateSubjectCluster(
   id: string,
-  patch: { name?: string; link?: string; isHidden?: boolean; coverDetectionId?: string }
+  patch: { name?: string; link?: string; category?: SubjectCategory; isHidden?: boolean; coverDetectionId?: string }
 ): SubjectCluster | null {
   const existing = db.prepare('SELECT id FROM subject_clusters WHERE id = ?').get(id);
   if (!existing) return null;
@@ -2832,6 +2843,10 @@ export function updateSubjectCluster(
   if (patch.link !== undefined) {
     updates.push('link = ?');
     params.push(patch.link.trim().slice(0, 240));
+  }
+  if (patch.category !== undefined) {
+    updates.push('category = ?');
+    params.push(normalizeSubjectCategory(patch.category));
   }
   if (patch.isHidden !== undefined) {
     updates.push('is_hidden = ?');

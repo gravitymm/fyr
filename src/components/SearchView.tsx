@@ -11,6 +11,7 @@ import {
   EyeOff,
   GitMerge,
   ImagePlus,
+  Layers,
   Link2,
   Loader2,
   PawPrint,
@@ -22,9 +23,11 @@ import {
   SlidersHorizontal,
   Sparkles,
   Star,
+  Tag,
   Trash2,
   Upload,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import { api } from '../api';
@@ -39,9 +42,16 @@ import type {
   PlaceCard,
   SearchIndexStatus,
   SearchResultItem,
+  SubjectCategory,
   SubjectCluster,
   SubjectSuggestion,
 } from '../../shared/types';
+
+const SUBJECT_CATEGORY_LABELS: Record<SubjectCategory, { short: string; section: string; to: string }> = {
+  person: { short: 'Люди', section: 'люди', to: 'в люди' },
+  animal: { short: 'Животные', section: 'животные', to: 'в животные' },
+  other: { short: 'Другое', section: 'другое', to: 'в другое' },
+};
 
 function normalizeProfileLink(raw: string): string | null {
   const s = raw.trim();
@@ -150,6 +160,7 @@ export function SearchView({
             id: activeSubjectId,
             name: '',
             link: '',
+            category: 'person',
             isHidden: false,
             coverCropUrl: '',
             photoCount: 0,
@@ -184,6 +195,8 @@ export function SearchView({
   const [detachMode, setDetachMode] = useState(false);
   const [deleteCropMode, setDeleteCropMode] = useState(false);
   const [quickDeletePeopleMode, setQuickDeletePeopleMode] = useState(false);
+  const [quickCategoryMode, setQuickCategoryMode] = useState(false);
+  const [quickCategoryTarget, setQuickCategoryTarget] = useState<SubjectCategory>('animal');
   const [clusterViewMode, setClusterViewMode] = useState<'photos' | 'frames'>('photos');
   const [clusterDetections, setClusterDetections] = useState<
     Array<PhotoSubjectDetection & { photoTitle: string; photoThumbUrl: string }>
@@ -382,6 +395,7 @@ export function SearchView({
           id: activeSubjectId,
           name: '',
           link: '',
+          category: 'person',
           isHidden: false,
           coverCropUrl: '',
           photoCount: 0,
@@ -486,6 +500,7 @@ export function SearchView({
           id: targetId,
           name: '',
           link: '',
+          category: 'person',
           isHidden: false,
           coverCropUrl: '',
           photoCount: 0,
@@ -635,6 +650,22 @@ export function SearchView({
     if (!activeCluster || clusterViewMode !== 'frames') return;
     void loadClusterDetections(activeCluster.id);
   }, [activeCluster?.id, clusterViewMode, loadClusterDetections]);
+
+  async function handleSetClusterCategory(cluster: SubjectCluster, category: SubjectCategory) {
+    if ((cluster.category || 'person') === category) return;
+    clusterViewCache.delete(cluster.id);
+    setSubjects((prev) => prev.map((s) => (s.id === cluster.id ? { ...s, category } : s)));
+    setActiveCluster((prev) => (prev && prev.id === cluster.id ? { ...prev, category } : prev));
+    try {
+      const updated = await api.updateSubject(cluster.id, { category });
+      setSubjects((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      setActiveCluster((prev) => (prev && prev.id === updated.id ? updated : prev));
+      onToast(`Перенесено ${SUBJECT_CATEGORY_LABELS[category].to}`);
+    } catch (err) {
+      await loadSubjectsAndStatus();
+      onToast(err instanceof Error ? err.message : 'Не удалось изменить категорию', 'error');
+    }
+  }
 
   async function handleSetClusterCover(detectionId: string) {
     if (!activeCluster || busyAction) return;
@@ -1485,6 +1516,33 @@ export function SearchView({
 
               {isOwner && !renaming && (
                 <div className="flex items-center gap-1.5 flex-wrap relative">
+                  {/* Category Switcher (Люди / Животные / Другое) */}
+                  <div
+                    className="inline-flex p-0.5 rounded-full border text-xs mr-1"
+                    style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+                    role="group"
+                    aria-label="Категория группы"
+                  >
+                    {(['person', 'animal', 'other'] as const).map((cat) => {
+                      const active = (activeCluster.category || 'person') === cat;
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => void handleSetClusterCategory(activeCluster, cat)}
+                          className="px-2.5 py-1 rounded-full cursor-pointer transition-colors"
+                          style={
+                            active
+                              ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
+                              : { color: 'var(--text-secondary)' }
+                          }
+                        >
+                          {SUBJECT_CATEGORY_LABELS[cat].short}
+                        </button>
+                      );
+                    })}
+                  </div>
+
                   {/* Photos / Frames ("Рамки") Switcher */}
                   <div
                     className="inline-flex p-0.5 rounded-full border text-xs mr-1"
@@ -1820,13 +1878,23 @@ export function SearchView({
         );
       })()}
 
-      {/* Default Search Home: Full "люди" Grid & "места" Strip */}
+      {/* Default Search Home: "люди", "животные", "другое" & "места" */}
       {showSubjectsHome && (() => {
-        const primarySubjects = subjects.filter((s) => s.photoCount >= 2 || Boolean(s.name) || s.isHidden);
-        const singletonCount = subjects.length - primarySubjects.length;
+        const personSubjectsAll = subjects.filter((s) => (s.category || 'person') === 'person');
+        const animalSubjects = subjects.filter((s) => s.category === 'animal');
+        const otherSubjects = subjects.filter((s) => s.category === 'other');
+
+        const primaryPersonSubjects = personSubjectsAll.filter(
+          (s) => s.photoCount >= 2 || Boolean(s.name) || s.isHidden
+        );
+        const singletonCount = personSubjectsAll.length - primaryPersonSubjects.length;
         const effectiveShowSingletons = isOwner && showSingletons;
-        const visibleSubjects =
-          effectiveShowSingletons || primarySubjects.length === 0 ? subjects : primarySubjects;
+        const visiblePersonSubjects =
+          effectiveShowSingletons || primaryPersonSubjects.length === 0
+            ? personSubjectsAll
+            : primaryPersonSubjects;
+        const totalVisibleSubjects =
+          visiblePersonSubjects.length + animalSubjects.length + otherSubjects.length;
         const placeCards = facets.placeCards || [];
         const scrollStrip = (ref: React.RefObject<HTMLDivElement | null>, dir: -1 | 1) => {
           ref.current?.scrollBy({ left: dir * 420, behavior: 'smooth' });
@@ -1834,6 +1902,13 @@ export function SearchView({
 
         const renderPersonCard = (sub: SubjectCluster) => {
           const isPickedForMerge = isOwner && batchMergeMode && selectedPeopleMergeIds.has(sub.id);
+          const curCat: SubjectCategory = sub.category || 'person';
+          const nextCatInQuickMode: SubjectCategory =
+            curCat === quickCategoryTarget
+              ? quickCategoryTarget === 'person'
+                ? 'animal'
+                : 'person'
+              : quickCategoryTarget;
           return (
             <div
               key={sub.id}
@@ -1846,6 +1921,8 @@ export function SearchView({
                     togglePeopleMergeId(sub.id);
                   } else if (isOwner && quickDeletePeopleMode) {
                     void handleDeleteCluster(sub, true);
+                  } else if (isOwner && quickCategoryMode) {
+                    void handleSetClusterCategory(sub, nextCatInQuickMode);
                   } else {
                     void openCluster(sub);
                   }
@@ -1857,7 +1934,9 @@ export function SearchView({
                     ? 'var(--accent)'
                     : isOwner && quickDeletePeopleMode
                       ? 'var(--private-border)'
-                      : 'var(--border)',
+                      : isOwner && quickCategoryMode && curCat !== quickCategoryTarget
+                        ? 'var(--accent-border)'
+                        : 'var(--border)',
                 }}
               >
                 <img
@@ -1893,8 +1972,24 @@ export function SearchView({
                     <X className="w-3.5 h-3.5 stroke-[2.5]" />
                   </span>
                 )}
+                {isOwner && quickCategoryMode && !batchMergeMode && !quickDeletePeopleMode && (
+                  <span
+                    className="absolute top-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-medium shadow-md backdrop-blur-sm"
+                    style={
+                      curCat === quickCategoryTarget
+                        ? { backgroundColor: 'rgba(0,0,0,0.68)', color: 'rgba(255,255,255,0.9)' }
+                        : { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }
+                    }
+                  >
+                    {curCat === quickCategoryTarget
+                      ? quickCategoryTarget === 'person'
+                        ? '→ животные'
+                        : '→ люди'
+                      : `→ ${SUBJECT_CATEGORY_LABELS[quickCategoryTarget].section}`}
+                  </span>
+                )}
               </button>
-              {isOwner && !quickDeletePeopleMode && !batchMergeMode && (
+              {isOwner && !quickDeletePeopleMode && !batchMergeMode && !quickCategoryMode && (
                 <button
                   type="button"
                   title="Удалить рамки этой группы"
@@ -1978,6 +2073,7 @@ export function SearchView({
                                     id: sug.clusterId,
                                     name: sug.currentName,
                                     link: sug.currentLink,
+                                    category: 'person',
                                     isHidden: false,
                                     coverCropUrl: sug.coverCropUrl,
                                     photoCount: sug.photoCount,
@@ -2065,18 +2161,18 @@ export function SearchView({
                   <h2 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text)' }}>
                     люди
                   </h2>
-                  {visibleSubjects.length > 0 && (
+                  {visiblePersonSubjects.length > 0 && (
                     <span
                       className="text-xs font-mono px-2 py-0.5 rounded-full tabular-nums"
                       style={{ backgroundColor: 'var(--surface-2)', color: 'var(--muted)' }}
                     >
-                      {visibleSubjects.length}
+                      {visiblePersonSubjects.length}
                     </span>
                   )}
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap">
-                  {isOwner && primarySubjects.length > 0 && singletonCount > 0 && (
+                  {isOwner && primaryPersonSubjects.length > 0 && singletonCount > 0 && (
                     <button
                       type="button"
                       onClick={() => setShowSingletons((v) => !v)}
@@ -2098,14 +2194,52 @@ export function SearchView({
                     </button>
                   )}
 
-                  {isOwner && visibleSubjects.length >= 2 && (
+                  {isOwner && totalVisibleSubjects > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickCategoryMode((v) => {
+                          const next = !v;
+                          if (next) {
+                            setBatchMergeMode(false);
+                            setSelectedPeopleMergeIds(new Set());
+                            setQuickDeletePeopleMode(false);
+                          }
+                          return next;
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full border cursor-pointer transition-colors"
+                      style={
+                        quickCategoryMode
+                          ? {
+                              backgroundColor: 'var(--accent-soft)',
+                              borderColor: 'var(--accent-border)',
+                              color: 'var(--accent)',
+                            }
+                          : {
+                              backgroundColor: 'transparent',
+                              borderColor: 'transparent',
+                              color: 'var(--muted)',
+                            }
+                      }
+                    >
+                      <Tag className="w-3.5 h-3.5" />
+                      <span>{quickCategoryMode ? 'готово' : 'категории'}</span>
+                    </button>
+                  )}
+
+                  {isOwner && totalVisibleSubjects >= 2 && (
                     <button
                       type="button"
                       onClick={() => {
                         setBatchMergeMode((v) => {
                           const next = !v;
-                          if (next) setQuickDeletePeopleMode(false);
-                          else setSelectedPeopleMergeIds(new Set());
+                          if (next) {
+                            setQuickDeletePeopleMode(false);
+                            setQuickCategoryMode(false);
+                          } else {
+                            setSelectedPeopleMergeIds(new Set());
+                          }
                           return next;
                         });
                       }}
@@ -2129,7 +2263,7 @@ export function SearchView({
                     </button>
                   )}
 
-                  {isOwner && visibleSubjects.length > 0 && (
+                  {isOwner && totalVisibleSubjects > 0 && (
                     <button
                       type="button"
                       onClick={() => {
@@ -2138,6 +2272,7 @@ export function SearchView({
                           if (next) {
                             setBatchMergeMode(false);
                             setSelectedPeopleMergeIds(new Set());
+                            setQuickCategoryMode(false);
                           }
                           return next;
                         });
@@ -2172,6 +2307,60 @@ export function SearchView({
                   {renderAiControls()}
                 </div>
               </div>
+
+              {isOwner && quickCategoryMode && (
+                <div
+                  className="rounded-xl border px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    borderColor: 'var(--accent-border)',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span>Быстрая сортировка — клик по карточке переносит её:</span>
+                    <div
+                      className="inline-flex p-0.5 rounded-full border"
+                      style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+                      role="group"
+                      aria-label="Целевая категория"
+                    >
+                      {(
+                        [
+                          { id: 'animal', label: 'в животные', Icon: PawPrint },
+                          { id: 'other', label: 'в другое', Icon: Layers },
+                          { id: 'person', label: 'в люди', Icon: Users },
+                        ] as const
+                      ).map(({ id, label, Icon }) => {
+                        const active = quickCategoryTarget === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => setQuickCategoryTarget(id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs cursor-pointer transition-colors"
+                            style={
+                              active
+                                ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)', fontWeight: 600 }
+                                : { color: 'var(--text-secondary)' }
+                            }
+                          >
+                            <Icon className="w-3 h-3" />
+                            <span>{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setQuickCategoryMode(false)}
+                    className="font-medium underline cursor-pointer shrink-0"
+                  >
+                    Готово
+                  </button>
+                </div>
+              )}
 
               {isOwner && batchMergeMode && (
                 <div
@@ -2250,9 +2439,9 @@ export function SearchView({
                     />
                   ))}
                 </div>
-              ) : visibleSubjects.length === 0 ? (
+              ) : visiblePersonSubjects.length === 0 ? (
                 <div
-                  className="rounded-2xl border border-dashed py-12 px-6 flex flex-col items-center text-center gap-2.5"
+                  className="rounded-2xl border border-dashed py-10 px-6 flex flex-col items-center text-center gap-2.5"
                   style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
                 >
                   {isIndexingNow ? (
@@ -2260,6 +2449,13 @@ export function SearchView({
                       <Loader2 className="w-6 h-6 animate-spin" style={{ color: 'var(--accent)' }} />
                       <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
                         {status?.modelProgress || `Индексация фото: ${status?.indexedPhotos || 0} / ${status?.totalPhotos || 0}`}
+                      </div>
+                    </>
+                  ) : subjects.length > 0 ? (
+                    <>
+                      <Users className="w-6 h-6" style={{ color: 'var(--muted)' }} />
+                      <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
+                        В разделе «люди» пока пусто
                       </div>
                     </>
                   ) : (
@@ -2273,10 +2469,54 @@ export function SearchView({
                 </div>
               ) : (
                 <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-3">
-                  {visibleSubjects.map((sub) => renderPersonCard(sub))}
+                  {visiblePersonSubjects.map((sub) => renderPersonCard(sub))}
                 </div>
               )}
             </section>
+
+            {/* Section 2: животные */}
+            {animalSubjects.length > 0 && (
+              <section className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text)' }}>
+                      животные
+                    </h2>
+                    <span
+                      className="text-xs font-mono px-2 py-0.5 rounded-full tabular-nums"
+                      style={{ backgroundColor: 'var(--surface-2)', color: 'var(--muted)' }}
+                    >
+                      {animalSubjects.length}
+                    </span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-3">
+                  {animalSubjects.map((sub) => renderPersonCard(sub))}
+                </div>
+              </section>
+            )}
+
+            {/* Section 3: другое */}
+            {otherSubjects.length > 0 && (
+              <section className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text)' }}>
+                      другое
+                    </h2>
+                    <span
+                      className="text-xs font-mono px-2 py-0.5 rounded-full tabular-nums"
+                      style={{ backgroundColor: 'var(--surface-2)', color: 'var(--muted)' }}
+                    >
+                      {otherSubjects.length}
+                    </span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-3">
+                  {otherSubjects.map((sub) => renderPersonCard(sub))}
+                </div>
+              </section>
+            )}
 
             {/* Section 2: места (with real photo cover cards!) */}
             {placeCards.length > 0 && (
