@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import { config } from './config.js';
@@ -5,6 +7,7 @@ import type {
   AboutProfile,
   Album,
   EventItem,
+  EventRole,
   GalleryCounts,
   Photo,
   PhotoSubjectDetection,
@@ -196,6 +199,21 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_detections_photo ON subject_detections(photo_id);
   CREATE INDEX IF NOT EXISTS idx_detections_cluster ON subject_detections(cluster_id);
 `);
+
+// Schema migrations for events
+const eventCols = new Set(
+  (db.prepare('PRAGMA table_info(events)').all() as unknown as Array<{ name: string }>).map((c) => c.name)
+);
+const ensureEventCol = (name: string, def: string) => {
+  if (!eventCols.has(name)) {
+    db.exec(`ALTER TABLE events ADD COLUMN ${name} ${def}`);
+  }
+};
+ensureEventCol('role', "TEXT NOT NULL DEFAULT ''");
+ensureEventCol('album_id', 'TEXT REFERENCES albums(id) ON DELETE SET NULL');
+ensureEventCol('cover_url', 'TEXT');
+ensureEventCol('lat', 'REAL');
+ensureEventCol('lng', 'REAL');
 
 export const DEFAULT_FURSUITER: AboutProfile['fursuiter'] = {
   characterName: 'Фыр Фыр',
@@ -1270,7 +1288,17 @@ interface EventRow {
   end_date: string | null;
   status_note: string;
   url: string;
+  role: string;
+  album_id: string | null;
+  cover_url: string | null;
+  lat: number | null;
+  lng: number | null;
   created_at: string;
+}
+
+function sanitizeEventRole(raw: unknown): EventRole {
+  if (raw === 'suit' || raw === 'camera' || raw === 'both' || raw === 'guest') return raw;
+  return '';
 }
 
 function todayYmd(): string {
@@ -1281,12 +1309,58 @@ function todayYmd(): string {
   return `${y}-${m}-${d}`;
 }
 
-function mapEvent(row: EventRow): EventItem {
+function mapEvent(row: EventRow, isOwner = false): EventItem {
   const compareDate = row.end_date || row.start_date;
   const isPast = compareDate < todayYmd();
   const cntRow = db
     .prepare("SELECT COUNT(*) AS cnt FROM photos_with_me WHERE event_id = ? AND status = 'approved'")
     .get(row.id) as { cnt: number };
+
+  const withMeThumbRows = db
+    .prepare(
+      "SELECT id FROM photos_with_me WHERE event_id = ? AND status = 'approved' ORDER BY COALESCE(taken_at, created_at) DESC LIMIT 5"
+    )
+    .all(row.id) as unknown as Array<{ id: string }>;
+  const previewUrls: string[] = withMeThumbRows.map((r) => `/api/media/with-me/thumb/${r.id}`);
+
+  let albumId: string | null = null;
+  let albumName: string | null = null;
+  let albumPhotoCount = 0;
+
+  if (row.album_id) {
+    const alb = db
+      .prepare('SELECT id, name, is_private FROM albums WHERE id = ?')
+      .get(row.album_id) as unknown as { id: string; name: string; is_private: number } | undefined;
+    if (alb && (isOwner || alb.is_private === 0)) {
+      albumId = alb.id;
+      albumName = alb.name;
+      const albPhotosFilter = isOwner ? 'deleted_at IS NULL' : 'deleted_at IS NULL AND is_private = 0';
+      const albCnt = db
+        .prepare(`SELECT COUNT(*) AS cnt FROM photos WHERE album_id = ? AND ${albPhotosFilter}`)
+        .get(alb.id) as { cnt: number };
+      albumPhotoCount = albCnt.cnt || 0;
+
+      if (previewUrls.length < 5) {
+        const needed = 5 - previewUrls.length;
+        const albPhotos = db
+          .prepare(
+            `SELECT id FROM photos WHERE album_id = ? AND ${albPhotosFilter} ORDER BY COALESCE(taken_at, created_at) DESC LIMIT ?`
+          )
+          .all(alb.id, needed) as unknown as Array<{ id: string }>;
+        for (const p of albPhotos) {
+          previewUrls.push(`/api/media/thumb/${p.id}`);
+        }
+      }
+    }
+  }
+
+  let coverUrl: string | null = null;
+  if (row.cover_url) {
+    const safeId = row.id.replace(/[^a-zA-Z0-9_-]/g, '');
+    if (fs.existsSync(path.join(config.eventCoversDir, `${safeId}.webp`))) {
+      coverUrl = row.cover_url;
+    }
+  }
 
   return {
     id: row.id,
@@ -1296,20 +1370,28 @@ function mapEvent(row: EventRow): EventItem {
     endDate: row.end_date,
     statusNote: row.status_note,
     url: row.url,
+    role: sanitizeEventRole(row.role),
+    albumId,
+    albumName,
+    albumPhotoCount,
+    coverUrl,
+    previewUrls,
+    lat: typeof row.lat === 'number' && Number.isFinite(row.lat) ? row.lat : null,
+    lng: typeof row.lng === 'number' && Number.isFinite(row.lng) ? row.lng : null,
     isPast,
     photoCount: cntRow.cnt || 0,
     createdAt: row.created_at,
   };
 }
 
-export function listEvents(): EventItem[] {
+export function listEvents(isOwner = false): EventItem[] {
   const rows = db.prepare('SELECT * FROM events ORDER BY start_date DESC, created_at DESC').all() as unknown as EventRow[];
-  return rows.map(mapEvent);
+  return rows.map((r) => mapEvent(r, isOwner));
 }
 
-export function getEventById(id: string): EventItem | null {
+export function getEventById(id: string, isOwner = false): EventItem | null {
   const row = db.prepare('SELECT * FROM events WHERE id = ?').get(id) as unknown as EventRow | undefined;
-  return row ? mapEvent(row) : null;
+  return row ? mapEvent(row, isOwner) : null;
 }
 
 export function createEvent(data: {
@@ -1319,11 +1401,17 @@ export function createEvent(data: {
   endDate?: string | null;
   statusNote?: string;
   url?: string;
+  role?: EventRole;
+  albumId?: string | null;
+  lat?: number | null;
+  lng?: number | null;
 }): EventItem {
   const id = crypto.randomUUID().slice(0, 12);
+  const lat = typeof data.lat === 'number' && Number.isFinite(data.lat) ? data.lat : null;
+  const lng = typeof data.lng === 'number' && Number.isFinite(data.lng) ? data.lng : null;
   db.prepare(`
-    INSERT INTO events (id, title, location, start_date, end_date, status_note, url, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO events (id, title, location, start_date, end_date, status_note, url, role, album_id, lat, lng, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     data.title.trim(),
@@ -1332,9 +1420,13 @@ export function createEvent(data: {
     data.endDate && data.endDate.trim() ? data.endDate.trim() : null,
     (data.statusNote || '').trim(),
     (data.url || '').trim(),
+    sanitizeEventRole(data.role),
+    data.albumId && data.albumId.trim() ? data.albumId.trim() : null,
+    lat,
+    lng,
     new Date().toISOString()
   );
-  return getEventById(id)!;
+  return getEventById(id, true)!;
 }
 
 export function updateEvent(
@@ -1346,13 +1438,18 @@ export function updateEvent(
     endDate: string | null;
     statusNote: string;
     url: string;
+    role: EventRole;
+    albumId: string | null;
+    coverUrl: string | null;
+    lat: number | null;
+    lng: number | null;
   }>
 ): EventItem | null {
   const existing = db.prepare('SELECT * FROM events WHERE id = ?').get(id) as unknown as EventRow | undefined;
   if (!existing) return null;
 
   const updates: string[] = [];
-  const params: Array<string | null> = [];
+  const params: Array<string | number | null> = [];
 
   if (patch.title !== undefined) {
     updates.push('title = ?');
@@ -1378,12 +1475,32 @@ export function updateEvent(
     updates.push('url = ?');
     params.push(patch.url.trim());
   }
+  if (patch.role !== undefined) {
+    updates.push('role = ?');
+    params.push(sanitizeEventRole(patch.role));
+  }
+  if (patch.albumId !== undefined) {
+    updates.push('album_id = ?');
+    params.push(patch.albumId && patch.albumId.trim() ? patch.albumId.trim() : null);
+  }
+  if (patch.coverUrl !== undefined) {
+    updates.push('cover_url = ?');
+    params.push(patch.coverUrl);
+  }
+  if (patch.lat !== undefined) {
+    updates.push('lat = ?');
+    params.push(typeof patch.lat === 'number' && Number.isFinite(patch.lat) ? patch.lat : null);
+  }
+  if (patch.lng !== undefined) {
+    updates.push('lng = ?');
+    params.push(typeof patch.lng === 'number' && Number.isFinite(patch.lng) ? patch.lng : null);
+  }
 
   if (updates.length > 0) {
     params.push(id);
     db.prepare(`UPDATE events SET ${updates.join(', ')} WHERE id = ?`).run(...params);
   }
-  return getEventById(id);
+  return getEventById(id, true);
 }
 
 export function deleteEvent(id: string): boolean {

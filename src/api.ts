@@ -5,6 +5,7 @@ import type {
   CustomModelSlot,
   CustomModelsStatus,
   EventItem,
+  EventRole,
   GalleryCounts,
   Photo,
   PhotoSubjectDetection,
@@ -583,6 +584,10 @@ export const api = {
     endDate?: string | null;
     statusNote?: string;
     url?: string;
+    role?: EventRole;
+    albumId?: string | null;
+    lat?: number | null;
+    lng?: number | null;
   }) =>
     request<EventItem>('/api/events', {
       method: 'POST',
@@ -599,6 +604,10 @@ export const api = {
       endDate: string | null;
       statusNote: string;
       url: string;
+      role: EventRole;
+      albumId: string | null;
+      lat: number | null;
+      lng: number | null;
     }>
   ) =>
     request<EventItem>(`/api/events/${id}`, {
@@ -606,6 +615,30 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
     }),
+
+  uploadEventCover: async (id: string, file: File): Promise<EventItem> => {
+    const fd = new FormData();
+    fd.append('cover', file);
+    const res = await fetch(`/api/events/${encodeURIComponent(id)}/cover`, {
+      method: 'POST',
+      credentials: 'include',
+      body: fd,
+    });
+    if (!res.ok) {
+      let msg = `Ошибка загрузки (${res.status})`;
+      try {
+        const d = (await res.json()) as { error?: string };
+        if (d.error) msg = d.error;
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    return (await res.json()) as EventItem;
+  },
+
+  deleteEventCover: (id: string) =>
+    request<EventItem>(`/api/events/${encodeURIComponent(id)}/cover`, { method: 'DELETE' }),
 
   deleteEvent: (id: string) => request<{ ok: boolean }>(`/api/events/${id}`, { method: 'DELETE' }),
 

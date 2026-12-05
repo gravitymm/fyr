@@ -15,6 +15,7 @@ const withMeOriginalsDir = path.join(withMeDir, 'originals');
 const withMeMediumDir = path.join(withMeDir, 'medium');
 const withMeThumbsDir = path.join(withMeDir, 'thumbs');
 const suitPhotosDir = path.join(uploadsDir, 'suit_photos');
+const eventCoversDir = path.join(uploadsDir, 'event_covers');
 const cropsDir = path.join(uploadsDir, 'crops');
 const modelsDir = path.join(dataDir, 'models');
 const customModelsDir = path.join(modelsDir, 'custom');
@@ -31,6 +32,7 @@ for (const dir of [
   withMeMediumDir,
   withMeThumbsDir,
   suitPhotosDir,
+  eventCoversDir,
   cropsDir,
   modelsDir,
   customModelsDir,
@@ -83,6 +85,7 @@ export const config = {
   avatarPath: path.join(uploadsDir, 'avatar.webp'),
   refSheetPath: path.join(uploadsDir, 'refsheet.webp'),
   suitPhotosDir,
+  eventCoversDir,
   cropsDir,
   modelsDir,
   customModelsDir,

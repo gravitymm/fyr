@@ -22,7 +22,7 @@ import { Lightbox } from './components/Lightbox';
 import { AboutPage } from './components/AboutPage';
 import { TrashView } from './components/TrashView';
 import { FursuitProfileView } from './components/FursuitProfileView';
-import { EventsView } from './components/EventsView';
+import { EventsView, type EventSavePayload } from './components/EventsView';
 import { PhotosWithMeView } from './components/PhotosWithMeView';
 import { GuestPhotoSubmitModal } from './components/GuestPhotoSubmitModal';
 import { UploadModal, isArchiveFile, type UploadStartPayload } from './components/UploadModal';
@@ -1434,31 +1434,26 @@ export default function App() {
     pushToast('Фото сьюта удалено');
   }
 
-  async function handleCreateEvent(payload: {
-    title: string;
-    location: string;
-    startDate: string;
-    endDate: string | null;
-    statusNote: string;
-    url: string;
-  }) {
-    await api.createEvent(payload);
+  async function handleCreateEvent(payload: EventSavePayload, coverFile?: File | null) {
+    const created = await api.createEvent(payload);
+    if (coverFile) {
+      await api.uploadEventCover(created.id, coverFile);
+    }
     await loadEvents();
     pushToast(`Ивент «${payload.title}» добавлен`);
   }
 
   async function handleUpdateEvent(
     id: string,
-    payload: {
-      title: string;
-      location: string;
-      startDate: string;
-      endDate: string | null;
-      statusNote: string;
-      url: string;
-    }
+    payload: EventSavePayload,
+    coverAction?: { upload?: File | null; remove?: boolean }
   ) {
     await api.updateEvent(id, payload);
+    if (coverAction?.upload) {
+      await api.uploadEventCover(id, coverAction.upload);
+    } else if (coverAction?.remove) {
+      await api.deleteEventCover(id);
+    }
     await loadEvents();
     pushToast('Ивент обновлён');
   }
@@ -1566,6 +1561,8 @@ export default function App() {
       return (
         <EventsView
           events={events}
+          albums={albums}
+          theme={theme}
           loading={loadingEvents}
           isOwner={effectiveOwner}
           onCreateEvent={handleCreateEvent}
@@ -1574,6 +1571,11 @@ export default function App() {
           onOpenEventPhotos={(eventId) => {
             setSelectedWithMeEventId(eventId);
             navigate(`${sharePrefix}/about/photos`);
+          }}
+          onOpenAlbum={(albumId) => navigate(`/albums/${encodeURIComponent(albumId)}`)}
+          onSubmitEventPhotos={(eventId) => {
+            setSelectedWithMeEventId(eventId);
+            setSubmitWithMeOpen(true);
           }}
         />
       );

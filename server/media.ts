@@ -364,6 +364,28 @@ export async function removeSuitPhotoImage(id: string): Promise<void> {
   await fs.unlink(path.join(config.suitPhotosDir, `${safeId}.webp`)).catch(() => undefined);
 }
 
+// ---- Event Covers ----
+export async function saveEventCoverImage(eventId: string, inputPath: string): Promise<string> {
+  const safeId = eventId.replace(/[^a-zA-Z0-9_-]/g, '');
+  const target = path.join(config.eventCoversDir, `${safeId}.webp`);
+  try {
+    await sharp(inputPath, { failOn: 'none' })
+      .rotate()
+      .resize({ width: 1600, height: 900, fit: 'cover', position: 'centre' })
+      .webp({ quality: 86 })
+      .toFile(target);
+  } finally {
+    await fs.unlink(inputPath).catch(() => undefined);
+  }
+  return `/api/media/event-covers/${safeId}?v=${Date.now()}`;
+}
+
+export async function removeEventCoverImage(eventId: string): Promise<void> {
+  const safeId = eventId.replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!safeId) return;
+  await fs.unlink(path.join(config.eventCoversDir, `${safeId}.webp`)).catch(() => undefined);
+}
+
 // ---- Photos With Me ("Фото со мной") ----
 export async function processAndSaveWithMePhoto(
   inputPath: string,

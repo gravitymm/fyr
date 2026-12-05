@@ -199,6 +199,8 @@ export interface AboutProfile {
   bentoTiles?: BentoTile[];
 }
 
+export type EventRole = '' | 'suit' | 'camera' | 'both' | 'guest';
+
 export interface EventItem {
   id: string;
   title: string;
@@ -207,6 +209,14 @@ export interface EventItem {
   endDate: string | null;
   statusNote: string;
   url: string;
+  role: EventRole;
+  albumId: string | null;
+  albumName: string | null;
+  albumPhotoCount: number;
+  coverUrl: string | null;
+  previewUrls: string[];
+  lat: number | null;
+  lng: number | null;
   isPast: boolean;
   photoCount: number;
   createdAt: string;

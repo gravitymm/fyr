@@ -82,6 +82,7 @@ import {
   processAndSavePhoto,
   processAndSaveWithMePhoto,
   removeAvatarImage,
+  removeEventCoverImage,
   removePhotoFiles,
   removeRefSheetImage,
   removeSuitPhotoImage,
@@ -89,6 +90,7 @@ import {
   resolveMediaFile,
   resolveWithMeMediaFile,
   saveAvatarImage,
+  saveEventCoverImage,
   saveRefSheetImage,
   saveSuitPhotoImage,
 } from './media.js';
@@ -351,6 +353,25 @@ app.get('/api/media/suit-photos/:id', (req, res) => {
     return;
   }
   res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.type('image/webp');
+  res.sendFile(path.basename(filePath), {
+    root: path.dirname(filePath),
+    dotfiles: 'allow',
+  });
+});
+
+app.get('/api/media/event-covers/:id', (req, res) => {
+  const safeId = String(req.params.id).replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!safeId) {
+    res.status(404).end();
+    return;
+  }
+  const filePath = path.join(config.eventCoversDir, `${safeId}.webp`);
+  if (!fs.existsSync(filePath)) {
+    res.status(404).end();
+    return;
+  }
+  res.setHeader('Cache-Control', 'public, max-age=86400');
   res.type('image/webp');
   res.sendFile(path.basename(filePath), {
     root: path.dirname(filePath),
@@ -1210,8 +1231,8 @@ app.delete('/api/about/suit-photos/:id', requireOwner, async (req, res) => {
 });
 
 // ---- Events API ("Где встретить" / "Где был") ----
-app.get('/api/events', (_req, res) => {
-  res.json(listEvents());
+app.get('/api/events', (req, res) => {
+  res.json(listEvents(req.isOwner));
 });
 
 app.post('/api/events', requireOwner, (req, res) => {
@@ -1228,6 +1249,10 @@ app.post('/api/events', requireOwner, (req, res) => {
     endDate: typeof req.body?.endDate === 'string' ? req.body.endDate : null,
     statusNote: typeof req.body?.statusNote === 'string' ? req.body.statusNote : '',
     url: typeof req.body?.url === 'string' ? req.body.url : '',
+    role: req.body?.role,
+    albumId: typeof req.body?.albumId === 'string' ? req.body.albumId : null,
+    lat: typeof req.body?.lat === 'number' ? req.body.lat : null,
+    lng: typeof req.body?.lng === 'number' ? req.body.lng : null,
   });
   res.status(201).json(item);
 });
@@ -1242,6 +1267,10 @@ app.patch('/api/events/:id', requireOwner, (req, res) => {
     endDate: body.endDate === null || typeof body.endDate === 'string' ? body.endDate : undefined,
     statusNote: typeof body.statusNote === 'string' ? body.statusNote : undefined,
     url: typeof body.url === 'string' ? body.url : undefined,
+    role: typeof body.role === 'string' ? body.role : undefined,
+    albumId: body.albumId === null || typeof body.albumId === 'string' ? body.albumId : undefined,
+    lat: body.lat === null || typeof body.lat === 'number' ? body.lat : undefined,
+    lng: body.lng === null || typeof body.lng === 'number' ? body.lng : undefined,
   });
   if (!updated) {
     res.status(404).json({ error: 'Ивент не найден' });
@@ -1250,11 +1279,45 @@ app.patch('/api/events/:id', requireOwner, (req, res) => {
   res.json(updated);
 });
 
-app.delete('/api/events/:id', requireOwner, (req, res) => {
-  if (!deleteEvent(String(req.params.id))) {
+app.post('/api/events/:id/cover', requireOwner, upload.single('cover'), async (req, res) => {
+  const id = String(req.params.id);
+  try {
+    if (!req.file) {
+      res.status(400).json({ error: 'Выберите изображение для обложки' });
+      return;
+    }
+    const coverUrl = await saveEventCoverImage(id, req.file.path);
+    const updated = updateEvent(id, { coverUrl });
+    if (!updated) {
+      await removeEventCoverImage(id);
+      res.status(404).json({ error: 'Ивент не найден' });
+      return;
+    }
+    res.json(updated);
+  } catch (err) {
+    if (req.file?.path) fs.unlink(req.file.path, () => undefined);
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Ошибка загрузки обложки' });
+  }
+});
+
+app.delete('/api/events/:id/cover', requireOwner, async (req, res) => {
+  const id = String(req.params.id);
+  await removeEventCoverImage(id);
+  const updated = updateEvent(id, { coverUrl: null });
+  if (!updated) {
     res.status(404).json({ error: 'Ивент не найден' });
     return;
   }
+  res.json(updated);
+});
+
+app.delete('/api/events/:id', requireOwner, async (req, res) => {
+  const id = String(req.params.id);
+  if (!deleteEvent(id)) {
+    res.status(404).json({ error: 'Ивент не найден' });
+    return;
+  }
+  await removeEventCoverImage(id);
   res.json({ ok: true });
 });
 
