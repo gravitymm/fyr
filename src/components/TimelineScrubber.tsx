@@ -379,13 +379,22 @@ export function TimelineScrubber({
         )}
       </div>
 
-      {/* Mobile Touch Thumb Scrubber (appears cleanly on scroll, drags smoothly with live date bubble) */}
+      {/* Mobile Touch Thumb Scrubber — always visible along right edge, comfortable thumb grip + date bubble */}
       <div
         ref={mobileRailRef}
-        className={`md:hidden fixed right-0 top-[76px] bottom-[84px] w-11 z-30 pointer-events-none select-none transition-opacity duration-200 ${
-          mobileAwake || draggingMobile ? 'opacity-100' : 'opacity-0'
-        }`}
+        className="md:hidden fixed right-0 top-14 bottom-[62px] w-10 z-30 pointer-events-none select-none"
       >
+        {/* Subtle full-height edge track so scroll position is always clear */}
+        <div
+          className="pointer-events-none absolute right-0 top-0 bottom-0 w-[5px] border-l transition-opacity duration-200"
+          style={{
+            backgroundColor: 'var(--surface-2)',
+            borderColor: 'var(--border)',
+            opacity: draggingMobile || mobileAwake ? 0.85 : 0.45,
+          }}
+        />
+
+        {/* Active touch grip handle (always visible & grabbable) */}
         <div
           role="slider"
           aria-label="Быстрая прокрутка галереи"
@@ -419,23 +428,25 @@ export function TimelineScrubber({
             setDraggingMobile(false);
             wakeMobileHandle();
           }}
-          className="pointer-events-auto touch-none absolute right-0 -translate-y-1/2 w-8 h-12 rounded-l-2xl border border-r-0 shadow-xl backdrop-blur-xl flex items-center justify-center cursor-grab active:cursor-grabbing"
+          className="pointer-events-auto touch-none absolute right-0 -translate-y-1/2 w-7 h-11 rounded-l-2xl border border-r-0 shadow-lg backdrop-blur-xl flex items-center justify-center cursor-grab active:cursor-grabbing transition-[opacity,background-color,border-color,width] duration-150"
           style={{
-            top: `${Math.max(4, Math.min(96, progress * 100))}%`,
+            top: `clamp(22px, ${progress * 100}%, calc(100% - 22px))`,
+            width: draggingMobile ? '34px' : '28px',
+            opacity: draggingMobile || mobileAwake ? 1 : 0.72,
             backgroundColor: draggingMobile ? 'var(--accent)' : 'var(--surface)',
             borderColor: draggingMobile ? 'var(--accent)' : 'var(--border-strong)',
             color: draggingMobile ? 'var(--accent-fg)' : 'var(--text-2)',
           }}
         >
-          <GripVertical className="w-4 h-4" />
+          <GripVertical className="w-3.5 h-3.5" />
         </div>
 
-        {/* Big readable date bubble to the left of the thumb while scrubbing */}
+        {/* Readable date bubble to the left of the thumb while scrubbing */}
         {draggingMobile && (
           <div
-            className="pointer-events-none absolute right-11 -translate-y-1/2 px-3.5 py-2 rounded-2xl border shadow-2xl backdrop-blur-xl whitespace-nowrap"
+            className="pointer-events-none absolute right-10 -translate-y-1/2 px-3.5 py-2 rounded-2xl border shadow-2xl backdrop-blur-xl whitespace-nowrap"
             style={{
-              top: `${Math.max(5, Math.min(95, progress * 100))}%`,
+              top: `clamp(24px, ${progress * 100}%, calc(100% - 24px))`,
               backgroundColor: 'var(--surface)',
               borderColor: 'var(--accent)',
               color: 'var(--text)',
