@@ -7,17 +7,23 @@ import {
   Calendar,
   Camera,
   Check,
+  Copy,
   FileText,
   FolderOpen,
+  Globe,
   GripHorizontal,
   Heart,
   Image as ImageIcon,
   Images,
   Link2,
+  Mail,
+  MessageCircle,
   PawPrint,
   Pencil,
+  Play,
   Plus,
   RotateCcw,
+  Send,
   Shuffle,
   Sparkles,
   Trash2,
@@ -1800,99 +1806,265 @@ function TileContent({
     );
   }
 
-  // 5. LINKS (editable label, value, URL + compact shrinking!)
+  // 5. LINKS (modern interactive mini-tiles with service icons, titles & copy/open!)
   if (tile.type === 'links') {
     const allLinks = tile.links || [];
-    const maxShown = compact ? 2 : tile.h === 2 ? 4 : allLinks.length;
+    const colsClass =
+      tile.w <= 3 ? 'grid-cols-1' : tile.w >= 7 ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2';
+    const maxShown = compact
+      ? tile.w <= 3
+        ? 1
+        : 2
+      : tile.h === 2
+        ? tile.w <= 3
+          ? 2
+          : tile.w >= 7
+            ? 6
+            : 4
+        : allLinks.length;
     const shownLinks = editing ? allLinks : allLinks.slice(0, maxShown);
 
+    const resolveLinkVisual = (label: string, value: string, url: string) => {
+      const hay = `${label} ${value} ${url}`.toLowerCase();
+      if (hay.includes('telegram') || hay.includes('t.me') || hay.includes('тг')) {
+        return { Icon: Send, bg: 'rgba(56, 189, 248, 0.14)', color: '#38bdf8' };
+      }
+      if (hay.includes('discord') || hay.includes('дискорд')) {
+        return { Icon: MessageCircle, bg: 'rgba(129, 140, 248, 0.16)', color: '#818cf8' };
+      }
+      if (hay.includes('mail') || hay.includes('почт') || hay.includes('mailto:')) {
+        return { Icon: Mail, bg: 'rgba(251, 191, 36, 0.15)', color: '#f59e0b' };
+      }
+      if (hay.includes('youtube') || hay.includes('youtu.be') || hay.includes('twitch')) {
+        return { Icon: Play, bg: 'rgba(244, 63, 94, 0.15)', color: '#f43f5e' };
+      }
+      if (hay.includes('фото') || hay.includes('instagram') || hay.includes('камер') || hay.includes('канал')) {
+        return { Icon: Camera, bg: 'rgba(168, 85, 247, 0.15)', color: '#a855f7' };
+      }
+      if (hay.includes('http://') || hay.includes('https://') || hay.includes('.ru') || hay.includes('.com')) {
+        return { Icon: Globe, bg: 'var(--accent-soft)', color: 'var(--accent)' };
+      }
+      return { Icon: Link2, bg: 'var(--accent-soft)', color: 'var(--accent)' };
+    };
+
+    const resolveHref = (rawUrl: string, rawVal: string): string | null => {
+      const u = (rawUrl || '').trim();
+      if (u && u !== '#' && u !== 'https://') {
+        if (/^(https?:\/\/|mailto:)/i.test(u)) return u;
+        if (u.startsWith('@') && u.length > 1) return `https://t.me/${u.slice(1)}`;
+        if (/^t\.me\//i.test(u)) return `https://${u}`;
+        if (/^[a-z0-9.-]+\.[a-z]{2,}/i.test(u)) return `https://${u}`;
+      }
+      const v = (rawVal || '').trim();
+      if (/^t\.me\//i.test(v)) return `https://${v}`;
+      if (/^https?:\/\//i.test(v)) return v;
+      return null;
+    };
+
+    const isAccentTone = tile.tone === 'accent';
+
     return (
-      <div className="space-y-2 w-full">
+      <div className="flex flex-col h-full w-full gap-2.5">
         {editing ? (
           <input
             type="text"
             value={tile.title}
             onChange={(e) => onUpdate({ title: e.target.value })}
-            className="w-full px-2.5 py-1 rounded-lg border text-sm font-semibold"
+            className="w-full px-2.5 py-1 rounded-lg border text-sm font-semibold shrink-0"
             style={fieldStyle}
           />
         ) : (
-          <h2 className="text-sm font-semibold truncate pr-6">{tile.title}</h2>
+          tile.title && <h2 className="text-sm font-semibold truncate pr-6 shrink-0">{tile.title}</h2>
         )}
 
-        <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
-          {shownLinks.map((link, i) => (
-            <div key={link.id} className={`${compact ? 'py-1' : 'py-1.5'} first:pt-0 last:pb-0 flex items-center justify-between gap-1.5`} style={{ borderColor: 'var(--border)' }}>
-              {editing ? (
-                <div className="flex items-center gap-1 w-full min-w-0">
-                  <input
-                    type="text"
-                    value={link.label}
-                    placeholder="Название"
-                    onChange={(e) => {
-                      const next = [...allLinks];
-                      next[i] = { ...link, label: e.target.value };
-                      onUpdate({ links: next });
-                    }}
-                    className="w-20 shrink-0 px-1.5 py-0.5 rounded border text-xs"
-                    style={fieldStyle}
-                  />
-                  <input
-                    type="text"
-                    value={link.value}
-                    placeholder="Ник"
-                    onChange={(e) => {
-                      const next = [...allLinks];
-                      next[i] = { ...link, value: e.target.value };
-                      onUpdate({ links: next });
-                    }}
-                    className="flex-1 min-w-0 px-1.5 py-0.5 rounded border text-xs font-medium"
-                    style={fieldStyle}
-                  />
-                  <input
-                    type="text"
-                    value={link.url}
-                    placeholder="URL"
-                    onChange={(e) => {
-                      const next = [...allLinks];
-                      next[i] = { ...link, url: e.target.value };
-                      onUpdate({ links: next });
-                    }}
-                    className="w-20 shrink-0 px-1.5 py-0.5 rounded border text-[10px] font-mono"
-                    style={fieldStyle}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => onUpdate({ links: allLinks.filter((x) => x.id !== link.id) })}
-                    className="w-5 h-5 flex items-center justify-center shrink-0 cursor-pointer"
-                    style={{ color: 'var(--danger)' }}
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ) : (
-                <a
-                  href={link.url || '#'}
-                  target={link.url?.startsWith('http') ? '_blank' : undefined}
-                  rel="noreferrer"
-                  onClick={(e) => {
-                    if (!link.url || link.url === '#') {
-                      e.preventDefault();
-                      onToast(`Скопировано: ${link.value}`);
-                    }
+        {editing ? (
+          <div className="space-y-1.5 w-full overflow-y-auto pr-0.5">
+            {shownLinks.map((link, i) => (
+              <div
+                key={link.id}
+                className="flex items-center gap-1.5 p-1.5 rounded-xl border w-full min-w-0"
+                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+              >
+                <input
+                  type="text"
+                  value={link.label}
+                  placeholder="Название"
+                  onChange={(e) => {
+                    const next = [...allLinks];
+                    next[i] = { ...link, label: e.target.value };
+                    onUpdate({ links: next });
                   }}
-                  className="flex items-center justify-between gap-2 w-full min-w-0 group/l"
+                  className="w-24 shrink-0 px-2 py-1 rounded-lg border text-xs font-medium"
+                  style={fieldStyle}
+                />
+                <input
+                  type="text"
+                  value={link.value}
+                  placeholder="Ник / подпись"
+                  onChange={(e) => {
+                    const next = [...allLinks];
+                    next[i] = { ...link, value: e.target.value };
+                    onUpdate({ links: next });
+                  }}
+                  className="flex-1 min-w-0 px-2 py-1 rounded-lg border text-xs"
+                  style={fieldStyle}
+                />
+                <input
+                  type="text"
+                  value={link.url}
+                  placeholder="URL"
+                  onChange={(e) => {
+                    const next = [...allLinks];
+                    next[i] = { ...link, url: e.target.value };
+                    onUpdate({ links: next });
+                  }}
+                  className="w-24 shrink-0 px-2 py-1 rounded-lg border text-[10px] font-mono"
+                  style={fieldStyle}
+                />
+                <button
+                  type="button"
+                  onClick={() => onUpdate({ links: allLinks.filter((x) => x.id !== link.id) })}
+                  className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 cursor-pointer hover:bg-rose-500/15"
+                  style={{ color: 'var(--danger)' }}
                 >
-                  <span className="text-xs truncate" style={{ color: mutedColor }}>{link.label}</span>
-                  <span className="inline-flex items-center gap-1 text-xs font-medium shrink-0">
-                    <span className="truncate max-w-[140px]">{link.value}</span>
-                    <ArrowUpRight className="w-3.5 h-3.5 opacity-50 group-hover/l:opacity-100" />
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className={`grid ${colsClass} gap-2 flex-1 min-h-0 content-start`}>
+            {shownLinks.map((link) => {
+              const href = resolveHref(link.url, link.value);
+              const { Icon, bg, color } = resolveLinkVisual(link.label, link.value, link.url);
+              const handleCopy = () => {
+                const text = link.value || link.label;
+                if (navigator.clipboard?.writeText) {
+                  void navigator.clipboard.writeText(text).catch(() => undefined);
+                }
+                onToast(`Скопировано: ${text}`);
+              };
+
+              const cardStyle: React.CSSProperties = isAccentTone
+                ? {
+                    backgroundColor: 'rgba(255,255,255,0.12)',
+                    borderColor: 'rgba(255,255,255,0.2)',
+                    color: '#ffffff',
+                  }
+                : {
+                    backgroundColor: 'var(--surface-2)',
+                    borderColor: 'var(--border)',
+                    color: 'var(--text)',
+                  };
+
+              const innerContent = compact ? (
+                <>
+                  <span
+                    className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+                    style={
+                      isAccentTone
+                        ? { backgroundColor: 'rgba(255,255,255,0.18)', color: '#fff' }
+                        : { backgroundColor: bg, color }
+                    }
+                  >
+                    <Icon className="w-3.5 h-3.5" />
                   </span>
-                </a>
-              )}
-            </div>
-          ))}
-        </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold truncate leading-tight">{link.label || link.value}</div>
+                    {link.value && link.label && (
+                      <div
+                        className="text-[10.5px] truncate leading-tight mt-0.5"
+                        style={{ color: isAccentTone ? 'rgba(255,255,255,0.75)' : 'var(--muted)' }}
+                      >
+                        {link.value}
+                      </div>
+                    )}
+                  </div>
+                  {href ? (
+                    <ArrowUpRight className="w-3.5 h-3.5 shrink-0 opacity-50 group-hover/lt:opacity-100 transition-opacity" />
+                  ) : (
+                    <Copy className="w-3 h-3 shrink-0 opacity-45 group-hover/lt:opacity-95 transition-opacity" />
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between gap-2 w-full">
+                    <span
+                      className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                      style={
+                        isAccentTone
+                          ? { backgroundColor: 'rgba(255,255,255,0.18)', color: '#fff' }
+                          : { backgroundColor: bg, color }
+                      }
+                    >
+                      <Icon className="w-4 h-4" />
+                    </span>
+                    {href ? (
+                      <ArrowUpRight
+                        className="w-3.5 h-3.5 shrink-0 opacity-45 group-hover/lt:opacity-100 group-hover/lt:translate-x-0.5 group-hover/lt:-translate-y-0.5 transition-all"
+                        style={{ color: isAccentTone ? '#fff' : 'var(--muted)' }}
+                      />
+                    ) : (
+                      <Copy
+                        className="w-3.5 h-3.5 shrink-0 opacity-45 group-hover/lt:opacity-100 transition-opacity"
+                        style={{ color: isAccentTone ? '#fff' : 'var(--muted)' }}
+                      />
+                    )}
+                  </div>
+
+                  <div className="min-w-0 w-full mt-2">
+                    <div className="text-[12.5px] font-semibold truncate leading-snug">
+                      {link.label || link.value}
+                    </div>
+                    {link.value && link.label && (
+                      <div
+                        className="text-[11px] truncate leading-snug mt-0.5"
+                        style={{ color: isAccentTone ? 'rgba(255,255,255,0.75)' : 'var(--muted)' }}
+                      >
+                        {link.value}
+                      </div>
+                    )}
+                  </div>
+                </>
+              );
+
+              if (href) {
+                return (
+                  <a
+                    key={link.id}
+                    href={href}
+                    target={href.startsWith('http') ? '_blank' : undefined}
+                    rel="noreferrer"
+                    className={`group/lt rounded-2xl border transition-all duration-150 hover:border-[var(--accent-border)] hover:-translate-y-0.5 ${
+                      compact
+                        ? 'px-2.5 py-2 flex items-center gap-2'
+                        : 'p-3 flex flex-col justify-between min-h-[78px]'
+                    }`}
+                    style={cardStyle}
+                  >
+                    {innerContent}
+                  </a>
+                );
+              }
+
+              return (
+                <button
+                  key={link.id}
+                  type="button"
+                  onClick={handleCopy}
+                  className={`group/lt rounded-2xl border text-left cursor-pointer transition-all duration-150 hover:border-[var(--accent-border)] hover:-translate-y-0.5 ${
+                    compact
+                      ? 'px-2.5 py-2 flex items-center gap-2'
+                      : 'p-3 flex flex-col justify-between min-h-[78px]'
+                  }`}
+                  style={cardStyle}
+                >
+                  {innerContent}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {editing && (
           <button
@@ -1901,11 +2073,11 @@ function TileContent({
               onUpdate({
                 links: [
                   ...allLinks,
-                  { id: `l-${Date.now()}`, label: 'Ссылка', value: '@handle', url: 'https://' },
+                  { id: `l-${Date.now()}`, label: 'Telegram', value: '@handle', url: '' },
                 ],
               })
             }
-            className="text-xs inline-flex items-center gap-1 cursor-pointer"
+            className="text-xs inline-flex items-center gap-1 cursor-pointer shrink-0"
             style={{ color: 'var(--accent)' }}
           >
             <Plus className="w-3.5 h-3.5" />

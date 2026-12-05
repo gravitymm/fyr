@@ -287,8 +287,7 @@ export default function App() {
     }, 3200);
   }, []);
 
-  const effectiveSection: GallerySection =
-    route.tab === 'gallery' && route.isRoot && !auth.isOwner ? 'albums' : route.section;
+  const effectiveSection: GallerySection = route.section;
 
   const activeAlbum = useMemo(
     () => (route.albumId ? albums.find((a) => a.id === route.albumId) || null : null),
