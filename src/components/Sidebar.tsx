@@ -11,6 +11,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useSlidingIndicator } from '../utils/useSlidingIndicator';
 import type { GalleryCounts } from '../../shared/types';
 
 export type GallerySection =
@@ -90,6 +91,10 @@ export function Sidebar({
   const isMobileMoreActive =
     isOwner && (section === 'favorites' || section === 'private' || section === 'shares' || section === 'trash');
 
+  const desktopNav = useSlidingIndicator(section, [isOwner, hidePrivate]);
+  const mobileActiveKey = isMobileMoreActive || mobileMoreOpen ? '__more__' : section;
+  const mobileNav = useSlidingIndicator(mobileActiveKey, [isOwner]);
+
   function handleNavClick(e: React.MouseEvent, id: GallerySection) {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
@@ -103,36 +108,26 @@ export function Sidebar({
     return (
       <a
         key={item.id}
+        ref={desktopNav.registerItem(item.id)}
         href={SECTION_PATHS[item.id]}
         onClick={(e) => handleNavClick(e, item.id)}
-        className={`w-full flex items-center justify-between gap-2.5 pl-5 pr-4 py-2.5 rounded-r-full rounded-l-none text-[13.5px] transition-colors cursor-pointer ${
-          active
-            ? 'border-y border-r border-l-0 font-semibold'
-            : 'border-y border-r border-l-0 border-transparent hover:bg-[var(--surface-hover)]'
+        className={`relative z-10 w-full flex items-center justify-between gap-2.5 pl-5 pr-4 py-2.5 rounded-r-full rounded-l-none text-[13.5px] transition-colors cursor-pointer border-y border-r border-l-0 border-transparent ${
+          active ? 'font-semibold' : 'hover:bg-[var(--surface-hover)]'
         }`}
-        style={
-          active
-            ? {
-                backgroundColor: 'var(--surface)',
-                borderColor: 'var(--border-strong)',
-                color: 'var(--text)',
-              }
-            : {
-                backgroundColor: 'transparent',
-                color: 'var(--text-2)',
-              }
-        }
+        style={{
+          color: active ? 'var(--text)' : 'var(--text-2)',
+        }}
       >
         <span className="flex items-center gap-3 min-w-0">
           <Icon
-            className="w-4 h-4 shrink-0"
+            className="w-4 h-4 shrink-0 transition-colors"
             style={{ color: active ? 'var(--accent)' : 'var(--muted)' }}
           />
           <span className="truncate">{item.label}</span>
         </span>
         {typeof item.count === 'number' && item.count > 0 && (
           <span
-            className="text-[11px] font-mono tabular-nums"
+            className="text-[11px] font-mono tabular-nums transition-colors"
             style={{ color: active ? 'var(--accent)' : 'var(--muted)' }}
           >
             {item.count}
@@ -144,7 +139,7 @@ export function Sidebar({
 
   return (
     <>
-      {/* Desktop Left-Edge Flush Sidebar */}
+      {/* Desktop Left-Edge Flush Sidebar with sliding active pill */}
       <aside
         className="hidden md:flex flex-col w-52 shrink-0 border-r sticky top-14 h-[calc(100vh-3.5rem)] pl-0 pr-3 py-4 gap-1 overflow-y-auto select-none"
         style={{
@@ -152,18 +147,37 @@ export function Sidebar({
           backgroundColor: 'var(--bg)',
         }}
       >
-        <nav className="space-y-1" aria-label="Разделы галереи">
-          {primaryItems.map(renderLink)}
-        </nav>
+        <div ref={desktopNav.containerRef} className="relative flex flex-col">
+          {desktopNav.rect.ready && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 left-0 rounded-r-full rounded-l-none border-y border-r border-l-0"
+              style={{
+                transform: `translate3d(${desktopNav.rect.x}px, ${desktopNav.rect.y}px, 0)`,
+                width: `${desktopNav.rect.width}px`,
+                height: `${desktopNav.rect.height}px`,
+                backgroundColor: 'var(--surface)',
+                borderColor: 'var(--border-strong)',
+                transition: desktopNav.rect.animated
+                  ? 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), height 240ms cubic-bezier(0.22, 1, 0.36, 1)'
+                  : 'none',
+              }}
+            />
+          )}
 
-        {isOwner && ownerItems.length > 0 && (
-          <>
-            <div className="my-3 h-px ml-4 mr-1" style={{ backgroundColor: 'var(--border)' }} />
-            <nav className="space-y-1" aria-label="Разделы владельца">
-              {ownerItems.map(renderLink)}
-            </nav>
-          </>
-        )}
+          <nav className="space-y-1" aria-label="Разделы галереи">
+            {primaryItems.map(renderLink)}
+          </nav>
+
+          {isOwner && ownerItems.length > 0 && (
+            <>
+              <div className="my-3 h-px ml-4 mr-1" style={{ backgroundColor: 'var(--border)' }} />
+              <nav className="space-y-1" aria-label="Разделы владельца">
+                {ownerItems.map(renderLink)}
+              </nav>
+            </>
+          )}
+        </div>
       </aside>
 
       {/* Mobile "Ещё" Bottom Sheet (gives owner 1-tap access to избранное, скрытое, ссылки, корзина) */}
@@ -240,7 +254,22 @@ export function Sidebar({
         }}
         aria-label="Мобильная навигация галереи"
       >
-        <div className="h-14 flex items-center justify-around">
+        <div ref={mobileNav.containerRef} className="relative h-14 flex items-center justify-around">
+          {mobileNav.rect.ready && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 left-0 rounded-full"
+              style={{
+                transform: `translate3d(${mobileNav.rect.x}px, ${mobileNav.rect.y}px, 0)`,
+                width: `${mobileNav.rect.width}px`,
+                height: `${mobileNav.rect.height}px`,
+                backgroundColor: 'var(--accent-soft)',
+                transition: mobileNav.rect.animated
+                  ? 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), width 240ms cubic-bezier(0.22, 1, 0.36, 1)'
+                  : 'none',
+              }}
+            />
+          )}
           {[
             { id: 'search' as GallerySection, label: 'поиск', icon: Search },
             { id: 'all' as GallerySection, label: 'фото', icon: ImageIcon },
@@ -255,16 +284,13 @@ export function Sidebar({
                 key={item.id}
                 href={SECTION_PATHS[item.id]}
                 onClick={(e) => handleNavClick(e, item.id)}
-                className="flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10.5px] cursor-pointer transition-colors"
+                className="relative z-10 flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10.5px] cursor-pointer transition-colors"
                 style={{
                   color: active ? 'var(--accent)' : 'var(--muted)',
                   fontWeight: active ? 600 : 400,
                 }}
               >
-                <span
-                  className="px-3 py-1 rounded-full transition-colors"
-                  style={{ backgroundColor: active ? 'var(--accent-soft)' : 'transparent' }}
-                >
+                <span ref={mobileNav.registerItem(item.id)} className="px-3 py-1 rounded-full">
                   <Icon className="w-4 h-4" />
                 </span>
                 <span>{item.label}</span>
@@ -278,18 +304,13 @@ export function Sidebar({
               onClick={() => setMobileMoreOpen((v) => !v)}
               aria-label="Ещё разделы"
               aria-expanded={mobileMoreOpen}
-              className="flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10.5px] cursor-pointer transition-colors"
+              className="relative z-10 flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10.5px] cursor-pointer transition-colors"
               style={{
                 color: isMobileMoreActive || mobileMoreOpen ? 'var(--accent)' : 'var(--muted)',
                 fontWeight: isMobileMoreActive || mobileMoreOpen ? 600 : 400,
               }}
             >
-              <span
-                className="px-3 py-1 rounded-full transition-colors"
-                style={{
-                  backgroundColor: isMobileMoreActive || mobileMoreOpen ? 'var(--accent-soft)' : 'transparent',
-                }}
-              >
+              <span ref={mobileNav.registerItem('__more__')} className="px-3 py-1 rounded-full">
                 <MoreHorizontal className="w-4 h-4" />
               </span>
               <span>ещё</span>

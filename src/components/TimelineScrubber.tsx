@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { GripVertical } from 'lucide-react';
 
 export interface TimelineStop {
@@ -218,9 +219,9 @@ export function TimelineScrubber({
   const mobileTooltip = stopForRatio(progress);
   const desktopEngaged = draggingDesktop || hoverRatio !== null;
 
-  return (
+  return createPortal(
     <>
-      {/* Desktop Timeline Scrollbar — flush against right edge, full height to floor, horizontal playhead line */}
+      {/* Desktop Timeline Scrollbar — portaled to body so it's ALWAYS flush to viewport right edge */}
       <div
         ref={desktopRailRef}
         role="slider"
@@ -449,6 +450,7 @@ export function TimelineScrubber({
           </div>
         )}
       </div>
-    </>
+    </>,
+    document.body
   );
 }

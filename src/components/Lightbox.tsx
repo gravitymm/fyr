@@ -155,24 +155,6 @@ export function Lightbox({
   const [loadedMediumUrl, setLoadedMediumUrl] = useState<string | null>(null);
   const [loadedOriginalUrl, setLoadedOriginalUrl] = useState<string | null>(null);
   const [loadingOriginalUrl, setLoadingOriginalUrl] = useState<string | null>(null);
-  const prevIndexRef = useRef<number>(-1);
-  const [slideAnim, setSlideAnim] = useState<'fyr-lb-open' | 'fyr-lb-next' | 'fyr-lb-prev'>('fyr-lb-open');
-
-  useEffect(() => {
-    if (!photo) {
-      prevIndexRef.current = -1;
-      return;
-    }
-    const prevIdx = prevIndexRef.current;
-    if (prevIdx < 0 || index < 0) {
-      setSlideAnim('fyr-lb-open');
-    } else if (index > prevIdx) {
-      setSlideAnim('fyr-lb-next');
-    } else if (index < prevIdx) {
-      setSlideAnim('fyr-lb-prev');
-    }
-    prevIndexRef.current = index;
-  }, [photo?.id, index]);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -632,7 +614,7 @@ export function Lightbox({
 
   return (
     <div
-      className="fyr-lightbox-backdrop fixed inset-0 z-50 bg-black flex text-zinc-100 overflow-hidden"
+      className="fixed inset-0 z-50 bg-black flex text-zinc-100 overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label={photo.title}
@@ -688,11 +670,7 @@ export function Lightbox({
                       }
                 }
               >
-                <ThumbsUp
-                  key={photo.likedByMe ? 'liked' : 'idle'}
-                  className={`w-3.5 h-3.5 ${photo.likedByMe ? 'fyr-pop' : ''}`}
-                  fill={photo.likedByMe ? 'currentColor' : 'none'}
-                />
+                <ThumbsUp className="w-3.5 h-3.5" fill={photo.likedByMe ? 'currentColor' : 'none'} />
                 {photo.likesCount > 0 && <span className="tabular-nums">{photo.likesCount}</span>}
               </button>
             )}
@@ -740,11 +718,7 @@ export function Lightbox({
                   className="w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 flex items-center justify-center cursor-pointer transition-colors"
                   style={{ color: photo.isFavorite ? '#f43f5e' : '#e4e4e7' }}
                 >
-                  <Heart
-                    key={photo.isFavorite ? 'fav' : 'idle'}
-                    className={`w-4 h-4 ${photo.isFavorite ? 'fyr-pop' : ''}`}
-                    fill={photo.isFavorite ? 'currentColor' : 'none'}
-                  />
+                  <Heart className="w-4 h-4" fill={photo.isFavorite ? 'currentColor' : 'none'} />
                 </button>
                 <button
                   type="button"
@@ -1035,7 +1009,7 @@ export function Lightbox({
               transition: isDragging ? 'none' : 'transform 120ms cubic-bezier(0.2, 0, 0, 1), opacity 180ms ease-out',
             }}
             className={`w-full h-full object-contain will-change-transform ${
-              mediumLoaded ? `opacity-100 ${slideAnim}` : 'opacity-0'
+              mediumLoaded ? 'opacity-100' : 'opacity-0'
             }`}
           />
 

@@ -2345,9 +2345,7 @@ export default function App() {
           )}
         </div>
       ) : route.tab === 'about' ? (
-        <main key={`about-${route.aboutSubTab}`} className="fyr-page-enter flex-1 pb-12">
-          {renderAboutContent(false)}
-        </main>
+        <main className="flex-1 pb-12">{renderAboutContent(false)}</main>
       ) : (
         <div className="flex-1 flex min-w-0">
           <Sidebar
@@ -2358,10 +2356,7 @@ export default function App() {
             hidePrivate={hidePrivate}
           />
 
-          <main
-            key={`gal-${effectiveSection}-${route.albumId || ''}`}
-            className="fyr-page-enter flex-1 min-w-0 px-4 md:px-7 py-5 md:py-6 pb-24 md:pb-16"
-          >
+          <main className="flex-1 min-w-0 px-4 md:px-7 py-5 md:py-6 pb-24 md:pb-16">
             {effectiveSection === 'trash' && auth.isOwner ? (
               <TrashView
                 photos={photos}

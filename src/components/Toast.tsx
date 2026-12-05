@@ -24,7 +24,7 @@ export function ToastStack({ toasts, onDismiss, offsetBottom }: ToastStackProps)
       {toasts.map((toast) => (
         <div
           key={toast.id}
-          className="fyr-toast-in flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border shadow-xl text-sm backdrop-blur-xl"
+          className="animate-fade-in flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border shadow-xl text-sm"
           style={{
             backgroundColor: 'var(--surface)',
             borderColor: toast.tone === 'error' ? 'var(--private-border)' : 'var(--border-strong)',

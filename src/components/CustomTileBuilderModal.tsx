@@ -405,14 +405,14 @@ export function CustomTileBuilderModal({
 
   return (
     <div
-      className="fyr-modal-backdrop fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-label="Конструктор плитки"
       onClick={onClose}
     >
       <div
-        className="fyr-modal-panel w-full max-w-4xl max-h-[88vh] rounded-3xl border shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-4xl max-h-[88vh] rounded-3xl border shadow-2xl flex flex-col overflow-hidden"
         style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
         onClick={(e) => e.stopPropagation()}
       >

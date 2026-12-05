@@ -120,15 +120,14 @@ export function AlbumsView({
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-          {albums.map((album, idx) => (
+          {albums.map((album) => (
             <article
               key={album.id}
               onClick={() => onOpenAlbum(album)}
-              style={{ animationDelay: `${Math.min(idx, 12) * 24}ms` }}
-              className="fyr-card-in group text-left space-y-2 cursor-pointer"
+              className="group text-left space-y-2 cursor-pointer"
             >
               <div
-                className="fyr-card-hover relative aspect-square rounded-2xl overflow-hidden border group-hover:border-[var(--accent-border)]"
+                className="relative aspect-square rounded-2xl overflow-hidden border transition-all group-hover:border-[var(--accent-border)]"
                 style={{
                   backgroundColor: 'var(--surface-2)',
                   borderColor: album.isPrivate ? 'var(--private-border)' : 'var(--border)',

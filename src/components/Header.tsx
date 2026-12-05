@@ -11,6 +11,7 @@ import {
   Shield,
   Sun,
 } from 'lucide-react';
+import { useSlidingIndicator } from '../utils/useSlidingIndicator';
 
 export type MainTab = 'gallery' | 'about';
 export type AboutSubTab = 'overview' | 'fursuit' | 'photos' | 'events';
@@ -116,17 +117,20 @@ export function Header({
     onNavigatePath(path);
   }
 
-  const pillActiveStyle = {
-    backgroundColor: 'var(--nav-pill)',
-    borderColor: 'var(--nav-pill-border)',
-    color: 'var(--text)',
-  };
+  const mainNav = useSlidingIndicator(activeTab);
+  const aboutDesktopNav = useSlidingIndicator(activeTab === 'about' ? aboutSubTab : null, [
+    activeTab,
+    pendingWithMeCount,
+    isOwner,
+  ]);
+  const aboutMobileNav = useSlidingIndicator(activeTab === 'about' ? aboutSubTab : null, [
+    activeTab,
+    pendingWithMeCount,
+    isOwner,
+  ]);
 
-  const pillIdleStyle = {
-    backgroundColor: 'transparent',
-    borderColor: 'transparent',
-    color: 'var(--muted)',
-  };
+  const indicatorTransition =
+    'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), width 240ms cubic-bezier(0.22, 1, 0.36, 1)';
 
   return (
     <div className="sticky top-0 z-40 shrink-0">
@@ -148,25 +152,46 @@ export function Header({
             {siteName || 'фыр'}
           </a>
 
-          <nav className="flex items-center gap-0.5 sm:gap-1 shrink-0" aria-label="Навигация по сайту">
+          <div
+            ref={mainNav.containerRef}
+            className="relative flex items-center gap-0.5 sm:gap-1 shrink-0"
+            role="navigation"
+            aria-label="Навигация по сайту"
+          >
+            {mainNav.rect.ready && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-0 left-0 rounded-xl border"
+                style={{
+                  transform: `translate3d(${mainNav.rect.x}px, ${mainNav.rect.y}px, 0)`,
+                  width: `${mainNav.rect.width}px`,
+                  height: `${mainNav.rect.height}px`,
+                  backgroundColor: 'var(--nav-pill)',
+                  borderColor: 'var(--nav-pill-border)',
+                  transition: mainNav.rect.animated ? indicatorTransition : 'none',
+                }}
+              />
+            )}
             <a
+              ref={mainNav.registerItem('gallery')}
               href="/"
               onClick={(e) => handleLinkClick(e, '/')}
-              className="px-2.5 sm:px-3.5 py-1.5 rounded-xl text-[13px] font-medium whitespace-nowrap transition-all cursor-pointer border"
-              style={activeTab === 'gallery' ? pillActiveStyle : pillIdleStyle}
+              className="relative z-10 px-2.5 sm:px-3.5 py-1.5 rounded-xl text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer border border-transparent"
+              style={{ color: activeTab === 'gallery' ? 'var(--text)' : 'var(--muted)' }}
             >
               галерея
             </a>
 
             <a
+              ref={mainNav.registerItem('about')}
               href="/about"
               onClick={(e) => handleLinkClick(e, '/about')}
-              className="px-2.5 sm:px-3.5 py-1.5 rounded-xl text-[13px] font-medium whitespace-nowrap transition-all cursor-pointer border"
-              style={activeTab === 'about' ? pillActiveStyle : pillIdleStyle}
+              className="relative z-10 px-2.5 sm:px-3.5 py-1.5 rounded-xl text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer border border-transparent"
+              style={{ color: activeTab === 'about' ? 'var(--text)' : 'var(--muted)' }}
             >
               обо мне
             </a>
-          </nav>
+          </div>
 
           {activeTab === 'about' && (
             <>
@@ -174,17 +199,35 @@ export function Header({
                 className="hidden md:block h-5 w-px mx-2 shrink-0"
                 style={{ backgroundColor: 'var(--border-strong)' }}
               />
-              <div className="hidden md:flex items-center gap-1 shrink-0 animate-fade">
+              <div
+                ref={aboutDesktopNav.containerRef}
+                className="relative hidden md:flex items-center gap-1 shrink-0"
+              >
+                {aboutDesktopNav.rect.ready && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-0 left-0 rounded-xl border"
+                    style={{
+                      transform: `translate3d(${aboutDesktopNav.rect.x}px, ${aboutDesktopNav.rect.y}px, 0)`,
+                      width: `${aboutDesktopNav.rect.width}px`,
+                      height: `${aboutDesktopNav.rect.height}px`,
+                      backgroundColor: 'var(--nav-pill)',
+                      borderColor: 'var(--nav-pill-border)',
+                      transition: aboutDesktopNav.rect.animated ? indicatorTransition : 'none',
+                    }}
+                  />
+                )}
                 {ABOUT_SUB_ITEMS.map((sub) => {
                   const active = aboutSubTab === sub.id;
                   const showBadge = sub.id === 'photos' && isOwner && pendingWithMeCount > 0;
                   return (
                     <a
                       key={sub.id}
+                      ref={aboutDesktopNav.registerItem(sub.id)}
                       href={sub.path}
                       onClick={(e) => handleLinkClick(e, sub.path)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-[13px] font-medium whitespace-nowrap transition-all cursor-pointer border"
-                      style={active ? pillActiveStyle : pillIdleStyle}
+                      className="relative z-10 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer border border-transparent"
+                      style={{ color: active ? 'var(--text)' : 'var(--muted)' }}
                     >
                       <span>{sub.label}</span>
                       {showBadge && (
@@ -286,7 +329,7 @@ export function Header({
 
             {settingsMenuOpen && (
               <div
-                className="fyr-modal-panel absolute right-0 mt-2 w-60 rounded-2xl border p-2 shadow-2xl z-50 space-y-1 backdrop-blur-xl"
+                className="animate-fade-in absolute right-0 mt-2 w-60 rounded-2xl border p-2 shadow-2xl z-50 space-y-1 backdrop-blur-xl"
                 style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
               >
                 <div className="px-3 py-1.5 border-b text-[11px] font-semibold uppercase tracking-wider" style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
@@ -444,20 +487,36 @@ export function Header({
       {/* Mobile About sub-navigation strip */}
       {activeTab === 'about' && (
         <div
-          className="md:hidden border-b px-3 py-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar backdrop-blur-xl"
+          ref={aboutMobileNav.containerRef}
+          className="relative md:hidden border-b px-3 py-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar backdrop-blur-xl"
           style={{ backgroundColor: 'var(--header-bg)', borderColor: 'var(--border)' }}
           aria-label="Разделы Обо мне"
         >
+          {aboutMobileNav.rect.ready && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 left-0 rounded-xl border"
+              style={{
+                transform: `translate3d(${aboutMobileNav.rect.x}px, ${aboutMobileNav.rect.y}px, 0)`,
+                width: `${aboutMobileNav.rect.width}px`,
+                height: `${aboutMobileNav.rect.height}px`,
+                backgroundColor: 'var(--nav-pill)',
+                borderColor: 'var(--nav-pill-border)',
+                transition: aboutMobileNav.rect.animated ? indicatorTransition : 'none',
+              }}
+            />
+          )}
           {ABOUT_SUB_ITEMS.map((sub) => {
             const active = aboutSubTab === sub.id;
             const showBadge = sub.id === 'photos' && isOwner && pendingWithMeCount > 0;
             return (
               <a
                 key={sub.id}
+                ref={aboutMobileNav.registerItem(sub.id)}
                 href={sub.path}
                 onClick={(e) => handleLinkClick(e, sub.path)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium whitespace-nowrap transition-colors"
-                style={active ? pillActiveStyle : pillIdleStyle}
+                className="relative z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-transparent text-xs font-medium whitespace-nowrap transition-colors"
+                style={{ color: active ? 'var(--text)' : 'var(--muted)' }}
               >
                 <span>{sub.label}</span>
                 {showBadge && (
