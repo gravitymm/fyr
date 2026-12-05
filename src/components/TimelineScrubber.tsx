@@ -1,0 +1,409 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { GripVertical } from 'lucide-react';
+
+export interface TimelineStop {
+  key: string;
+  label: string;
+  shortLabel: string;
+  year: string;
+  monthKey: string;
+  /** Offset in px relative to top of the PhotoGrid container */
+  topOffset: number;
+  height: number;
+  count: number;
+}
+
+interface TimelineScrubberProps {
+  stops: TimelineStop[];
+  totalGridHeight: number;
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  isDateGrouped: boolean;
+  totalPhotos: number;
+}
+
+export function TimelineScrubber({
+  stops,
+  totalGridHeight,
+  containerRef,
+  isDateGrouped,
+  totalPhotos,
+}: TimelineScrubberProps) {
+  const desktopRailRef = useRef<HTMLDivElement>(null);
+  const mobileRailRef = useRef<HTMLDivElement>(null);
+
+  const [visible, setVisible] = useState(false);
+  const [progress, setProgress] = useState(0); // 0..1
+  const [activeLabel, setActiveLabel] = useState('');
+  const [activeYear, setActiveYear] = useState('');
+
+  // Desktop hover & drag state
+  const [hoverRatio, setHoverRatio] = useState<number | null>(null);
+  const [draggingDesktop, setDraggingDesktop] = useState(false);
+
+  // Mobile floating handle visibility & drag state
+  const [mobileAwake, setMobileAwake] = useState(false);
+  const [draggingMobile, setDraggingMobile] = useState(false);
+  const mobileHideTimer = useRef<number | null>(null);
+
+  const draggingRef = useRef(false);
+  draggingRef.current = draggingDesktop || draggingMobile;
+
+  const getScrollBounds = useCallback(() => {
+    const el = containerRef.current;
+    const gridTop = el ? el.getBoundingClientRect().top + window.scrollY : 0;
+    const docMax = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    const minY = Math.max(0, gridTop - 76);
+    const maxY = Math.max(minY, docMax);
+    return { gridTop, minY, maxY, span: Math.max(1, maxY - minY) };
+  }, [containerRef]);
+
+  const stopForRatio = useCallback(
+    (ratio: number): { label: string; shortLabel: string; year: string; count: number } => {
+      const clamped = Math.max(0, Math.min(1, ratio));
+      if (stops.length === 0) {
+        const idx = Math.max(1, Math.min(totalPhotos, Math.round(clamped * (totalPhotos - 1)) + 1));
+        return { label: `Кадр ${idx} из ${totalPhotos}`, shortLabel: `${idx}/${totalPhotos}`, year: '', count: totalPhotos };
+      }
+      if (!isDateGrouped) {
+        const idx = Math.max(1, Math.min(totalPhotos, Math.round(clamped * (totalPhotos - 1)) + 1));
+        return {
+          label: `#${idx} из ${totalPhotos}`,
+          shortLabel: `#${idx}`,
+          year: '',
+          count: totalPhotos,
+        };
+      }
+      const targetPx = clamped * Math.max(1, totalGridHeight);
+      let matched = stops[0];
+      for (const s of stops) {
+        if (s.topOffset <= targetPx + 48) {
+          matched = s;
+        } else {
+          break;
+        }
+      }
+      return {
+        label: matched.label,
+        shortLabel: matched.shortLabel,
+        year: matched.year,
+        count: matched.count,
+      };
+    },
+    [stops, totalGridHeight, isDateGrouped, totalPhotos]
+  );
+
+  // Build deduplicated year labels & month dots positioned proportionally along 0..1
+  const railMarkers = useMemo(() => {
+    if (!isDateGrouped || stops.length === 0 || totalGridHeight <= 0) {
+      return { years: [] as Array<{ year: string; ratio: number }>, months: [] as Array<{ key: string; ratio: number }> };
+    }
+    const years: Array<{ year: string; ratio: number }> = [];
+    const months: Array<{ key: string; ratio: number }> = [];
+    const seenYears = new Set<string>();
+    const seenMonths = new Set<string>();
+
+    for (const s of stops) {
+      const ratio = Math.max(0, Math.min(1, s.topOffset / Math.max(1, totalGridHeight)));
+      if (s.year && !seenYears.has(s.year)) {
+        // Avoid overlapping year labels vertically (< 4.5% apart)
+        const prev = years[years.length - 1];
+        if (!prev || ratio - prev.ratio >= 0.045) {
+          seenYears.add(s.year);
+          years.push({ year: s.year, ratio });
+        }
+      }
+      if (s.monthKey && !seenMonths.has(s.monthKey)) {
+        const prevM = months[months.length - 1];
+        if (!prevM || ratio - prevM.ratio >= 0.018) {
+          seenMonths.add(s.monthKey);
+          months.push({ key: s.monthKey, ratio });
+        }
+      }
+    }
+    return { years, months };
+  }, [stops, totalGridHeight, isDateGrouped]);
+
+  const wakeMobileHandle = useCallback(() => {
+    setMobileAwake(true);
+    if (mobileHideTimer.current) window.clearTimeout(mobileHideTimer.current);
+    mobileHideTimer.current = window.setTimeout(() => {
+      if (!draggingRef.current) setMobileAwake(false);
+    }, 1500);
+  }, []);
+
+  // Sync scroll progress & visibility with window scroll and resize
+  useEffect(() => {
+    const sync = (fromScroll = false) => {
+      const scrollable = document.documentElement.scrollHeight - window.innerHeight;
+      const shouldShow = totalGridHeight > window.innerHeight * 1.25 && scrollable > 220;
+      setVisible(shouldShow);
+      if (!shouldShow) return;
+
+      const { minY, span } = getScrollBounds();
+      const r = Math.max(0, Math.min(1, (window.scrollY - minY) / span));
+      if (!draggingRef.current) {
+        setProgress(r);
+      }
+      const info = stopForRatio(r);
+      setActiveLabel(info.label);
+      setActiveYear(info.year);
+
+      if (fromScroll) {
+        wakeMobileHandle();
+      }
+    };
+
+    sync(false);
+    const onScroll = () => sync(true);
+    const onResize = () => sync(false);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onResize);
+      if (mobileHideTimer.current) window.clearTimeout(mobileHideTimer.current);
+    };
+  }, [totalGridHeight, getScrollBounds, stopForRatio, wakeMobileHandle]);
+
+  const scrubToRatio = useCallback(
+    (ratio: number) => {
+      const clamped = Math.max(0, Math.min(1, ratio));
+      setProgress(clamped);
+      const { minY, span } = getScrollBounds();
+      const targetY = Math.round(minY + clamped * span);
+      window.scrollTo({ top: targetY, behavior: 'instant' as ScrollBehavior });
+      const info = stopForRatio(clamped);
+      setActiveLabel(info.label);
+      setActiveYear(info.year);
+    },
+    [getScrollBounds, stopForRatio]
+  );
+
+  const ratioFromClientY = (railEl: HTMLDivElement | null, clientY: number): number => {
+    if (!railEl) return 0;
+    const rect = railEl.getBoundingClientRect();
+    if (rect.height <= 0) return 0;
+    return Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+  };
+
+  if (!visible) return null;
+
+  const desktopPointerRatio = draggingDesktop ? progress : hoverRatio;
+  const desktopTooltip = desktopPointerRatio !== null ? stopForRatio(desktopPointerRatio) : null;
+  const mobileTooltip = stopForRatio(progress);
+
+  return (
+    <>
+      {/* Desktop Timeline Scrubber (Google Photos / Immich style) */}
+      <div
+        ref={desktopRailRef}
+        role="slider"
+        aria-label="Шкала времени галереи"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(progress * 100)}
+        aria-valuetext={activeLabel}
+        tabIndex={-1}
+        onPointerMove={(e) => {
+          const r = ratioFromClientY(desktopRailRef.current, e.clientY);
+          setHoverRatio(r);
+          if (draggingDesktop) {
+            scrubToRatio(r);
+          }
+        }}
+        onPointerLeave={() => {
+          if (!draggingDesktop) setHoverRatio(null);
+        }}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          setDraggingDesktop(true);
+          const r = ratioFromClientY(desktopRailRef.current, e.clientY);
+          setHoverRatio(r);
+          scrubToRatio(r);
+        }}
+        onPointerUp={(e) => {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+          setDraggingDesktop(false);
+        }}
+        onPointerCancel={() => {
+          setDraggingDesktop(false);
+          setHoverRatio(null);
+        }}
+        className="hidden md:flex fixed right-3 top-[74px] bottom-5 w-14 z-30 select-none touch-none cursor-ns-resize flex-col items-end"
+      >
+        {/* Subtle vertical track line */}
+        <div
+          className="pointer-events-none absolute right-[5px] top-0 bottom-0 w-[2px] rounded-full transition-opacity duration-200"
+          style={{
+            backgroundColor: draggingDesktop || hoverRatio !== null ? 'var(--border-strong)' : 'var(--border)',
+            opacity: draggingDesktop || hoverRatio !== null ? 0.95 : 0.45,
+          }}
+        />
+
+        {/* Month micro-dots */}
+        {railMarkers.months.map((m) => (
+          <span
+            key={m.key}
+            className="pointer-events-none absolute right-[4px] w-1 h-1 rounded-full -translate-y-1/2 transition-opacity"
+            style={{
+              top: `${m.ratio * 100}%`,
+              backgroundColor: 'var(--muted)',
+              opacity: draggingDesktop || hoverRatio !== null ? 0.65 : 0.3,
+            }}
+          />
+        ))}
+
+        {/* Year labels along the timeline */}
+        {railMarkers.years.map((y) => {
+          const isCurrentYear = activeYear === y.year;
+          return (
+            <div
+              key={y.year}
+              className="pointer-events-none absolute right-0 -translate-y-1/2 flex items-center gap-1.5"
+              style={{ top: `${Math.max(2, Math.min(98, y.ratio * 100))}%` }}
+            >
+              <span
+                className="px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums transition-all"
+                style={{
+                  color: isCurrentYear ? 'var(--accent)' : 'var(--muted)',
+                  backgroundColor:
+                    isCurrentYear || draggingDesktop || hoverRatio !== null ? 'var(--surface)' : 'transparent',
+                  fontWeight: isCurrentYear ? 600 : 400,
+                  opacity: isCurrentYear ? 1 : draggingDesktop || hoverRatio !== null ? 0.92 : 0.6,
+                  boxShadow:
+                    isCurrentYear || draggingDesktop || hoverRatio !== null
+                      ? '0 1px 6px rgba(0,0,0,0.18)'
+                      : undefined,
+                }}
+              >
+                {y.year}
+              </span>
+              <span
+                className="w-2.5 h-[2px] rounded-full shrink-0"
+                style={{
+                  backgroundColor: isCurrentYear ? 'var(--accent)' : 'var(--border-strong)',
+                }}
+              />
+            </div>
+          );
+        })}
+
+        {/* Active scroll position thumb */}
+        <div
+          className="pointer-events-none absolute right-[2px] -translate-y-1/2 transition-[width,height] duration-150 rounded-full shadow-md"
+          style={{
+            top: `${progress * 100}%`,
+            width: draggingDesktop || hoverRatio !== null ? '8px' : '6px',
+            height: draggingDesktop ? '28px' : '20px',
+            backgroundColor: 'var(--accent)',
+          }}
+        />
+
+        {/* Hover / Drag floating date pill */}
+        {desktopPointerRatio !== null && desktopTooltip && (
+          <div
+            className="pointer-events-none absolute right-14 -translate-y-1/2 flex items-center gap-1.5"
+            style={{ top: `${Math.max(3, Math.min(97, desktopPointerRatio * 100))}%` }}
+          >
+            <div
+              className="px-3 py-1.5 rounded-full border shadow-xl backdrop-blur-xl whitespace-nowrap flex items-center gap-2"
+              style={{
+                backgroundColor: 'var(--surface)',
+                borderColor: draggingDesktop ? 'var(--accent)' : 'var(--border-strong)',
+                color: 'var(--text)',
+              }}
+            >
+              <span className="text-xs font-semibold">{desktopTooltip.label}</span>
+              {isDateGrouped && desktopTooltip.count > 0 && (
+                <span className="text-[10px] font-mono tabular-nums" style={{ color: 'var(--muted)' }}>
+                  {desktopTooltip.count}
+                </span>
+              )}
+            </div>
+            <span
+              className="w-4 h-[2px] rounded-full shrink-0"
+              style={{ backgroundColor: 'var(--accent)' }}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Mobile Touch Thumb Scrubber (appears cleanly on scroll, drags smoothly with live date bubble) */}
+      <div
+        ref={mobileRailRef}
+        className={`md:hidden fixed right-0 top-[76px] bottom-[84px] w-11 z-30 pointer-events-none select-none transition-opacity duration-200 ${
+          mobileAwake || draggingMobile ? 'opacity-100' : 'opacity-0'
+        }`}
+      >
+        <div
+          role="slider"
+          aria-label="Быстрая прокрутка галереи"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(progress * 100)}
+          aria-valuetext={mobileTooltip.shortLabel}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            setDraggingMobile(true);
+            setMobileAwake(true);
+            if (mobileHideTimer.current) window.clearTimeout(mobileHideTimer.current);
+            const r = ratioFromClientY(mobileRailRef.current, e.clientY);
+            scrubToRatio(r);
+          }}
+          onPointerMove={(e) => {
+            if (!draggingMobile) return;
+            const r = ratioFromClientY(mobileRailRef.current, e.clientY);
+            scrubToRatio(r);
+          }}
+          onPointerUp={(e) => {
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+            setDraggingMobile(false);
+            wakeMobileHandle();
+          }}
+          onPointerCancel={() => {
+            setDraggingMobile(false);
+            wakeMobileHandle();
+          }}
+          className="pointer-events-auto touch-none absolute right-0 -translate-y-1/2 w-8 h-12 rounded-l-2xl border border-r-0 shadow-xl backdrop-blur-xl flex items-center justify-center cursor-grab active:cursor-grabbing"
+          style={{
+            top: `${Math.max(4, Math.min(96, progress * 100))}%`,
+            backgroundColor: draggingMobile ? 'var(--accent)' : 'var(--surface)',
+            borderColor: draggingMobile ? 'var(--accent)' : 'var(--border-strong)',
+            color: draggingMobile ? 'var(--accent-fg)' : 'var(--text-2)',
+          }}
+        >
+          <GripVertical className="w-4 h-4" />
+        </div>
+
+        {/* Big readable date bubble to the left of the thumb while scrubbing */}
+        {draggingMobile && (
+          <div
+            className="pointer-events-none absolute right-11 -translate-y-1/2 px-3.5 py-2 rounded-2xl border shadow-2xl backdrop-blur-xl whitespace-nowrap"
+            style={{
+              top: `${Math.max(5, Math.min(95, progress * 100))}%`,
+              backgroundColor: 'var(--surface)',
+              borderColor: 'var(--accent)',
+              color: 'var(--text)',
+            }}
+          >
+            <div className="text-xs font-semibold leading-tight">{mobileTooltip.shortLabel}</div>
+            {isDateGrouped && mobileTooltip.count > 0 && (
+              <div className="text-[10px] font-mono mt-0.5" style={{ color: 'var(--muted)' }}>
+                {mobileTooltip.count} фото
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}

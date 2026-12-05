@@ -15,6 +15,7 @@ import {
   Heart,
   Image as ImageIcon,
   Images,
+  Layers,
   Link2,
   Mail,
   MessageCircle,
@@ -42,6 +43,11 @@ import type {
   Photo,
   PhotoWithMe,
 } from '../../shared/types';
+import {
+  CustomTileBuilderModal,
+  CustomTileContent,
+  createDefaultCustomBlock,
+} from './CustomTileBuilderModal';
 
 type AboutNavTarget = 'overview' | 'character' | 'with-me' | 'events';
 
@@ -141,6 +147,7 @@ const TILE_CATALOG: Array<{
   defaultW: number;
   defaultH: number;
 }> = [
+  { type: 'custom', label: 'Своя плитка', desc: 'Конструктор: текст, фото, кнопки, теги и блоки', icon: Layers, defaultW: 6, defaultH: 3 },
   { type: 'random', label: 'Случайный кадр', desc: 'Интерактивный кадр с перемешиванием и лайком', icon: Shuffle, defaultW: 6, defaultH: 3 },
   { type: 'showcase', label: 'Витрина фото', desc: 'От 1 до 4 избранных кадров из галереи', icon: ImageIcon, defaultW: 6, defaultH: 3 },
   { type: 'albums', label: 'Альбомы', desc: 'Живой список альбомов с обложками', icon: FolderOpen, defaultW: 6, defaultH: 2 },
@@ -351,6 +358,7 @@ export function AboutPage({
   const [editMode, setEditMode] = useState(false);
   const [activeTileId, setActiveTileId] = useState<string | null>(null);
   const [pickerTileId, setPickerTileId] = useState<string | null>(null);
+  const [customBuilderTileId, setCustomBuilderTileId] = useState<string | null>(null);
   const [addTargetCell, setAddTargetCell] = useState<{ col: number; row: number } | 'top' | null>(null);
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
@@ -580,6 +588,20 @@ export function AboutPage({
             title: 'Ивенты',
           }
         : {}),
+      ...(type === 'custom'
+        ? {
+            title: 'Своя плитка',
+            customBlocks: [
+              { ...createDefaultCustomBlock('heading'), text: 'Своя плитка', size: 'md' },
+              {
+                ...createDefaultCustomBlock('text'),
+                text: 'Собери внутри любые блоки: текст, фото, кнопки, теги и параметры.',
+              },
+              { ...createDefaultCustomBlock('badges'), tags: ['Фотография', 'Сьюты'] },
+            ],
+            customBgUrl: null,
+          }
+        : {}),
     };
 
     setTiles((prev) => {
@@ -588,6 +610,9 @@ export function AboutPage({
       return nextList;
     });
     setActiveTileId(id);
+    if (type === 'custom') {
+      setCustomBuilderTileId(id);
+    }
     setAddTargetCell(null);
   }
 
@@ -706,6 +731,7 @@ export function AboutPage({
   }
 
   const pickerTile = tiles.find((t) => t.id === pickerTileId) || null;
+  const customBuilderTile = tiles.find((t) => t.id === customBuilderTileId) || null;
 
   return (
     <div
@@ -923,8 +949,23 @@ export function AboutPage({
                 zIndex: tileEditing ? 20 : 10,
               }}
             >
+              {/* Custom tile background image */}
+              {tile.type === 'custom' && tile.customBgUrl && (
+                <>
+                  <img
+                    src={tile.customBgUrl}
+                    alt=""
+                    className="pointer-events-none absolute inset-0 w-full h-full object-cover"
+                  />
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/55 to-black/40" />
+                </>
+              )}
+
               {/* Photo backdrop tone */}
-              {tile.tone === 'photo' && !isFullBleedShowcase && data.photos[idx % Math.max(1, data.photos.length)] && (
+              {tile.tone === 'photo' &&
+                !(tile.type === 'custom' && tile.customBgUrl) &&
+                !isFullBleedShowcase &&
+                data.photos[idx % Math.max(1, data.photos.length)] && (
                 <>
                   <img
                     src={data.photos[idx % data.photos.length].mediumUrl}
@@ -1010,6 +1051,18 @@ export function AboutPage({
                     >
                       <Images className="w-3 h-3" />
                       <span>Фото</span>
+                    </button>
+                  )}
+
+                  {tile.type === 'custom' && (
+                    <button
+                      type="button"
+                      onClick={() => setCustomBuilderTileId(tile.id)}
+                      className="inline-flex items-center gap-1 px-2.5 h-6 rounded-full text-[11px] font-medium cursor-pointer"
+                      style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                    >
+                      <Layers className="w-3 h-3" />
+                      <span>Блоки</span>
                     </button>
                   )}
 
@@ -1099,6 +1152,7 @@ export function AboutPage({
                   onOpenPhotoById={onOpenPhotoById}
                   onOpenAlbumById={onOpenAlbumById}
                   onNavigatePath={onNavigatePath}
+                  onOpenCustomBuilder={() => setCustomBuilderTileId(tile.id)}
                   onToast={onToast}
                 />
               </div>
@@ -1239,6 +1293,16 @@ export function AboutPage({
           </div>
         </div>
       )}
+
+      {/* Custom Modular Tile Block Builder Modal */}
+      <CustomTileBuilderModal
+        tile={customBuilderTile}
+        photos={data.photos}
+        onChange={(patch) => {
+          if (customBuilderTile) updateTile(customBuilderTile.id, patch);
+        }}
+        onClose={() => setCustomBuilderTileId(null)}
+      />
     </div>
   );
 }
@@ -1258,6 +1322,7 @@ function TileContent({
   onOpenPhotoById,
   onOpenAlbumById,
   onNavigatePath,
+  onOpenCustomBuilder,
   onToast,
 }: {
   tile: BentoTile;
@@ -1274,6 +1339,7 @@ function TileContent({
   onOpenPhotoById: (id: string) => void;
   onOpenAlbumById: (id: string) => void;
   onNavigatePath: (path: string) => void;
+  onOpenCustomBuilder: () => void;
   onToast: (msg: string) => void;
 }) {
   const avatarInputRef = useRef<HTMLInputElement>(null);
@@ -1293,6 +1359,34 @@ function TileContent({
     borderColor: 'var(--border)',
     color: isPhotoTone ? '#fff' : 'var(--text)',
   };
+
+  // 0. CUSTOM MODULAR TILE (mini page-builder inside a single Bento tile!)
+  if (tile.type === 'custom') {
+    return (
+      <div className="w-full h-full flex flex-col justify-between gap-2.5">
+        <CustomTileContent
+          tile={tile}
+          photos={data.photos}
+          interactive={!editing}
+          onOpenPhotoById={onOpenPhotoById}
+          onNavigatePath={onNavigatePath}
+        />
+        {editing && (
+          <div className="pt-1 flex items-center justify-start">
+            <button
+              type="button"
+              onClick={onOpenCustomBuilder}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer shadow-sm"
+              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>Настроить блоки ({(tile.customBlocks || []).length})</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   // 1. PROFILE + CONTACTS (100% editable: avatar, name, optional tagline, bio, contacts title/toggle, links + URLs!)
   if (tile.type === 'profile') {

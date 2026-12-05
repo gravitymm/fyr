@@ -121,6 +121,7 @@ export interface PlaceCard {
 }
 
 export type BentoTileType =
+  | 'custom'
   | 'profile'
   | 'text'
   | 'gear'
@@ -132,6 +133,26 @@ export type BentoTileType =
   | 'albums'
   | 'random'
   | 'with-me';
+
+export type BentoCustomBlockType = 'heading' | 'text' | 'image' | 'button' | 'badges' | 'kv' | 'divider';
+
+export interface BentoCustomBlock {
+  id: string;
+  type: BentoCustomBlockType;
+  text?: string;
+  size?: 'sm' | 'md' | 'lg';
+  align?: 'left' | 'center';
+  imageUrl?: string | null;
+  photoId?: string | null;
+  caption?: string;
+  height?: 'sm' | 'md' | 'lg';
+  label?: string;
+  url?: string;
+  variant?: 'accent' | 'subtle';
+  tags?: string[];
+  keyLabel?: string;
+  valText?: string;
+}
 
 export type BentoTone = 'default' | 'accent' | 'photo';
 
@@ -188,6 +209,8 @@ export interface BentoTile {
   eventItems?: BentoEventItem[];
   photoIds?: string[];
   coverPhotoId?: string;
+  customBlocks?: BentoCustomBlock[];
+  customBgUrl?: string | null;
 }
 
 export interface AboutProfile {

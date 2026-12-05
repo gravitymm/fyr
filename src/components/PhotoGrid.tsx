@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Check, Heart, ImageOff, Loader2, Lock, ThumbsUp } from 'lucide-react';
 import { hasOpenModalDialog, isEditableTarget } from '../utils/keyboard';
+import { TimelineScrubber, type TimelineStop } from './TimelineScrubber';
 import type { Photo } from '../../shared/types';
 
 export type GroupMode = 'day' | 'month' | 'flat';
@@ -427,6 +428,46 @@ export function PhotoGrid({
     [groups, containerWidth]
   );
 
+  // Exact timeline stops computed deterministically from justified row heights (works even with content-visibility: auto!)
+  const { timelineStops, totalGridHeight } = useMemo(() => {
+    const stops: TimelineStop[] = [];
+    let y = 0;
+    const SECTION_GAP = 28; // space-y-7
+    const HEADER_H = 34; // date heading + space-y-2.5
+
+    for (let gi = 0; gi < laidOutGroups.length; gi += 1) {
+      const g = laidOutGroups[gi];
+      const rowsHeight = g.rows.reduce((acc, r, ri) => acc + r.height + (ri > 0 ? GAP : 0), 0);
+      const sectionHeight = (g.label ? HEADER_H : 0) + rowsHeight;
+
+      const sampleIso = g.list[0]?.takenAt || g.list[0]?.createdAt || null;
+      const sampleDate = sampleIso ? new Date(sampleIso) : null;
+      const validDate = sampleDate && !Number.isNaN(sampleDate.getTime()) ? sampleDate : null;
+      const year = validDate ? String(validDate.getFullYear()) : '';
+      const monthKey = validDate
+        ? `${validDate.getFullYear()}-${String(validDate.getMonth() + 1).padStart(2, '0')}`
+        : '';
+      const shortLabel = validDate
+        ? new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' }).format(validDate)
+        : g.label || 'Без даты';
+
+      stops.push({
+        key: `${gi}-${g.label}`,
+        label: g.label || shortLabel,
+        shortLabel,
+        year,
+        monthKey,
+        topOffset: y,
+        height: sectionHeight,
+        count: g.list.length,
+      });
+
+      y += sectionHeight + (gi < laidOutGroups.length - 1 ? SECTION_GAP : 0);
+    }
+
+    return { timelineStops: stops, totalGridHeight: y };
+  }, [laidOutGroups]);
+
   // Keyboard cursor navigation across justified rows (Arrows, Enter, Space, L, F)
   const [focusedId, setFocusedId] = useState<string | null>(null);
 
@@ -698,6 +739,14 @@ export function PhotoGrid({
           </section>
         );
       })}
+
+      <TimelineScrubber
+        stops={timelineStops}
+        totalGridHeight={totalGridHeight}
+        containerRef={containerRef}
+        isDateGrouped={groupMode !== 'flat'}
+        totalPhotos={photos.length}
+      />
     </div>
   );
 }
