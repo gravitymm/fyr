@@ -112,8 +112,16 @@ function formatDateRange(ev: EventItem): string {
   return `${fmt(start)} — ${fmt(end)}`;
 }
 
+function isEventPastLocal(ev: EventItem): boolean {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0);
+  const end = parseYmdLocal(ev.endDate || ev.startDate);
+  if (!end) return ev.isPast;
+  return end.getTime() < today.getTime();
+}
+
 function getCountdownLabel(ev: EventItem): { text: string; live: boolean } | null {
-  if (ev.isPast) return null;
+  if (isEventPastLocal(ev)) return null;
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0);
   const start = parseYmdLocal(ev.startDate);
@@ -123,6 +131,7 @@ function getCountdownLabel(ev: EventItem): { text: string; live: boolean } | nul
   const diffStart = Math.round((start.getTime() - today.getTime()) / 86400000);
   const diffEnd = end ? Math.round((end.getTime() - today.getTime()) / 86400000) : diffStart;
 
+  if (diffEnd < 0) return null;
   if (diffStart <= 0 && diffEnd >= 0) {
     return { text: diffStart === 0 && diffEnd === 0 ? 'Сегодня' : 'Идёт сейчас', live: true };
   }
@@ -134,7 +143,10 @@ function getCountdownLabel(ev: EventItem): { text: string; live: boolean } | nul
   if (months >= 1 && months < 12) {
     return { text: `Через ${months} ${pluralRu(months, 'месяц', 'месяца', 'месяцев')}`, live: false };
   }
-  return { text: `Через ${diffStart} дн.`, live: false };
+  if (diffStart > 0) {
+    return { text: `Через ${diffStart} дн.`, live: false };
+  }
+  return null;
 }
 
 function normalizeExternalUrl(raw: string): string | null {
@@ -489,12 +501,12 @@ export function EventsView({
   }, [coverPreviewUrl]);
 
   const upcoming = useMemo(
-    () => events.filter((e) => !e.isPast).sort((a, b) => a.startDate.localeCompare(b.startDate)),
+    () => events.filter((e) => !isEventPastLocal(e)).sort((a, b) => a.startDate.localeCompare(b.startDate)),
     [events]
   );
 
   const past = useMemo(
-    () => events.filter((e) => e.isPast).sort((a, b) => b.startDate.localeCompare(a.startDate)),
+    () => events.filter((e) => isEventPastLocal(e)).sort((a, b) => b.startDate.localeCompare(a.startDate)),
     [events]
   );
 
