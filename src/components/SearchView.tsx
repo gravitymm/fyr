@@ -36,6 +36,9 @@ import type {
   SubjectCluster,
 } from '../../shared/types';
 
+// Keep last viewed subject cluster + photos in memory so returning from Lightbox is instant
+const clusterViewCache = new Map<string, { cluster: SubjectCluster; photos: Photo[]; hidePrivate: boolean }>();
+
 export interface SearchTrigger {
   kind: 'similar' | 'subject';
   photo?: Photo;
@@ -50,6 +53,8 @@ interface SearchViewProps {
   showExifOverlay: boolean;
   selectedIds: Set<string>;
   selectionMode: boolean;
+  activeSubjectId: string | null;
+  onSelectSubject: (clusterId: string | null) => void;
   externalTrigger: SearchTrigger | null;
   onConsumeTrigger: () => void;
   onActivePhotosChange: (photos: Photo[]) => void;
@@ -67,6 +72,8 @@ export function SearchView({
   showExifOverlay,
   selectedIds,
   selectionMode,
+  activeSubjectId,
+  onSelectSubject,
   externalTrigger,
   onConsumeTrigger,
   onActivePhotosChange,
@@ -78,7 +85,6 @@ export function SearchView({
 }: SearchViewProps) {
   const confirm = useConfirm();
   const imageInputRef = useRef<HTMLInputElement>(null);
-  const peopleStripRef = useRef<HTMLDivElement>(null);
   const placesStripRef = useRef<HTMLDivElement>(null);
   const searchSeqRef = useRef(0);
 
@@ -105,19 +111,39 @@ export function SearchView({
   const [loadingSubjects, setLoadingSubjects] = useState(true);
   const [showHiddenSubjects, setShowHiddenSubjects] = useState(false);
   const [showSingletons, setShowSingletons] = useState(false);
-  const [showAllPeople, setShowAllPeople] = useState(false);
   const [showAllPlaces, setShowAllPlaces] = useState(false);
 
+  const initialCachedCluster = activeSubjectId ? clusterViewCache.get(activeSubjectId) : undefined;
+
   // Active filter mode: text/facets, subject cluster, uploaded image, or similar photo
-  const [activeCluster, setActiveCluster] = useState<SubjectCluster | null>(null);
+  const [activeCluster, setActiveCluster] = useState<SubjectCluster | null>(() =>
+    initialCachedCluster
+      ? initialCachedCluster.cluster
+      : activeSubjectId
+        ? {
+            id: activeSubjectId,
+            name: '',
+            isHidden: false,
+            coverCropUrl: '',
+            photoCount: 0,
+            createdAt: '',
+          }
+        : null
+  );
   const [similarSourcePhoto, setSimilarSourcePhoto] = useState<Photo | null>(null);
   const [queryImagePreview, setQueryImagePreview] = useState<string | null>(null);
   const [queryImageName, setQueryImageName] = useState<string>('');
   const [draggingOver, setDraggingOver] = useState(false);
 
-  const [results, setResults] = useState<SearchResultItem[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [hasSearched, setHasSearched] = useState(false);
+  const [results, setResults] = useState<SearchResultItem[]>(() =>
+    initialCachedCluster && initialCachedCluster.hidePrivate === hidePrivate
+      ? initialCachedCluster.photos.map((photo) => ({ photo, score: 1, matchReason: 'subject' }))
+      : []
+  );
+  const [searching, setSearching] = useState(() =>
+    Boolean(activeSubjectId && (!initialCachedCluster || initialCachedCluster.hidePrivate !== hidePrivate))
+  );
+  const [hasSearched, setHasSearched] = useState(() => Boolean(activeSubjectId));
 
   // Owner cluster editing
   const [renaming, setRenaming] = useState(false);
@@ -179,19 +205,25 @@ export function SearchView({
     onActivePhotosChange(results.map((r) => r.photo));
   }, [results, onActivePhotosChange]);
 
-  const clearSpecialModes = useCallback(() => {
-    setActiveCluster(null);
-    setSimilarSourcePhoto(null);
-    setRenaming(false);
-    setMerging(false);
-    setDetachMode(false);
-    setDeleteCropMode(false);
-    if (queryImagePreview) {
-      URL.revokeObjectURL(queryImagePreview);
-      setQueryImagePreview(null);
-      setQueryImageName('');
-    }
-  }, [queryImagePreview]);
+  const clearSpecialModes = useCallback(
+    (clearUrlSubject = true) => {
+      setActiveCluster(null);
+      setSimilarSourcePhoto(null);
+      setRenaming(false);
+      setMerging(false);
+      setDetachMode(false);
+      setDeleteCropMode(false);
+      if (queryImagePreview) {
+        URL.revokeObjectURL(queryImagePreview);
+        setQueryImagePreview(null);
+        setQueryImageName('');
+      }
+      if (clearUrlSubject && activeSubjectId) {
+        onSelectSubject(null);
+      }
+    },
+    [queryImagePreview, activeSubjectId, onSelectSubject]
+  );
 
   const runTextSearch = useCallback(
     async (
@@ -250,26 +282,86 @@ export function SearchView({
   }, [query, mode, albumId, camera, lens, activeCluster, similarSourcePhoto, queryImagePreview, runTextSearch]);
 
   const openCluster = useCallback(
-    async (cluster: SubjectCluster) => {
-      clearSpecialModes();
+    async (cluster: SubjectCluster, syncUrl = true) => {
+      clearSpecialModes(false);
       setQuery('');
       setAlbumId('');
       setCamera('');
       setLens('');
-      setActiveCluster(cluster);
-      setSearching(true);
+      const cached = clusterViewCache.get(cluster.id);
+      const resolvedCluster =
+        cluster.coverCropUrl || cluster.name || !cached ? cluster : cached.cluster;
+      setActiveCluster(resolvedCluster);
+      if (syncUrl && activeSubjectId !== cluster.id) {
+        onSelectSubject(cluster.id);
+      }
       setHasSearched(true);
+      if (cached && cached.hidePrivate === hidePrivate) {
+        setResults(cached.photos.map((photo) => ({ photo, score: 1, matchReason: 'subject' })));
+        setSearching(false);
+      } else {
+        setSearching(true);
+      }
+      const seq = ++searchSeqRef.current;
       try {
         const photos = await api.getSubjectPhotos(cluster.id, hidePrivate);
+        if (seq !== searchSeqRef.current) return;
+        clusterViewCache.set(cluster.id, { cluster: resolvedCluster, photos, hidePrivate });
         setResults(photos.map((photo) => ({ photo, score: 1, matchReason: 'subject' })));
       } catch (err) {
+        if (seq !== searchSeqRef.current) return;
         onToast(err instanceof Error ? err.message : 'Ошибка загрузки фото персонажа', 'error');
       } finally {
-        setSearching(false);
+        if (seq === searchSeqRef.current) setSearching(false);
       }
     },
-    [clearSpecialModes, hidePrivate, onToast]
+    [clearSpecialModes, activeSubjectId, onSelectSubject, hidePrivate, onToast]
   );
+
+  // Sync component view whenever the URL-driven activeSubjectId changes (e.g., Back from Lightbox or direct link)
+  const subjectsRef = useRef<SubjectCluster[]>(subjects);
+  subjectsRef.current = subjects;
+
+  useEffect(() => {
+    if (activeSubjectId) {
+      const found = subjectsRef.current.find((s) => s.id === activeSubjectId);
+      const cached = clusterViewCache.get(activeSubjectId);
+      const target: SubjectCluster =
+        found ||
+        cached?.cluster || {
+          id: activeSubjectId,
+          name: '',
+          isHidden: false,
+          coverCropUrl: '',
+          photoCount: 0,
+          createdAt: '',
+        };
+      void openCluster(target, false);
+    } else if (activeCluster) {
+      // Navigated back from /search/person/:id to /search
+      searchSeqRef.current += 1;
+      setActiveCluster(null);
+      setRenaming(false);
+      setMerging(false);
+      setDetachMode(false);
+      setDeleteCropMode(false);
+      setResults([]);
+      setSearching(false);
+      setHasSearched(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSubjectId, hidePrivate]);
+
+  // Keep cached cluster metadata fresh once subjects list loads
+  useEffect(() => {
+    if (!activeCluster) return;
+    const fresh = subjects.find((s) => s.id === activeCluster.id);
+    if (!fresh) return;
+    const prevCached = clusterViewCache.get(fresh.id);
+    if (prevCached) {
+      clusterViewCache.set(fresh.id, { ...prevCached, cluster: fresh });
+    }
+  }, [subjects, activeCluster]);
 
   const openSimilarToPhoto = useCallback(
     async (photo: Photo) => {
@@ -408,6 +500,7 @@ export function SearchView({
     setBusyAction(true);
     try {
       await api.detachPhotoFromSubject(activeCluster.id, photoId);
+      clusterViewCache.delete(activeCluster.id);
       setResults((prev) => prev.filter((r) => r.photo.id !== photoId));
       await loadSubjectsAndStatus();
       onToast('Фото откреплено от этого персонажа');
@@ -423,6 +516,7 @@ export function SearchView({
     setBusyAction(true);
     try {
       await api.deletePhotoCropFromSubject(activeCluster.id, photoId);
+      clusterViewCache.delete(activeCluster.id);
       const remaining = results.filter((r) => r.photo.id !== photoId);
       setResults(remaining);
       await loadSubjectsAndStatus();
@@ -450,6 +544,7 @@ export function SearchView({
     setBusyAction(true);
     try {
       await api.deleteSubject(cluster.id);
+      clusterViewCache.delete(cluster.id);
       if (activeCluster?.id === cluster.id) {
         setDeleteCropMode(false);
         setDetachMode(false);
@@ -476,6 +571,8 @@ export function SearchView({
     setBusyAction(true);
     try {
       await api.mergeSubjects(activeCluster.id, target.id);
+      clusterViewCache.delete(activeCluster.id);
+      clusterViewCache.delete(target.id);
       setMerging(false);
       await loadSubjectsAndStatus();
       await openCluster(target);
@@ -1189,12 +1286,13 @@ export function SearchView({
         </div>
       )}
 
-      {/* Default Search Home: Horizontal "люди" & "места" Strips */}
+      {/* Default Search Home: Full "люди" Grid & "места" Strip */}
       {showSubjectsHome && (() => {
         const primarySubjects = subjects.filter((s) => s.photoCount >= 2 || Boolean(s.name) || s.isHidden);
         const singletonCount = subjects.length - primarySubjects.length;
+        const effectiveShowSingletons = isOwner && showSingletons;
         const visibleSubjects =
-          showSingletons || primarySubjects.length === 0 ? subjects : primarySubjects;
+          effectiveShowSingletons || primarySubjects.length === 0 ? subjects : primarySubjects;
         const placeCards = facets.placeCards || [];
         const scrollStrip = (ref: React.RefObject<HTMLDivElement | null>, dir: -1 | 1) => {
           ref.current?.scrollBy({ left: dir * 420, behavior: 'smooth' });
@@ -1295,7 +1393,7 @@ export function SearchView({
                 </div>
 
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  {primarySubjects.length > 0 && singletonCount > 0 && (
+                  {isOwner && primarySubjects.length > 0 && singletonCount > 0 && (
                     <button
                       type="button"
                       onClick={() => setShowSingletons((v) => !v)}
@@ -1316,53 +1414,15 @@ export function SearchView({
                       {showHiddenSubjects ? 'без скрытых' : 'скрытые'}
                     </button>
                   )}
-
-                  {!showAllPeople && visibleSubjects.length > 5 && (
-                    <div className="hidden sm:flex items-center gap-1 mr-0.5">
-                      <button
-                        type="button"
-                        onClick={() => scrollStrip(peopleStripRef, -1)}
-                        aria-label="Влево"
-                        className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
-                        style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }}
-                      >
-                        <ChevronLeft className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => scrollStrip(peopleStripRef, 1)}
-                        aria-label="Вправо"
-                        className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
-                        style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }}
-                      >
-                        <ChevronRight className="w-4 h-4" />
-                      </button>
-                    </div>
-                  )}
-
-                  {visibleSubjects.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setShowAllPeople((v) => !v)}
-                      className="text-xs font-medium px-3 py-1.5 rounded-full border transition-colors cursor-pointer hover:border-[var(--accent-border)]"
-                      style={{
-                        backgroundColor: showAllPeople ? 'var(--accent-soft)' : 'var(--surface)',
-                        borderColor: showAllPeople ? 'var(--accent-border)' : 'var(--border)',
-                        color: showAllPeople ? 'var(--accent)' : 'var(--text-2)',
-                      }}
-                    >
-                      {showAllPeople ? 'свернуть' : 'все посмотреть'}
-                    </button>
-                  )}
                 </div>
               </div>
 
               {loadingSubjects ? (
-                <div className="flex items-stretch gap-3 overflow-hidden">
-                  {Array.from({ length: 8 }).map((_, i) => (
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-3">
+                  {Array.from({ length: 7 }).map((_, i) => (
                     <div
                       key={i}
-                      className="w-[132px] sm:w-[144px] aspect-[4/5] rounded-2xl border animate-pulse shrink-0"
+                      className="aspect-[4/5] rounded-2xl border animate-pulse"
                       style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
                     />
                   ))}
@@ -1388,20 +1448,9 @@ export function SearchView({
                     </>
                   )}
                 </div>
-              ) : showAllPeople ? (
-                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-3">
-                  {visibleSubjects.map((sub) => renderPersonCard(sub))}
-                </div>
               ) : (
-                <div
-                  ref={peopleStripRef}
-                  className="flex items-stretch gap-3 overflow-x-auto no-scrollbar pb-1"
-                >
-                  {visibleSubjects.slice(0, 28).map((sub) => (
-                    <div key={sub.id} className="w-[132px] sm:w-[144px] shrink-0">
-                      {renderPersonCard(sub)}
-                    </div>
-                  ))}
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-3">
+                  {visibleSubjects.map((sub) => renderPersonCard(sub))}
                 </div>
               )}
             </section>

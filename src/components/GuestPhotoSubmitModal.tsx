@@ -7,6 +7,7 @@ interface GuestPhotoSubmitModalProps {
   open: boolean;
   events: EventItem[];
   isOwner: boolean;
+  defaultEventId?: string;
   initialFiles?: File[];
   onConsumeInitialFiles?: () => void;
   onClose: () => void;
@@ -48,6 +49,7 @@ export function GuestPhotoSubmitModal({
   open,
   events,
   isOwner,
+  defaultEventId,
   initialFiles,
   onConsumeInitialFiles,
   onClose,
@@ -89,6 +91,12 @@ export function GuestPhotoSubmitModal({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (open && defaultEventId && !eventId) {
+      setEventId(defaultEventId);
+    }
+  }, [open, defaultEventId]);
 
   useEffect(() => {
     if (open && initialFiles && initialFiles.length > 0) {
@@ -238,7 +246,7 @@ export function GuestPhotoSubmitModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Добавить фото со мной"
@@ -247,19 +255,29 @@ export function GuestPhotoSubmitModal({
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="animate-fade-in w-full max-w-lg rounded-2xl border p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto"
+        className="animate-fade-in w-full max-w-lg rounded-t-3xl sm:rounded-2xl border p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto pb-safe"
         style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
       >
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
-            Добавить фото со мной
-          </h2>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="text-sm font-semibold truncate" style={{ color: 'var(--text)' }}>
+              Добавить фото со мной
+            </h2>
+            {isOwner && (
+              <span
+                className="px-2 py-0.5 rounded-full text-[10px] font-medium shrink-0"
+                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+              >
+                сразу без проверки
+              </span>
+            )}
+          </div>
           <button
             type="button"
             disabled={submitting}
             onClick={resetAndClose}
             aria-label="Закрыть"
-            className="p-1 rounded-lg opacity-70 hover:opacity-100 cursor-pointer disabled:opacity-30"
+            className="p-1 rounded-lg opacity-70 hover:opacity-100 cursor-pointer disabled:opacity-30 shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -478,7 +496,7 @@ export function GuestPhotoSubmitModal({
             {submitting
               ? `${doneCount}/${queue.length}`
               : isOwner
-                ? `Добавить (${queue.length})`
+                ? `Опубликовать (${queue.length})`
                 : `Отправить (${queue.length})`}
           </button>
         </div>

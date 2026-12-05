@@ -3,16 +3,15 @@ import {
   ArrowUpRight,
   Calendar,
   Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Download,
   ImageOff,
-  ImagePlus,
   Link2,
   Pencil,
   Search,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { useConfirm } from './ConfirmDialog';
@@ -45,8 +44,6 @@ interface PhotosWithMeViewProps {
   onDeleteOne: (id: string) => Promise<void>;
 }
 
-type SortMode = 'recent' | 'taken_desc' | 'oldest';
-
 function normalizeUrl(raw: string): string | null {
   const s = raw.trim();
   if (!s) return null;
@@ -64,12 +61,6 @@ function formatDate(iso: string | null): string {
   return new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).format(d);
 }
 
-function extractYear(iso: string | null): string {
-  if (!iso) return '';
-  const m = iso.match(/^(\d{4})/);
-  return m ? m[1] : '';
-}
-
 function toInputYmd(iso: string | null): string {
   if (!iso) return '';
   const m = iso.match(/^(\d{4}-\d{2}-\d{2})/);
@@ -77,13 +68,16 @@ function toInputYmd(iso: string | null): string {
 }
 
 function getColumnCount(width: number): number {
-  if (width >= 1180) return 4;
-  if (width >= 820) return 3;
-  if (width >= 500) return 2;
+  if (width >= 1120) return 4;
+  if (width >= 768) return 3;
+  if (width >= 440) return 2;
   return 1;
 }
 
-function distributeMasonry(list: PhotoWithMe[], colCount: number): Array<Array<{ photo: PhotoWithMe; index: number }>> {
+function distributeMasonry(
+  list: PhotoWithMe[],
+  colCount: number
+): Array<Array<{ photo: PhotoWithMe; index: number }>> {
   const cols: Array<Array<{ photo: PhotoWithMe; index: number }>> = Array.from({ length: colCount }, () => []);
   const heights = new Array<number>(colCount).fill(0);
 
@@ -92,9 +86,10 @@ function distributeMasonry(list: PhotoWithMe[], colCount: number): Array<Array<{
     for (let c = 1; c < colCount; c += 1) {
       if (heights[c] < heights[target]) target = c;
     }
-    const aspect = photo.width > 0 && photo.height > 0 ? Math.min(2.2, Math.max(0.5, photo.width / photo.height)) : 4 / 3;
+    const aspect =
+      photo.width > 0 && photo.height > 0 ? Math.min(2.2, Math.max(0.5, photo.width / photo.height)) : 4 / 3;
     cols[target].push({ photo, index });
-    heights[target] += 1 / aspect;
+    heights[target] += 1 / aspect + 0.16;
   });
 
   return cols;
@@ -124,11 +119,17 @@ export function PhotosWithMeView({
     typeof window !== 'undefined' ? Math.max(320, window.innerWidth - 48) : 1200
   );
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedPhotographer, setSelectedPhotographer] = useState('');
-  const [selectedYear, setSelectedYear] = useState('');
-  const [sortMode, setSortMode] = useState<SortMode>('recent');
   const [draggingOverUpload, setDraggingOverUpload] = useState(false);
 
+  // Inline card editor (owner)
+  const [editingCardId, setEditingCardId] = useState<string | null>(null);
+  const [cardPhotographer, setCardPhotographer] = useState('');
+  const [cardLink, setCardLink] = useState('');
+  const [cardEventId, setCardEventId] = useState('');
+  const [cardCaption, setCardCaption] = useState('');
+  const [savingCard, setSavingCard] = useState(false);
+
+  // Lightbox viewer
   const [viewerList, setViewerList] = useState<PhotoWithMe[]>([]);
   const [viewerIdx, setViewerIdx] = useState<number>(-1);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -208,59 +209,20 @@ export function PhotosWithMeView({
     return () => window.removeEventListener('keydown', onKey);
   }, [currentViewerPhoto, viewerIdx, viewerList.length, editingInViewer, savingEdit]);
 
-  // Dynamic filter options
-  const photographers = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const p of photos) {
-      const clean = p.photographer.trim();
-      if (!clean) continue;
-      const key = clean.toLocaleLowerCase('ru-RU');
-      if (!map.has(key)) map.set(key, clean);
-    }
-    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'ru-RU'));
-  }, [photos]);
-
-  const years = useMemo(() => {
-    const set = new Set<string>();
-    for (const p of photos) {
-      const y = extractYear(p.takenAt || p.createdAt);
-      if (y) set.add(y);
-    }
-    return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [photos]);
-
   const eventsWithCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const p of photos) {
       if (p.eventId) counts.set(p.eventId, (counts.get(p.eventId) || 0) + 1);
     }
     return events
-      .filter((e) => (counts.get(e.id) || 0) > 0)
+      .filter((e) => (counts.get(e.id) || 0) > 0 || e.id === selectedEventId)
       .map((e) => ({ event: e, count: counts.get(e.id) || 0 }));
-  }, [events, photos]);
-
-  const hasActiveFilters = Boolean(
-    selectedEventId || selectedPhotographer || selectedYear || searchQuery.trim()
-  );
-
-  function resetAllFilters() {
-    onSelectEventId('');
-    setSelectedPhotographer('');
-    setSelectedYear('');
-    setSearchQuery('');
-  }
+  }, [events, photos, selectedEventId]);
 
   const filteredPhotos = useMemo(() => {
     let list = [...photos];
     if (selectedEventId) {
       list = list.filter((p) => p.eventId === selectedEventId);
-    }
-    if (selectedPhotographer) {
-      const target = selectedPhotographer.toLocaleLowerCase('ru-RU');
-      list = list.filter((p) => p.photographer.trim().toLocaleLowerCase('ru-RU') === target);
-    }
-    if (selectedYear) {
-      list = list.filter((p) => extractYear(p.takenAt || p.createdAt) === selectedYear);
     }
     const norm = (s: string) => s.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');
     const tokens = norm(searchQuery.trim()).split(/\s+/).filter(Boolean);
@@ -278,17 +240,9 @@ export function PhotosWithMeView({
         return tokens.every((t) => hay.includes(t));
       });
     }
-
-    if (sortMode === 'recent') {
-      list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    } else if (sortMode === 'taken_desc') {
-      list.sort((a, b) => (b.takenAt || b.createdAt).localeCompare(a.takenAt || a.createdAt));
-    } else if (sortMode === 'oldest') {
-      list.sort((a, b) => (a.takenAt || a.createdAt).localeCompare(b.takenAt || b.createdAt));
-    }
-
+    list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return list;
-  }, [photos, selectedEventId, selectedPhotographer, selectedYear, searchQuery, sortMode]);
+  }, [photos, selectedEventId, searchQuery]);
 
   const colCount = useMemo(() => getColumnCount(containerWidth), [containerWidth]);
   const masonryColumns = useMemo(
@@ -306,6 +260,30 @@ export function PhotosWithMeView({
     }
     return Array.from(map.entries());
   }, [pendingPhotos]);
+
+  function startInlineEdit(photo: PhotoWithMe) {
+    setEditingCardId(photo.id);
+    setCardPhotographer(photo.photographer || '');
+    setCardLink(photo.photographerLink || '');
+    setCardEventId(photo.eventId || '');
+    setCardCaption(photo.caption || '');
+  }
+
+  async function saveInlineEdit(photo: PhotoWithMe) {
+    if (savingCard) return;
+    setSavingCard(true);
+    try {
+      await onUpdateOne(photo.id, {
+        photographer: cardPhotographer.trim(),
+        photographerLink: cardLink.trim(),
+        eventId: cardEventId || null,
+        caption: cardCaption.trim(),
+      });
+      setEditingCardId(null);
+    } finally {
+      setSavingCard(false);
+    }
+  }
 
   function startEditInViewer(photo: PhotoWithMe) {
     setEditPhotographer(photo.photographer || '');
@@ -366,15 +344,17 @@ export function PhotosWithMeView({
   }
 
   return (
-    <div className="w-full px-4 md:px-8 py-5 pb-20 md:pb-14 space-y-5 animate-fade-in">
-      {/* 1. Clean Editorial Header + Dashed Drag-and-Drop Upload Zone */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="text-xl md:text-2xl font-bold tracking-tight" style={{ color: 'var(--text)' }}>
+    <div className="w-full px-5 md:px-8 py-6 pb-20 md:pb-14 space-y-6 animate-fade-in">
+      {/* 1. Editorial Header + Dashed Dropzone (matches approved prototype) */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight" style={{ color: 'var(--text)' }}>
             фото со мной
           </h1>
-          <p className="text-xs md:text-sm" style={{ color: 'var(--muted)' }}>
-            Кадры со встреч, ивентов и прогулок от друзей и фотографов
+          <p className="text-xs mt-1" style={{ color: 'var(--muted)' }}>
+            {isOwner
+              ? 'Кадры от фотографов и друзей с ивентов — твои фото добавляются сразу без проверки'
+              : 'Кадры от фотографов и друзей с ивентов — гости могут закинуть фото на модерацию'}
           </p>
         </div>
 
@@ -387,224 +367,112 @@ export function PhotosWithMeView({
           }}
           onDragLeave={() => setDraggingOverUpload(false)}
           onDrop={handleDropzoneDrop}
-          className="group flex items-center gap-3.5 px-4 py-3 rounded-2xl border border-dashed text-left cursor-pointer transition-colors shrink-0"
+          className="px-5 py-3 rounded-2xl border-2 border-dashed inline-flex items-center gap-2.5 text-xs font-medium cursor-pointer transition-colors hover:border-[var(--accent)] shrink-0"
           style={{
             backgroundColor: draggingOverUpload ? 'var(--accent-soft)' : 'var(--surface)',
             borderColor: draggingOverUpload ? 'var(--accent)' : 'var(--border-strong)',
-          }}
-          onMouseEnter={(e) => (e.currentTarget.style.borderColor = 'var(--accent-border)')}
-          onMouseLeave={(e) => {
-            if (!draggingOverUpload) e.currentTarget.style.borderColor = 'var(--border-strong)';
+            color: 'var(--text)',
           }}
         >
-          <div
-            className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105"
-            style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-          >
-            <ImagePlus className="w-4 h-4" />
-          </div>
-          <div className="min-w-0 pr-1">
-            <div className="text-xs font-semibold" style={{ color: 'var(--text)' }}>
-              Загрузить фото
-            </div>
-            <div className="text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>
-              Нажмите или перетащите · до 50 шт.
-            </div>
-          </div>
+          <Upload className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
+          <span>
+            {isOwner
+              ? 'Перетащи фото сюда или нажми, чтобы добавить без проверки'
+              : 'Перетащи фото со мной или нажми, чтобы прислать'}
+          </span>
         </button>
       </div>
 
-      {/* 2. Full-Width Sleek Pill Search Bar */}
-      <div className="relative">
-        <Search
-          className="w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
-          style={{ color: 'var(--muted)' }}
-        />
-        <input
-          type="text"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Поиск: описание, ивент, фотограф..."
-          className="w-full pl-11 pr-10 py-2.5 rounded-full border text-sm focus:outline-none transition-colors"
+      {/* 2. Single-row Search + Event Filter Chips */}
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+        <div
+          className="flex-1 flex items-center gap-2 h-10 px-4 rounded-full border transition-colors"
           style={{
             backgroundColor: 'var(--surface)',
-            borderColor: searchQuery ? 'var(--accent-border)' : 'var(--border)',
-            color: 'var(--text)',
+            borderColor: searchQuery ? 'var(--accent-border)' : 'var(--border-strong)',
           }}
-        />
-        {searchQuery && (
-          <button
-            type="button"
-            onClick={() => setSearchQuery('')}
-            aria-label="Очистить поиск"
-            className="absolute right-3.5 top-1/2 -translate-y-1/2 opacity-70 hover:opacity-100 cursor-pointer"
-            style={{ color: 'var(--muted)' }}
-          >
-            <X className="w-4 h-4" />
-          </button>
-        )}
-      </div>
+        >
+          <Search className="w-4 h-4 shrink-0" style={{ color: 'var(--muted)' }} />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="поиск по фотографу, событию или подписи..."
+            className="w-full bg-transparent text-xs focus:outline-none"
+            style={{ color: 'var(--text)' }}
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Очистить поиск"
+              className="cursor-pointer"
+              style={{ color: 'var(--muted)' }}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
 
-      {/* 3. Filter Pills (Events) + Compact Dropdown Row (Photographer, Year, Reset, Sort) */}
-      <div className="space-y-3">
         {eventsWithCounts.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
             <button
               type="button"
               onClick={() => onSelectEventId('')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border text-xs cursor-pointer transition-colors"
+              className="px-3 py-1.5 rounded-full text-xs border whitespace-nowrap cursor-pointer transition-colors"
               style={
                 selectedEventId === ''
                   ? {
-                      backgroundColor: 'var(--accent)',
-                      borderColor: 'var(--accent)',
-                      color: 'var(--accent-fg)',
-                      fontWeight: 600,
+                      backgroundColor: 'var(--accent-soft)',
+                      borderColor: 'var(--accent-border)',
+                      color: 'var(--accent)',
                     }
                   : {
                       backgroundColor: 'var(--surface)',
                       borderColor: 'var(--border)',
-                      color: 'var(--text-secondary)',
+                      color: 'var(--text-2)',
                     }
               }
             >
-              <span>Все</span>
-              <span className="text-[11px] font-mono opacity-80">{photos.length}</span>
+              Все события
             </button>
 
-            {eventsWithCounts.map(({ event, count }) => {
+            {eventsWithCounts.map(({ event }) => {
               const active = selectedEventId === event.id;
               return (
                 <button
                   key={event.id}
                   type="button"
                   onClick={() => onSelectEventId(active ? '' : event.id)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border text-xs cursor-pointer transition-colors"
+                  className="px-3 py-1.5 rounded-full text-xs border whitespace-nowrap cursor-pointer transition-colors"
                   style={
                     active
                       ? {
-                          backgroundColor: 'var(--accent)',
-                          borderColor: 'var(--accent)',
-                          color: 'var(--accent-fg)',
-                          fontWeight: 600,
+                          backgroundColor: 'var(--accent-soft)',
+                          borderColor: 'var(--accent-border)',
+                          color: 'var(--accent)',
                         }
                       : {
                           backgroundColor: 'var(--surface)',
                           borderColor: 'var(--border)',
-                          color: 'var(--text-secondary)',
+                          color: 'var(--text-2)',
                         }
                   }
                 >
-                  <span>{event.title}</span>
-                  <span className="text-[11px] font-mono opacity-75">{count}</span>
+                  {event.title}
                 </button>
               );
             })}
           </div>
         )}
-
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            {photographers.length > 0 && (
-              <div className="relative">
-                <select
-                  value={selectedPhotographer}
-                  onChange={(e) => setSelectedPhotographer(e.target.value)}
-                  aria-label="Фильтр по фотографу"
-                  className="appearance-none pl-3.5 pr-8 py-1.5 rounded-xl border text-xs cursor-pointer focus:outline-none transition-colors"
-                  style={{
-                    backgroundColor: selectedPhotographer ? 'var(--accent-soft)' : 'var(--surface)',
-                    borderColor: selectedPhotographer ? 'var(--accent-border)' : 'var(--border)',
-                    color: selectedPhotographer ? 'var(--accent)' : 'var(--text-secondary)',
-                  }}
-                >
-                  <option value="">Фотограф</option>
-                  {photographers.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  className="w-3.5 h-3.5 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                  style={{ color: selectedPhotographer ? 'var(--accent)' : 'var(--muted)' }}
-                />
-              </div>
-            )}
-
-            {years.length > 0 && (
-              <div className="relative">
-                <select
-                  value={selectedYear}
-                  onChange={(e) => setSelectedYear(e.target.value)}
-                  aria-label="Фильтр по году"
-                  className="appearance-none pl-3.5 pr-8 py-1.5 rounded-xl border text-xs cursor-pointer focus:outline-none transition-colors"
-                  style={{
-                    backgroundColor: selectedYear ? 'var(--accent-soft)' : 'var(--surface)',
-                    borderColor: selectedYear ? 'var(--accent-border)' : 'var(--border)',
-                    color: selectedYear ? 'var(--accent)' : 'var(--text-secondary)',
-                  }}
-                >
-                  <option value="">Год</option>
-                  {years.map((y) => (
-                    <option key={y} value={y}>
-                      {y}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  className="w-3.5 h-3.5 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                  style={{ color: selectedYear ? 'var(--accent)' : 'var(--muted)' }}
-                />
-              </div>
-            )}
-
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={resetAllFilters}
-                className="px-2.5 py-1.5 text-xs font-medium cursor-pointer hover:underline"
-                style={{ color: 'var(--accent)' }}
-              >
-                Сбросить
-              </button>
-            )}
-          </div>
-
-          <div className="relative ml-auto">
-            <select
-              value={sortMode}
-              onChange={(e) => setSortMode(e.target.value as SortMode)}
-              aria-label="Сортировка"
-              className="appearance-none pl-3.5 pr-8 py-1.5 rounded-xl border text-xs cursor-pointer focus:outline-none"
-              style={{
-                backgroundColor: 'var(--surface)',
-                borderColor: 'var(--border)',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              <option value="recent">Недавно добавленные</option>
-              <option value="taken_desc">По дате съёмки</option>
-              <option value="oldest">Сначала старые</option>
-            </select>
-            <ChevronDown
-              className="w-3.5 h-3.5 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-              style={{ color: 'var(--muted)' }}
-            />
-          </div>
-        </div>
       </div>
 
-      {/* Owner Moderation Queue */}
+      {/* 3. Owner Moderation Queue (guest submissions awaiting approval) */}
       {isOwner && pendingBatches.length > 0 && (
         <section
           className="relative rounded-2xl border p-4 md:p-5 space-y-4 overflow-hidden"
           style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--accent-border)' }}
         >
-          <div
-            className="pointer-events-none absolute inset-x-0 top-0 h-px"
-            style={{ background: 'linear-gradient(90deg, transparent, var(--accent), transparent)' }}
-          />
           <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--text)' }}>
             <span className="w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--accent)' }} />
             <span>На проверке</span>
@@ -754,16 +622,16 @@ export function PhotosWithMeView({
         </section>
       )}
 
-      {/* 4. Natural Uncropped Masonry Photo Wall */}
+      {/* 4. Masonry Photo Cards (clean bottom footer + owner hover edit/delete) */}
       <div ref={gridWrapRef} className="w-full">
         {loading ? (
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3.5">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
             {Array.from({ length: 8 }).map((_, i) => (
               <div
                 key={i}
                 className="rounded-2xl border animate-pulse"
                 style={{
-                  height: i % 2 === 0 ? '260px' : '340px',
+                  height: i % 2 === 0 ? '250px' : '320px',
                   backgroundColor: 'var(--surface)',
                   borderColor: 'var(--border)',
                 }}
@@ -772,102 +640,223 @@ export function PhotosWithMeView({
           </div>
         ) : filteredPhotos.length === 0 ? (
           <div
-            className="rounded-2xl border border-dashed py-16 px-6 flex flex-col items-center text-center gap-3"
-            style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--surface)' }}
+            className="rounded-2xl border py-14 px-6 flex flex-col items-center text-center gap-2.5"
+            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
           >
-            <div
-              className="w-11 h-11 rounded-2xl flex items-center justify-center"
-              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-            >
-              <ImageOff className="w-5 h-5" />
+            <ImageOff className="w-5 h-5" style={{ color: 'var(--muted)' }} />
+            <div className="text-xs font-medium" style={{ color: 'var(--text-2)' }}>
+              {searchQuery || selectedEventId ? 'Ничего не найдено' : 'Фотографий пока нет'}
             </div>
-            <div className="space-y-1">
-              <div className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
-                {hasActiveFilters ? 'Ничего не найдено' : 'Фотографий пока нет'}
-              </div>
+            {!(searchQuery || selectedEventId) && (
               <p className="text-xs max-w-md" style={{ color: 'var(--muted)' }}>
-                {hasActiveFilters
-                  ? 'Попробуйте сбросить фильтры или изменить запрос.'
-                  : 'Если у вас есть совместное фото — перетащите его в блок загрузки сверху.'}
+                {isOwner
+                  ? 'Перетащи фото в зону загрузки сверху, чтобы добавить их сразу без проверки.'
+                  : 'Если у вас есть совместное фото — перетащите его в зону загрузки сверху.'}
               </p>
-            </div>
+            )}
           </div>
         ) : (
           <div
-            className="grid gap-3.5 items-start"
+            className="grid gap-3 items-start"
             style={{ gridTemplateColumns: `repeat(${colCount}, minmax(0, 1fr))` }}
           >
             {masonryColumns.map((col, colIdx) => (
-              <div key={colIdx} className="space-y-3.5 min-w-0">
+              <div key={colIdx} className="space-y-3 min-w-0">
                 {col.map(({ photo, index }) => {
-                  const rawAspect = photo.width > 0 && photo.height > 0 ? photo.width / photo.height : 4 / 3;
-                  const clampedAspect = Math.min(2.2, Math.max(0.5, rawAspect));
-                  const primaryLine = photo.eventTitle || photo.caption || '';
-                  const metaParts = [
-                    photo.photographer || '',
-                    photo.eventTitle && photo.caption ? photo.caption : '',
-                  ].filter(Boolean);
-                  const secondaryLine = metaParts.join(' · ');
-                  const hasOverlay = Boolean(primaryLine || secondaryLine);
+                  const isEd = isOwner && editingCardId === photo.id;
+                  const authorHref = normalizeUrl(photo.photographerLink);
+                  const dateLabel = formatDate(photo.takenAt || photo.createdAt);
 
                   return (
                     <article
                       key={photo.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => openViewer(filteredPhotos, index)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          openViewer(filteredPhotos, index);
-                        }
-                      }}
-                      className="group relative rounded-2xl overflow-hidden border cursor-pointer transition-colors"
+                      className="group relative rounded-2xl overflow-hidden border transition-colors"
                       style={{
-                        aspectRatio: `${clampedAspect}`,
                         backgroundColor: 'var(--surface)',
-                        borderColor: 'var(--border)',
+                        borderColor: isEd ? 'var(--accent-border)' : 'var(--border)',
                       }}
-                      onMouseEnter={(e) => (e.currentTarget.style.borderColor = 'var(--accent-border)')}
-                      onMouseLeave={(e) => (e.currentTarget.style.borderColor = 'var(--border)')}
                     >
-                      <img
-                        src={photo.mediumUrl}
-                        alt={photo.caption || photo.photographer || 'Фото со мной'}
-                        loading="lazy"
-                        decoding="async"
-                        className="w-full h-full object-cover block transition-transform duration-300 group-hover:scale-[1.02]"
-                      />
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => openViewer(filteredPhotos, index)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openViewer(filteredPhotos, index);
+                          }
+                        }}
+                        className="relative cursor-pointer overflow-hidden"
+                        style={{ backgroundColor: 'var(--surface-2)' }}
+                      >
+                        <img
+                          src={photo.mediumUrl}
+                          alt={photo.caption || photo.photographer || 'Фото со мной'}
+                          loading="lazy"
+                          decoding="async"
+                          className="w-full h-auto block"
+                        />
+                      </div>
 
-                      {isOwner && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openViewer(filteredPhotos, index, true);
-                          }}
-                          title="Редактировать инфо"
-                          aria-label="Редактировать инфо"
-                          className="absolute top-2.5 right-2.5 w-8 h-8 rounded-full bg-black/60 hover:bg-black/85 backdrop-blur-sm border border-white/15 flex items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-
-                      {hasOverlay && (
-                        <div className="absolute inset-x-0 bottom-0 px-3.5 pb-3 pt-10 bg-gradient-to-t from-black/80 via-black/35 to-transparent pointer-events-none">
-                          {primaryLine && (
-                            <div className="text-xs font-semibold text-white leading-snug line-clamp-1 drop-shadow-sm">
-                              {primaryLine}
-                            </div>
-                          )}
-                          {secondaryLine && (
-                            <div className="text-[11px] text-white/80 leading-snug line-clamp-1 mt-0.5">
-                              {secondaryLine}
-                            </div>
-                          )}
+                      {isOwner && !isEd && (
+                        <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              startInlineEdit(photo);
+                            }}
+                            title="Редактировать"
+                            aria-label="Редактировать"
+                            className="w-7 h-7 rounded-full bg-black/70 text-white hover:bg-black flex items-center justify-center cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void (async () => {
+                                const ok = await confirm({
+                                  title: 'Удалить это фото?',
+                                  confirmLabel: 'Удалить',
+                                  danger: true,
+                                });
+                                if (ok) await onDeleteOne(photo.id);
+                              })();
+                            }}
+                            title="Удалить"
+                            aria-label="Удалить"
+                            className="w-7 h-7 rounded-full bg-black/70 text-white hover:bg-rose-600 flex items-center justify-center cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       )}
+
+                      <div className="p-3 space-y-1.5">
+                        {isEd ? (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void saveInlineEdit(photo);
+                            }}
+                            className="space-y-1.5"
+                          >
+                            <input
+                              type="text"
+                              value={cardPhotographer}
+                              placeholder="Фотограф"
+                              onChange={(e) => setCardPhotographer(e.target.value)}
+                              className="w-full px-2.5 py-1.5 rounded-lg border text-xs focus:outline-none"
+                              style={{
+                                backgroundColor: 'var(--surface-2)',
+                                borderColor: 'var(--border)',
+                                color: 'var(--text)',
+                              }}
+                            />
+                            <input
+                              type="text"
+                              value={cardLink}
+                              placeholder="Ссылка (@ник или https://...)"
+                              onChange={(e) => setCardLink(e.target.value)}
+                              className="w-full px-2.5 py-1.5 rounded-lg border text-xs focus:outline-none"
+                              style={{
+                                backgroundColor: 'var(--surface-2)',
+                                borderColor: 'var(--border)',
+                                color: 'var(--text)',
+                              }}
+                            />
+                            <select
+                              value={cardEventId}
+                              onChange={(e) => setCardEventId(e.target.value)}
+                              className="w-full px-2.5 py-1.5 rounded-lg border text-xs focus:outline-none"
+                              style={{
+                                backgroundColor: 'var(--surface-2)',
+                                borderColor: 'var(--border)',
+                                color: 'var(--text)',
+                              }}
+                            >
+                              <option value="">Без ивента</option>
+                              {events.map((ev) => (
+                                <option key={ev.id} value={ev.id}>
+                                  {ev.title}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="text"
+                              value={cardCaption}
+                              placeholder="Подпись"
+                              onChange={(e) => setCardCaption(e.target.value)}
+                              className="w-full px-2.5 py-1.5 rounded-lg border text-xs focus:outline-none"
+                              style={{
+                                backgroundColor: 'var(--surface-2)',
+                                borderColor: 'var(--border)',
+                                color: 'var(--text)',
+                              }}
+                            />
+                            <div className="flex items-center gap-1.5 pt-0.5">
+                              <button
+                                type="submit"
+                                disabled={savingCard}
+                                className="flex-1 py-1.5 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50"
+                                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                              >
+                                {savingCard ? '...' : 'Сохранить'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingCard}
+                                onClick={() => setEditingCardId(null)}
+                                className="px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer"
+                                style={{
+                                  backgroundColor: 'var(--surface-2)',
+                                  borderColor: 'var(--border)',
+                                  color: 'var(--text-2)',
+                                }}
+                              >
+                                Отмена
+                              </button>
+                            </div>
+                          </form>
+                        ) : (
+                          <>
+                            <div
+                              className="flex items-center justify-between gap-2 text-[11px]"
+                              style={{ color: 'var(--muted)' }}
+                            >
+                              {authorHref ? (
+                                <a
+                                  href={authorHref}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="font-medium truncate hover:underline inline-flex items-center gap-0.5"
+                                  style={{ color: 'var(--text-2)' }}
+                                >
+                                  <span className="truncate">{photo.photographer || photo.photographerLink}</span>
+                                  <ArrowUpRight className="w-3 h-3 shrink-0 opacity-70" />
+                                </a>
+                              ) : (
+                                <span className="font-medium truncate" style={{ color: 'var(--text-2)' }}>
+                                  {photo.photographer || (!photo.eventTitle ? dateLabel || 'Фото' : 'Фотограф')}
+                                </span>
+                              )}
+                              {photo.eventTitle && <span className="truncate shrink-0 max-w-[55%]">{photo.eventTitle}</span>}
+                            </div>
+
+                            {photo.caption && (
+                              <p
+                                className="text-[11px] leading-snug line-clamp-2"
+                                style={{ color: 'var(--muted)' }}
+                              >
+                                {photo.caption}
+                              </p>
+                            )}
+                          </>
+                        )}
+                      </div>
                     </article>
                   );
                 })}
@@ -877,17 +866,16 @@ export function PhotosWithMeView({
         )}
       </div>
 
-      {/* 5. Floating-Card Lightbox + Bottom Thumbnail Filmstrip (Info ALWAYS Open!) */}
+      {/* 5. Lightbox Viewer */}
       {currentViewerPhoto && (
         <div
-          className="fixed inset-0 z-50 bg-black/92 backdrop-blur-md flex flex-col overflow-hidden"
+          className="fixed inset-0 z-50 bg-[#0c0d10] flex flex-col overflow-hidden"
           role="dialog"
           aria-modal="true"
           onClick={() => {
             if (!editingInViewer) setViewerIdx(-1);
           }}
         >
-          {/* Floating Top Controls */}
           <div className="h-14 px-4 md:px-6 flex items-center justify-between shrink-0" onClick={(e) => e.stopPropagation()}>
             <div className="px-3 py-1 rounded-full bg-white/10 border border-white/15 text-xs font-mono text-zinc-200">
               {viewerIdx + 1} / {viewerList.length}
@@ -919,9 +907,7 @@ export function PhotosWithMeView({
             </div>
           </div>
 
-          {/* Center Stage: Rounded Photo + Always-Open Floating Info Card */}
           <div className="flex-1 min-h-0 flex flex-col md:flex-row items-center justify-center gap-5 md:gap-7 px-4 md:px-8 py-1 overflow-y-auto md:overflow-hidden">
-            {/* Photo Frame with Prev/Next */}
             <div
               className="relative flex-1 min-w-0 w-full h-full max-h-[52vh] md:max-h-full flex items-center justify-center"
               onClick={(e) => e.stopPropagation()}
@@ -961,7 +947,6 @@ export function PhotosWithMeView({
               )}
             </div>
 
-            {/* Always-Open Floating Info Card (in AboutPage / fyr Theme) */}
             <aside
               onClick={(e) => e.stopPropagation()}
               className="w-full md:w-[320px] lg:w-[350px] shrink-0 rounded-2xl border p-5 space-y-4 shadow-2xl max-h-full overflow-y-auto"
@@ -1107,7 +1092,6 @@ export function PhotosWithMeView({
                 </form>
               ) : (
                 <>
-                  {/* Card Title & Tag Pills */}
                   <div className="space-y-2.5">
                     <h2 className="text-base font-semibold tracking-tight" style={{ color: 'var(--text)' }}>
                       {currentViewerPhoto.eventTitle || 'Фото со мной'}
@@ -1160,7 +1144,6 @@ export function PhotosWithMeView({
                     </div>
                   </div>
 
-                  {/* Clean Metadata List */}
                   <div className="pt-3.5 border-t space-y-3 text-xs" style={{ borderColor: 'var(--border)' }}>
                     {currentViewerPhoto.caption && (
                       <div className="space-y-0.5">
@@ -1205,7 +1188,6 @@ export function PhotosWithMeView({
                     </div>
                   </div>
 
-                  {/* Pill Action Row */}
                   <div className="pt-1 flex items-center gap-2">
                     <a
                       href={currentViewerPhoto.originalUrl}
@@ -1232,7 +1214,6 @@ export function PhotosWithMeView({
                     </button>
                   </div>
 
-                  {/* Owner Controls */}
                   {isOwner && (
                     <div
                       className="pt-3 border-t flex items-center gap-2"
@@ -1273,6 +1254,7 @@ export function PhotosWithMeView({
                           const ok = await confirm({
                             title: 'Удалить это фото?',
                             confirmLabel: 'Удалить',
+                            danger: true,
                           });
                           if (!ok) return;
                           await onDeleteOne(currentViewerPhoto.id);
@@ -1291,7 +1273,6 @@ export function PhotosWithMeView({
             </aside>
           </div>
 
-          {/* Bottom Thumbnail Filmstrip + Keyboard Hint */}
           <div
             className="px-4 md:px-6 pb-4 pt-2 flex items-center justify-between gap-4 shrink-0"
             onClick={(e) => e.stopPropagation()}

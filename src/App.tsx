@@ -76,6 +76,7 @@ interface ParsedRoute {
   section: GallerySection;
   isRoot: boolean;
   albumId: string | null;
+  subjectId: string | null;
   photoId: string | null;
   shareToken: string | null;
   shareColToken: string | null;
@@ -89,6 +90,7 @@ function parsePathname(pathname: string): ParsedRoute {
     section: 'all',
     isRoot: false,
     albumId: null,
+    subjectId: null,
     photoId: null,
     shareToken: null,
     shareColToken: null,
@@ -126,6 +128,10 @@ function parsePathname(pathname: string): ParsedRoute {
   }
   if (clean === '/search') {
     return { ...base, section: 'search' };
+  }
+  if (clean.startsWith('/search/person/')) {
+    const id = decodeURIComponent(clean.slice('/search/person/'.length));
+    return { ...base, section: 'search', subjectId: id || null };
   }
   if (clean === '/private') {
     return { ...base, section: 'private' };
@@ -294,7 +300,7 @@ export default function App() {
     setSelectedIds(new Set());
     setSelectionMode(false);
     lastSelectedIdRef.current = null;
-  }, [route.tab, effectiveSection, route.albumId]);
+  }, [route.tab, effectiveSection, route.albumId, route.subjectId]);
 
   // Redirect guests away from owner-only sections once auth is known
   useEffect(() => {
@@ -425,7 +431,6 @@ export default function App() {
     try {
       const approved = await api.getWithMePhotos({
         status: 'approved',
-        eventId: selectedWithMeEventId || undefined,
       });
       setWithMePhotos(approved);
       if (auth.isOwner) {
@@ -437,7 +442,7 @@ export default function App() {
     } finally {
       setLoadingWithMe(false);
     }
-  }, [auth.isOwner, selectedWithMeEventId]);
+  }, [auth.isOwner]);
 
   useEffect(() => {
     void loadBootstrap();
@@ -471,13 +476,15 @@ export default function App() {
     if (
       route.tab === 'gallery' &&
       !route.shareColToken &&
+      !route.photoId &&
+      !route.shareToken &&
       effectiveSection !== 'shares' &&
       effectiveSection !== 'search' &&
       (effectiveSection !== 'albums' || route.albumId)
     ) {
       void loadPhotos();
     }
-  }, [route.tab, effectiveSection, route.albumId, route.shareColToken, loadPhotos, auth.isOwner]);
+  }, [route.tab, effectiveSection, route.albumId, route.shareColToken, route.photoId, route.shareToken, loadPhotos, auth.isOwner]);
 
   // Fetch shared album or multi-photo collection on /share/:token
   useEffect(() => {
@@ -598,9 +605,11 @@ export default function App() {
 
   const activePhotoList = useMemo(() => {
     if (route.shareColToken) return sharedCollection?.photos || [];
-    if (effectiveSection === 'search') return searchActivePhotos;
+    if (effectiveSection === 'search' || (route.photoId && returnPathRef.current.startsWith('/search'))) {
+      return searchActivePhotos;
+    }
     return photos;
-  }, [route.shareColToken, sharedCollection, effectiveSection, searchActivePhotos, photos]);
+  }, [route.shareColToken, sharedCollection, effectiveSection, route.photoId, searchActivePhotos, photos]);
 
   const activePhotoListRef = useRef<Photo[]>(activePhotoList);
   activePhotoListRef.current = activePhotoList;
@@ -1969,6 +1978,10 @@ export default function App() {
                 showExifOverlay={showExifOverlay}
                 selectedIds={selectedIds}
                 selectionMode={selectionMode}
+                activeSubjectId={route.subjectId}
+                onSelectSubject={(id) =>
+                  navigate(id ? `/search/person/${encodeURIComponent(id)}` : '/search')
+                }
                 externalTrigger={searchTrigger}
                 onConsumeTrigger={() => setSearchTrigger(null)}
                 onActivePhotosChange={setSearchActivePhotos}
@@ -2139,8 +2152,7 @@ export default function App() {
         onOpenSubject={
           !route.shareColToken && !route.shareToken
             ? (clusterId) => {
-                setSearchTrigger({ kind: 'subject', clusterId, ts: Date.now() });
-                navigate('/search');
+                navigate(`/search/person/${encodeURIComponent(clusterId)}`);
               }
             : undefined
         }
@@ -2189,6 +2201,7 @@ export default function App() {
         open={submitWithMeOpen}
         events={events}
         isOwner={auth.isOwner}
+        defaultEventId={selectedWithMeEventId}
         initialFiles={submitWithMeInitialFiles}
         onConsumeInitialFiles={() => setSubmitWithMeInitialFiles([])}
         onClose={() => {
