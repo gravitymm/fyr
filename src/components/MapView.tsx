@@ -9,11 +9,76 @@ interface MapViewProps {
   onOpenPhoto: (photo: Photo) => void;
 }
 
+interface PhotoCluster {
+  key: string;
+  lat: number;
+  lng: number;
+  photos: Photo[];
+}
+
+function buildPixelClusters(photos: Photo[], map: L.Map, radiusPx = 48): PhotoCluster[] {
+  const zoom = map.getZoom();
+  const buckets: Array<{
+    xSum: number;
+    ySum: number;
+    latSum: number;
+    lngSum: number;
+    cx: number;
+    cy: number;
+    photos: Photo[];
+  }> = [];
+
+  for (const photo of photos) {
+    if (photo.lat === null || photo.lng === null) continue;
+    const pt = map.project([photo.lat, photo.lng], zoom);
+    let matched: (typeof buckets)[number] | null = null;
+    let bestDistSq = radiusPx * radiusPx;
+
+    for (const b of buckets) {
+      const dx = pt.x - b.cx;
+      const dy = pt.y - b.cy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= bestDistSq) {
+        bestDistSq = d2;
+        matched = b;
+      }
+    }
+
+    if (matched) {
+      matched.photos.push(photo);
+      matched.xSum += pt.x;
+      matched.ySum += pt.y;
+      matched.latSum += photo.lat;
+      matched.lngSum += photo.lng;
+      matched.cx = matched.xSum / matched.photos.length;
+      matched.cy = matched.ySum / matched.photos.length;
+    } else {
+      buckets.push({
+        xSum: pt.x,
+        ySum: pt.y,
+        latSum: photo.lat,
+        lngSum: photo.lng,
+        cx: pt.x,
+        cy: pt.y,
+        photos: [photo],
+      });
+    }
+  }
+
+  return buckets.map((b) => ({
+    key: b.photos[0].id,
+    lat: b.latSum / b.photos.length,
+    lng: b.lngSum / b.photos.length,
+    photos: b.photos,
+  }));
+}
+
 export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const tileGroupRef = useRef<L.LayerGroup | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
+  const hasFittedRef = useRef(false);
 
   const mappedPhotos = useMemo(
     () => photos.filter((p) => typeof p.lat === 'number' && typeof p.lng === 'number'),
@@ -32,7 +97,10 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
     return Array.from(map.values()).sort((a, b) => b.count - a.count);
   }, [mappedPhotos]);
 
+  const [zoomVersion, setZoomVersion] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(mappedPhotos[0]?.id ?? null);
+  const [selectedClusterPhotos, setSelectedClusterPhotos] = useState<Photo[]>([]);
+
   const selectedPhoto = useMemo(
     () => mappedPhotos.find((p) => p.id === selectedId) || mappedPhotos[0] || null,
     [mappedPhotos, selectedId]
@@ -45,7 +113,7 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
       center: [57.5, 36.5],
       zoom: 4,
       zoomControl: true,
-      attributionControl: true,
+      attributionControl: false,
     });
 
     const tileGroup = L.layerGroup().addTo(map);
@@ -54,11 +122,16 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
     tileGroupRef.current = tileGroup;
     markersLayerRef.current = markersGroup;
 
+    const onZoomEnd = () => setZoomVersion((v) => v + 1);
+    map.on('zoomend', onZoomEnd);
+
     return () => {
+      map.off('zoomend', onZoomEnd);
       map.remove();
       mapRef.current = null;
       tileGroupRef.current = null;
       markersLayerRef.current = null;
+      hasFittedRef.current = false;
     };
   }, []);
 
@@ -70,10 +143,23 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
     L.tileLayer('https://tile{s}.maps.2gis.com/tiles?x={x}&y={y}&z={z}&v=1', {
       subdomains: '0123',
       maxZoom: 18,
-      attribution: '&copy; 2GIS',
     }).addTo(group);
   }, [theme]);
 
+  // Fit bounds once when mapped photos load
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || mappedPhotos.length === 0) return;
+    if (hasFittedRef.current) return;
+    const bounds = L.latLngBounds(mappedPhotos.map((p) => [p.lat!, p.lng!] as [number, number]));
+    if (bounds.isValid()) {
+      hasFittedRef.current = true;
+      map.fitBounds(bounds, { padding: [52, 52], maxZoom: 12, animate: false });
+      setZoomVersion((v) => v + 1);
+    }
+  }, [mappedPhotos]);
+
+  // Render clustered photo pins (1 crisp marker per cluster — no stacked dark shadow blobs!)
   useEffect(() => {
     const map = mapRef.current;
     const layer = markersLayerRef.current;
@@ -82,17 +168,46 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
     layer.clearLayers();
     if (mappedPhotos.length === 0) return;
 
-    const bounds = L.latLngBounds([]);
+    const clusters = buildPixelClusters(mappedPhotos, map, 48);
 
-    for (const photo of mappedPhotos) {
-      if (photo.lat === null || photo.lng === null) continue;
-      const isSelected = selectedPhoto?.id === photo.id;
+    for (const cluster of clusters) {
+      const selectedInCluster = selectedPhoto
+        ? cluster.photos.find((p) => p.id === selectedPhoto.id) || null
+        : null;
+      const cover = selectedInCluster || cluster.photos[0];
+      const isSelected = Boolean(selectedInCluster);
+      const count = cluster.photos.length;
+
       const border = isSelected
         ? '#ffffff'
-        : photo.isPrivate
+        : cover.isPrivate
           ? '#f45c6c'
-          : 'rgba(255,255,255,0.5)';
-      const size = isSelected ? 46 : 38;
+          : 'rgba(255,255,255,0.72)';
+      const size = isSelected ? 48 : 42;
+
+      const badgeHtml =
+        count > 1
+          ? `<span style="
+              position:absolute;
+              top:-6px;
+              right:-6px;
+              min-width:20px;
+              height:20px;
+              padding:0 5px;
+              border-radius:999px;
+              background:${isSelected ? '#3868e8' : '#14161b'};
+              color:#ffffff;
+              border:1.5px solid ${isSelected ? '#ffffff' : 'rgba(255,255,255,0.75)'};
+              font-size:10px;
+              font-weight:700;
+              font-family:Inter,system-ui,sans-serif;
+              display:flex;
+              align-items:center;
+              justify-content:center;
+              line-height:1;
+              box-shadow:0 1px 4px rgba(0,0,0,0.45);
+            ">${count}</span>`
+          : '';
 
       const icon = L.divIcon({
         className: 'fyr-map-pin',
@@ -100,50 +215,54 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
         iconAnchor: [size / 2, size / 2],
         html: `
           <div style="
+            position:relative;
             width:${size}px;
             height:${size}px;
-            border-radius:14px;
-            overflow:hidden;
-            border:2px solid ${border};
-            box-shadow:0 8px 20px rgba(0,0,0,0.45);
-            background:#14161b;
             transform:${isSelected ? 'scale(1.06)' : 'scale(1)'};
             transition:transform 150ms ease;
           ">
-            <img src="${photo.thumbUrl}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;" />
+            <div style="
+              width:100%;
+              height:100%;
+              border-radius:13px;
+              overflow:hidden;
+              border:2px solid ${border};
+              box-shadow:0 2px 8px rgba(0,0,0,0.36);
+              background:#14161b;
+            ">
+              <img src="${cover.thumbUrl}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;" />
+            </div>
+            ${badgeHtml}
           </div>
         `,
       });
 
-      const marker = L.marker([photo.lat, photo.lng], {
+      const marker = L.marker([cluster.lat, cluster.lng], {
         icon,
-        zIndexOffset: isSelected ? 500 : 0,
+        zIndexOffset: isSelected ? 600 : count > 1 ? 200 : 100,
       });
 
       marker.on('click', () => {
-        setSelectedId(photo.id);
+        setSelectedId(cover.id);
+        setSelectedClusterPhotos(count > 1 ? cluster.photos : []);
+
+        if (count > 1 && map.getZoom() < 16) {
+          const cBounds = L.latLngBounds(cluster.photos.map((p) => [p.lat!, p.lng!] as [number, number]));
+          const spreadLat = Math.abs(cBounds.getNorth() - cBounds.getSouth());
+          const spreadLng = Math.abs(cBounds.getEast() - cBounds.getWest());
+          if (spreadLat > 0.0003 || spreadLng > 0.0003) {
+            map.fitBounds(cBounds.pad(0.35), { maxZoom: 16, animate: true });
+          }
+        }
       });
 
       marker.addTo(layer);
-      bounds.extend([photo.lat, photo.lng]);
     }
-
-    if (bounds.isValid() && !map.getBounds().contains(bounds)) {
-      map.fitBounds(bounds, { padding: [48, 48], maxZoom: 12 });
-    }
-  }, [mappedPhotos, selectedPhoto?.id]);
-
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || mappedPhotos.length === 0) return;
-    const bounds = L.latLngBounds(mappedPhotos.map((p) => [p.lat!, p.lng!] as [number, number]));
-    if (bounds.isValid()) {
-      map.fitBounds(bounds, { padding: [52, 52], maxZoom: 12 });
-    }
-  }, [mappedPhotos.length]);
+  }, [mappedPhotos, selectedPhoto?.id, zoomVersion]);
 
   function focusPhoto(photo: Photo) {
     setSelectedId(photo.id);
+    setSelectedClusterPhotos([]);
     if (mapRef.current && photo.lat !== null && photo.lng !== null) {
       mapRef.current.flyTo([photo.lat, photo.lng], Math.max(mapRef.current.getZoom(), 11), {
         duration: 0.6,
@@ -190,44 +309,73 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
 
         {selectedPhoto && (
           <div
-            className="animate-fade-in absolute bottom-3 left-3 right-3 sm:bottom-4 sm:left-4 sm:right-auto sm:w-96 z-20 rounded-2xl border p-2.5 shadow-2xl backdrop-blur-xl flex items-center gap-3"
+            className="animate-fade-in absolute bottom-3 left-3 right-3 sm:bottom-4 sm:left-4 sm:right-auto sm:w-[400px] z-20 rounded-2xl border p-2.5 shadow-xl backdrop-blur-xl space-y-2.5"
             style={{
               backgroundColor: theme === 'dark' ? 'rgba(20, 22, 27, 0.92)' : 'rgba(255, 255, 255, 0.94)',
               borderColor: 'var(--border-strong)',
             }}
           >
-            <img
-              src={selectedPhoto.thumbUrl}
-              alt={selectedPhoto.title}
-              className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl object-cover shrink-0"
-            />
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <span className="text-sm font-medium truncate" style={{ color: 'var(--text)' }}>
-                  {selectedPhoto.title}
-                </span>
-                {selectedPhoto.isPrivate && (
-                  <Lock className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--danger)' }} />
+            <div className="flex items-center gap-3">
+              <img
+                src={selectedPhoto.thumbUrl}
+                alt={selectedPhoto.title}
+                className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl object-cover shrink-0"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-sm font-medium truncate" style={{ color: 'var(--text)' }}>
+                    {selectedPhoto.title}
+                  </span>
+                  {selectedPhoto.isPrivate && (
+                    <Lock className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--danger)' }} />
+                  )}
+                </div>
+                <div className="text-xs truncate mt-0.5" style={{ color: 'var(--muted)' }}>
+                  {[selectedPhoto.place, selectedPhoto.camera, selectedPhoto.focalLength]
+                    .filter(Boolean)
+                    .join(' · ') || 'Без описания'}
+                </div>
+                <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-2)' }}>
+                  {selectedPhoto.lat?.toFixed(4)}, {selectedPhoto.lng?.toFixed(4)}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onOpenPhoto(selectedPhoto)}
+                className="shrink-0 inline-flex items-center gap-1 px-3 py-2 rounded-full text-xs font-medium cursor-pointer transition-opacity hover:opacity-90"
+                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+              >
+                <span>Открыть</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {selectedClusterPhotos.length > 1 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 border-t" style={{ borderColor: 'var(--border)' }}>
+                {selectedClusterPhotos.slice(0, 24).map((p) => {
+                  const active = p.id === selectedPhoto.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setSelectedId(p.id)}
+                      className="w-10 h-10 rounded-lg overflow-hidden shrink-0 border-2 cursor-pointer transition-opacity"
+                      style={{
+                        borderColor: active ? 'var(--accent)' : 'transparent',
+                        opacity: active ? 1 : 0.72,
+                      }}
+                    >
+                      <img src={p.thumbUrl} alt="" className="w-full h-full object-cover block" />
+                    </button>
+                  );
+                })}
+                {selectedClusterPhotos.length > 24 && (
+                  <span className="text-[11px] font-mono px-1.5 shrink-0" style={{ color: 'var(--muted)' }}>
+                    +{selectedClusterPhotos.length - 24}
+                  </span>
                 )}
               </div>
-              <div className="text-xs truncate mt-0.5" style={{ color: 'var(--muted)' }}>
-                {[selectedPhoto.place, selectedPhoto.camera, selectedPhoto.focalLength]
-                  .filter(Boolean)
-                  .join(' · ') || 'Без описания'}
-              </div>
-              <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-2)' }}>
-                {selectedPhoto.lat?.toFixed(4)}, {selectedPhoto.lng?.toFixed(4)}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => onOpenPhoto(selectedPhoto)}
-              className="shrink-0 inline-flex items-center gap-1 px-3 py-2 rounded-full text-xs font-medium cursor-pointer transition-opacity hover:opacity-90"
-              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-            >
-              <span>Открыть</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
-            </button>
+            )}
           </div>
         )}
       </div>

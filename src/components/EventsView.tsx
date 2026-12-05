@@ -181,7 +181,7 @@ function EventsMapPanel({
       center: [56.5, 38.5],
       zoom: 4,
       zoomControl: true,
-      attributionControl: true,
+      attributionControl: false,
     });
     const tileGroup = L.layerGroup().addTo(map);
     const markersGroup = L.layerGroup().addTo(map);
@@ -204,7 +204,6 @@ function EventsMapPanel({
     L.tileLayer('https://tile{s}.maps.2gis.com/tiles?x={x}&y={y}&z={z}&v=1', {
       subdomains: '0123',
       maxZoom: 18,
-      attribution: '&copy; 2GIS',
     }).addTo(group);
   }, [theme]);
 
@@ -230,8 +229,8 @@ function EventsMapPanel({
         iconSize: [size, size],
         iconAnchor: [size / 2, size / 2],
         html: thumb
-          ? `<div style="width:${size}px;height:${size}px;border-radius:14px;overflow:hidden;border:2.5px solid ${border};box-shadow:0 8px 20px rgba(0,0,0,0.45);background:#14161b;transform:${isSelected ? 'scale(1.08)' : 'scale(1)'};transition:transform 150ms ease;"><img src="${thumb}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;" /></div>`
-          : `<div style="width:${size}px;height:${size}px;border-radius:14px;display:flex;align-items:center;justify-content:center;border:2.5px solid ${border};box-shadow:0 8px 20px rgba(0,0,0,0.45);background:${ev.isPast ? '#1b1e25' : '#3868e8'};color:#ffffff;font-weight:700;font-size:13px;font-family:Inter,sans-serif;transform:${isSelected ? 'scale(1.08)' : 'scale(1)'};transition:transform 150ms ease;">${(ev.title || '?').slice(0, 1).toUpperCase()}</div>`,
+          ? `<div style="width:${size}px;height:${size}px;border-radius:14px;overflow:hidden;border:2px solid ${border};box-shadow:0 2px 8px rgba(0,0,0,0.36);background:#14161b;transform:${isSelected ? 'scale(1.08)' : 'scale(1)'};transition:transform 150ms ease;"><img src="${thumb}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;" /></div>`
+          : `<div style="width:${size}px;height:${size}px;border-radius:14px;display:flex;align-items:center;justify-content:center;border:2px solid ${border};box-shadow:0 2px 8px rgba(0,0,0,0.36);background:${ev.isPast ? '#1b1e25' : '#3868e8'};color:#ffffff;font-weight:700;font-size:13px;font-family:Inter,sans-serif;transform:${isSelected ? 'scale(1.08)' : 'scale(1)'};transition:transform 150ms ease;">${(ev.title || '?').slice(0, 1).toUpperCase()}</div>`,
       });
 
       const marker = L.marker([ev.lat, ev.lng], {
@@ -277,7 +276,7 @@ function EventsMapPanel({
   return (
     <div className="space-y-3">
       <div
-        className="relative w-full h-[440px] md:h-[520px] rounded-[22px] overflow-hidden border"
+        className="fyr-dark-map relative w-full h-[440px] md:h-[520px] rounded-[22px] overflow-hidden border"
         style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
       >
         <div ref={containerRef} className="w-full h-full z-0" />

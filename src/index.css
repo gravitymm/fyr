@@ -140,17 +140,11 @@ body {
 }
 
 .leaflet-control-attribution {
-  background: rgba(12, 13, 16, 0.72) !important;
-  color: #8292ab !important;
-  font-size: 10px !important;
-  border-top-left-radius: 8px;
+  display: none !important;
 }
 
-.leaflet-control-attribution a {
-  color: #a9b8cf !important;
-}
-
-.fyr-map-pin {
+.fyr-map-pin,
+.fyr-event-pin {
   background: transparent;
   border: none;
 }
