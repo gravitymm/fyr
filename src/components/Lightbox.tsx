@@ -23,6 +23,7 @@ import {
   Plus,
   Share2,
   Sparkles,
+  ThumbsUp,
   Trash2,
   X,
 } from 'lucide-react';
@@ -60,6 +61,7 @@ interface LightboxProps {
   ) => Promise<void>;
   onSetAlbumCover: (albumId: string, photoId: string) => Promise<void>;
   onDeletePhoto: (id: string) => Promise<void>;
+  onToggleLike?: (photo: Photo) => void;
   onFindSimilar?: (photo: Photo) => void;
   onOpenSubject?: (clusterId: string) => void;
 }
@@ -121,6 +123,7 @@ export function Lightbox({
   onUpdatePhoto,
   onSetAlbumCover,
   onDeletePhoto,
+  onToggleLike,
   onFindSimilar,
   onOpenSubject,
 }: LightboxProps) {
@@ -538,6 +541,34 @@ export function Lightbox({
           </div>
 
           <div className="flex items-center gap-1.5 pointer-events-auto shrink-0 relative">
+            {/* Guest & owner like button with live counter */}
+            {onToggleLike && (
+              <button
+                type="button"
+                onClick={() => onToggleLike(photo)}
+                title={photo.likedByMe ? 'Убрать лайк' : 'Нравится'}
+                aria-label="Нравится"
+                aria-pressed={photo.likedByMe}
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full backdrop-blur-md border text-xs font-medium cursor-pointer transition-colors"
+                style={
+                  photo.likedByMe
+                    ? {
+                        backgroundColor: 'var(--accent)',
+                        borderColor: 'var(--accent)',
+                        color: 'var(--accent-fg)',
+                      }
+                    : {
+                        backgroundColor: 'rgba(0, 0, 0, 0.55)',
+                        borderColor: 'rgba(255, 255, 255, 0.15)',
+                        color: '#e4e4e7',
+                      }
+                }
+              >
+                <ThumbsUp className="w-3.5 h-3.5" fill={photo.likedByMe ? 'currentColor' : 'none'} />
+                {photo.likesCount > 0 && <span className="tabular-nums">{photo.likesCount}</span>}
+              </button>
+            )}
+
             {/* Desktop full action bar */}
             <button
               type="button"

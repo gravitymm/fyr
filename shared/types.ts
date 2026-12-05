@@ -1,3 +1,5 @@
+export type PhotoSort = 'newest' | 'oldest' | 'popular';
+
 export interface Photo {
   id: string;
   title: string;
@@ -7,6 +9,8 @@ export interface Photo {
   place: string;
   isFavorite: boolean;
   isPrivate: boolean;
+  likesCount: number;
+  likedByMe: boolean;
   shareToken: string | null;
   width: number;
   height: number;

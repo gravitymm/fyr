@@ -244,6 +244,16 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_subject_suggestions_status ON subject_suggestions(status, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_subject_suggestions_cluster ON subject_suggestions(cluster_id, status);
+
+  CREATE TABLE IF NOT EXISTS photo_likes (
+    photo_id TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+    visitor_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (photo_id, visitor_id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_photo_likes_photo ON photo_likes(photo_id);
+  CREATE INDEX IF NOT EXISTS idx_photo_likes_visitor ON photo_likes(visitor_id);
 `);
 
 export const DEFAULT_FURSUITER: AboutProfile['fursuiter'] = {
@@ -337,6 +347,8 @@ function mapPhoto(
     place: row.place,
     isFavorite: Boolean(row.is_favorite),
     isPrivate: effectivePrivate,
+    likesCount: 0,
+    likedByMe: false,
     shareToken: includeShareToken ? row.share_token : null,
     width: row.width,
     height: row.height,
@@ -364,13 +376,74 @@ function normalizeSearchText(value: string): string {
   return value.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');
 }
 
+export function attachPhotoLikes(photos: Photo[], visitorId?: string | null): Photo[] {
+  if (photos.length === 0) return photos;
+  const countRows = db
+    .prepare('SELECT photo_id, COUNT(*) AS cnt FROM photo_likes GROUP BY photo_id')
+    .all() as unknown as Array<{ photo_id: string; cnt: number }>;
+  const countMap = new Map<string, number>();
+  for (const r of countRows) countMap.set(r.photo_id, Number(r.cnt) || 0);
+
+  const likedSet = new Set<string>();
+  if (visitorId) {
+    const myRows = db
+      .prepare('SELECT photo_id FROM photo_likes WHERE visitor_id = ?')
+      .all(visitorId) as unknown as Array<{ photo_id: string }>;
+    for (const r of myRows) likedSet.add(r.photo_id);
+  }
+
+  return photos.map((p) => ({
+    ...p,
+    likesCount: countMap.get(p.id) || 0,
+    likedByMe: likedSet.has(p.id),
+  }));
+}
+
+export function attachSinglePhotoLikes(photo: Photo | null, visitorId?: string | null): Photo | null {
+  if (!photo) return null;
+  const cntRow = db
+    .prepare('SELECT COUNT(*) AS cnt FROM photo_likes WHERE photo_id = ?')
+    .get(photo.id) as { cnt: number } | undefined;
+  const likedRow = visitorId
+    ? db.prepare('SELECT 1 FROM photo_likes WHERE photo_id = ? AND visitor_id = ?').get(photo.id, visitorId)
+    : undefined;
+  return {
+    ...photo,
+    likesCount: Number(cntRow?.cnt) || 0,
+    likedByMe: Boolean(likedRow),
+  };
+}
+
+export function togglePhotoLike(photoId: string, visitorId: string): { liked: boolean; likesCount: number } {
+  const existing = db
+    .prepare('SELECT 1 FROM photo_likes WHERE photo_id = ? AND visitor_id = ?')
+    .get(photoId, visitorId);
+  let liked: boolean;
+  if (existing) {
+    db.prepare('DELETE FROM photo_likes WHERE photo_id = ? AND visitor_id = ?').run(photoId, visitorId);
+    liked = false;
+  } else {
+    db.prepare('INSERT OR IGNORE INTO photo_likes (photo_id, visitor_id, created_at) VALUES (?, ?, ?)').run(
+      photoId,
+      visitorId,
+      new Date().toISOString()
+    );
+    liked = true;
+  }
+  const cntRow = db
+    .prepare('SELECT COUNT(*) AS cnt FROM photo_likes WHERE photo_id = ?')
+    .get(photoId) as { cnt: number } | undefined;
+  return { liked, likesCount: Number(cntRow?.cnt) || 0 };
+}
+
 export function listPhotos(opts: {
   isOwner: boolean;
   includePrivate: boolean;
   section?: string;
   albumId?: string;
   search?: string;
-  sort?: 'newest' | 'oldest';
+  sort?: 'newest' | 'oldest' | 'popular';
+  visitorId?: string | null;
 }): Photo[] {
   if (opts.section === 'trash') {
     if (!opts.isOwner) return [];
@@ -423,7 +496,19 @@ export function listPhotos(opts: {
   `;
 
   const rows = db.prepare(sql).all(...params) as unknown as PhotoRow[];
-  const mapped = rows.map((row) => mapPhoto(row, opts.isOwner));
+  let mapped = attachPhotoLikes(
+    rows.map((row) => mapPhoto(row, opts.isOwner)),
+    opts.visitorId
+  );
+
+  if (opts.sort === 'popular') {
+    mapped = [...mapped].sort((a, b) => {
+      if (b.likesCount !== a.likesCount) return b.likesCount - a.likesCount;
+      const da = a.takenAt || a.createdAt;
+      const dbStr = b.takenAt || b.createdAt;
+      return dbStr.localeCompare(da);
+    });
+  }
 
   // Unicode-safe Cyrillic + multi-word search (SQLite built-in LOWER() is ASCII-only)
   if (opts.search && opts.search.trim()) {
@@ -3304,4 +3389,111 @@ export function clearAllAiIndex(): string[] {
     .all() as unknown as Array<{ crop_filename: string }>;
   db.exec('DELETE FROM subject_detections; DELETE FROM subject_clusters; DELETE FROM photo_embeddings;');
   return rows.map((r) => r.crop_filename);
+}
+
+export interface ZipPhotoRow {
+  id: string;
+  title: string;
+  filename: string;
+  original_name: string;
+}
+
+export function listAlbumPhotoFilesForZip(
+  albumId: string,
+  options: { isOwner: boolean; hidePrivate: boolean }
+): { albumName: string; files: ZipPhotoRow[] } | null {
+  const allowPrivate = options.isOwner && !options.hidePrivate;
+  const album = db
+    .prepare('SELECT id, name, is_private FROM albums WHERE id = ?')
+    .get(albumId) as { id: string; name: string; is_private: number } | undefined;
+  if (!album) return null;
+  if (album.is_private && !allowPrivate) return null;
+
+  const visibilitySql = allowPrivate ? ACTIVE_PHOTO_FILTER : PUBLIC_PHOTO_FILTER;
+  const files = db
+    .prepare(`
+      SELECT p.id, p.title, p.filename, p.original_name
+      FROM photos p
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE p.album_id = ? AND ${visibilitySql}
+      ORDER BY COALESCE(p.taken_at, p.created_at) DESC, p.created_at DESC
+    `)
+    .all(albumId) as unknown as ZipPhotoRow[];
+
+  return { albumName: album.name || 'album', files };
+}
+
+export function listClusterPhotoFilesForZip(
+  clusterId: string,
+  options: { isOwner: boolean; hidePrivate: boolean }
+): { clusterName: string; files: ZipPhotoRow[] } | null {
+  const allowPrivate = options.isOwner && !options.hidePrivate;
+  const cluster = db
+    .prepare('SELECT id, name, is_hidden FROM subject_clusters WHERE id = ?')
+    .get(clusterId) as { id: string; name: string; is_hidden: number } | undefined;
+  if (!cluster) return null;
+  if (cluster.is_hidden && !options.isOwner) return null;
+
+  const visibilitySql = allowPrivate ? ACTIVE_PHOTO_FILTER : PUBLIC_PHOTO_FILTER;
+  const files = db
+    .prepare(`
+      SELECT DISTINCT p.id, p.title, p.filename, p.original_name
+      FROM subject_detections d
+      INNER JOIN photos p ON p.id = d.photo_id
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE d.cluster_id = ? AND ${visibilitySql}
+      ORDER BY COALESCE(p.taken_at, p.created_at) DESC, p.created_at DESC
+    `)
+    .all(clusterId) as unknown as ZipPhotoRow[];
+
+  return { clusterName: cluster.name || 'person', files };
+}
+
+export function listSharePhotoFilesForZip(
+  token: string,
+  unlockedTokens: Set<string>
+): { title: string; files: ZipPhotoRow[] } | null {
+  const share = getShareRow(token);
+  if (!share || isShareExpired(share)) return null;
+  if (share.allow_download === 0) return null;
+  if (share.password_hash && !unlockedTokens.has(token)) return null;
+
+  let title = share.title || 'fyr-share';
+  let files: ZipPhotoRow[] = [];
+
+  if (share.kind === 'album' && share.album_id) {
+    const album = db
+      .prepare('SELECT id, name FROM albums WHERE id = ?')
+      .get(share.album_id) as { id: string; name: string } | undefined;
+    if (!album) return null;
+    title = album.name || title;
+    files = db
+      .prepare(`
+        SELECT id, title, filename, original_name
+        FROM photos
+        WHERE album_id = ? AND deleted_at IS NULL
+        ORDER BY COALESCE(taken_at, created_at) DESC, created_at DESC
+      `)
+      .all(album.id) as unknown as ZipPhotoRow[];
+  } else {
+    let ids: string[] = [];
+    try {
+      ids = JSON.parse(share.photo_ids) as string[];
+    } catch {
+      ids = [];
+    }
+    if (ids.length > 0) {
+      const placeholders = ids.map(() => '?').join(', ');
+      files = db
+        .prepare(`
+          SELECT id, title, filename, original_name
+          FROM photos
+          WHERE id IN (${placeholders}) AND deleted_at IS NULL
+          ORDER BY COALESCE(taken_at, created_at) DESC, created_at DESC
+        `)
+        .all(...ids) as unknown as ZipPhotoRow[];
+    }
+  }
+
+  return { title, files };
 }

@@ -33,6 +33,7 @@ import {
 import { api } from '../api';
 import { PhotoGrid } from './PhotoGrid';
 import { useConfirm } from './ConfirmDialog';
+import { ZipDownloadButton } from './ZipDownloadButton';
 import type {
   Album,
   CustomModelSlot,
@@ -98,6 +99,7 @@ interface SearchViewProps {
   onToggleSelect: (photo: Photo, shiftKey: boolean) => void;
   onToggleSelectGroup: (groupPhotos: Photo[]) => void;
   onToggleFavorite: (photo: Photo) => void;
+  onToggleLike?: (photo: Photo) => void;
   onToast: (msg: string, tone?: 'neutral' | 'error') => void;
 }
 
@@ -117,6 +119,7 @@ export function SearchView({
   onToggleSelect,
   onToggleSelectGroup,
   onToggleFavorite,
+  onToggleLike,
   onToast,
 }: SearchViewProps) {
   const confirm = useConfirm();
@@ -1493,29 +1496,49 @@ export function SearchView({
               </div>
 
               {!isOwner && (
-                <button
-                  type="button"
-                  onClick={openSuggestModal}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border text-xs font-medium cursor-pointer transition-colors hover:border-[var(--accent-border)] shrink-0"
-                  style={{
-                    backgroundColor: !activeCluster.name ? 'var(--accent-soft)' : 'var(--surface-2)',
-                    borderColor: !activeCluster.name ? 'var(--accent-border)' : 'var(--border)',
-                    color: !activeCluster.name ? 'var(--accent)' : 'var(--text)',
-                  }}
-                >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>
-                    {!activeCluster.name
-                      ? 'Предложить имя'
-                      : !activeCluster.link
-                        ? 'Добавить ссылку'
-                        : 'Предложить правку'}
-                  </span>
-                </button>
+                <div className="flex items-center gap-2 flex-wrap shrink-0">
+                  {results.length > 0 && (
+                    <ZipDownloadButton
+                      originalUrl={api.getSubjectZipUrl(activeCluster.id, { quality: 'original', hidePrivate })}
+                      webUrl={api.getSubjectZipUrl(activeCluster.id, { quality: 'web', hidePrivate })}
+                      count={results.length}
+                      onStartDownload={() => onToast('Архив собирается и начинает скачиваться…')}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={openSuggestModal}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border text-xs font-medium cursor-pointer transition-colors hover:border-[var(--accent-border)] shrink-0"
+                    style={{
+                      backgroundColor: !activeCluster.name ? 'var(--accent-soft)' : 'var(--surface-2)',
+                      borderColor: !activeCluster.name ? 'var(--accent-border)' : 'var(--border)',
+                      color: !activeCluster.name ? 'var(--accent)' : 'var(--text)',
+                    }}
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>
+                      {!activeCluster.name
+                        ? 'Предложить имя'
+                        : !activeCluster.link
+                          ? 'Добавить ссылку'
+                          : 'Предложить правку'}
+                    </span>
+                  </button>
+                </div>
               )}
 
               {isOwner && !renaming && (
                 <div className="flex items-center gap-1.5 flex-wrap relative">
+                  {results.length > 0 && (
+                    <ZipDownloadButton
+                      originalUrl={api.getSubjectZipUrl(activeCluster.id, { quality: 'original', hidePrivate })}
+                      webUrl={api.getSubjectZipUrl(activeCluster.id, { quality: 'web', hidePrivate })}
+                      count={results.length}
+                      label="ZIP"
+                      variant="compact"
+                      onStartDownload={() => onToast('Архив собирается и начинает скачиваться…')}
+                    />
+                  )}
                   {/* Category Switcher (Люди / Животные / Другое) */}
                   <div
                     className="inline-flex p-0.5 rounded-full border text-xs mr-1"
@@ -2777,6 +2800,23 @@ export function SearchView({
               onToggleSelect={onToggleSelect}
               onToggleSelectGroup={onToggleSelectGroup}
               onToggleFavorite={onToggleFavorite}
+              onToggleLike={
+                onToggleLike
+                  ? (photo) => {
+                      const nextLiked = !photo.likedByMe;
+                      const nextCount = Math.max(0, photo.likesCount + (nextLiked ? 1 : -1));
+                      setResults((prev) =>
+                        prev.map((item) =>
+                          item.photo.id === photo.id
+                            ? { ...item, photo: { ...item.photo, likedByMe: nextLiked, likesCount: nextCount } }
+                            : item
+                        )
+                      );
+                      if (activeCluster) clusterViewCache.delete(activeCluster.id);
+                      onToggleLike(photo);
+                    }
+                  : undefined
+              }
               emptyTitle="Ничего не найдено"
               emptySubtitle=""
             />

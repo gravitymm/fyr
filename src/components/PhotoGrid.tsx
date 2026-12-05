@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Check, Heart, ImageOff, Loader2, Lock } from 'lucide-react';
+import { Check, Heart, ImageOff, Loader2, Lock, ThumbsUp } from 'lucide-react';
 import type { Photo } from '../../shared/types';
 
 export type GroupMode = 'day' | 'month' | 'flat';
@@ -17,6 +17,7 @@ interface PhotoGridProps {
   onToggleSelect: (photo: Photo, shiftKey: boolean) => void;
   onToggleSelectGroup?: (groupPhotos: Photo[]) => void;
   onToggleFavorite: (photo: Photo) => void;
+  onToggleLike?: (photo: Photo) => void;
   emptyTitle: string;
   emptySubtitle: string;
 }
@@ -153,6 +154,7 @@ interface PhotoTileProps {
   onOpenPhoto: (photo: Photo) => void;
   onToggleSelect: (photo: Photo, shiftKey: boolean) => void;
   onToggleFavorite: (photo: Photo) => void;
+  onToggleLike?: (photo: Photo) => void;
 }
 
 const PhotoTile = memo(function PhotoTile({
@@ -167,6 +169,7 @@ const PhotoTile = memo(function PhotoTile({
   onOpenPhoto,
   onToggleSelect,
   onToggleFavorite,
+  onToggleLike,
 }: PhotoTileProps) {
   const [loaded, setLoaded] = useState(false);
 
@@ -308,6 +311,43 @@ const PhotoTile = memo(function PhotoTile({
         ) : null}
       </div>
 
+      {/* Bottom-right guest/community like pill */}
+      {onToggleLike && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleLike(photo);
+          }}
+          title={photo.likedByMe ? 'Убрать лайк' : 'Нравится'}
+          aria-label="Нравится"
+          aria-pressed={photo.likedByMe}
+          className={`absolute right-2 ${
+            exifText ? 'bottom-7' : 'bottom-2'
+          } inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium backdrop-blur-md border transition-all duration-150 cursor-pointer ${
+            photo.likedByMe || photo.likesCount > 0
+              ? 'opacity-100'
+              : 'opacity-0 group-hover/tile:opacity-100 focus:opacity-100'
+          }`}
+          style={
+            photo.likedByMe
+              ? {
+                  backgroundColor: 'var(--accent)',
+                  borderColor: 'var(--accent)',
+                  color: 'var(--accent-fg)',
+                }
+              : {
+                  backgroundColor: 'rgba(0, 0, 0, 0.56)',
+                  borderColor: 'rgba(255, 255, 255, 0.16)',
+                  color: '#ffffff',
+                }
+          }
+        >
+          <ThumbsUp className="w-3 h-3" fill={photo.likedByMe ? 'currentColor' : 'none'} />
+          {photo.likesCount > 0 && <span className="tabular-nums leading-none">{photo.likesCount}</span>}
+        </button>
+      )}
+
       {exifText && (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 px-2 py-1.5 bg-gradient-to-t from-black/75 via-black/35 to-transparent text-[10px] font-mono text-white/90 truncate">
           {exifText}
@@ -330,6 +370,7 @@ export function PhotoGrid({
   onToggleSelect,
   onToggleSelectGroup,
   onToggleFavorite,
+  onToggleLike,
   emptyTitle,
   emptySubtitle,
 }: PhotoGridProps) {
@@ -498,6 +539,7 @@ export function PhotoGrid({
                       onOpenPhoto={onOpenPhoto}
                       onToggleSelect={onToggleSelect}
                       onToggleFavorite={onToggleFavorite}
+                      onToggleLike={onToggleLike}
                     />
                   ))}
                 </div>

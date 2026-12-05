@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  Download,
   Link2Off,
   Lock,
   Moon,
@@ -33,6 +32,7 @@ import {
 } from './components/UploadProgressWidget';
 import { HiddenAuthModal } from './components/HiddenAuthModal';
 import { ToastStack, type ToastMessage } from './components/Toast';
+import { ZipDownloadButton } from './components/ZipDownloadButton';
 import type {
   AboutProfile,
   Album,
@@ -247,6 +247,7 @@ export default function App() {
   const [about, setAbout] = useState<AboutProfile>(FALLBACK_ABOUT);
   const [counts, setCounts] = useState<GalleryCounts>({ all: 0, favorites: 0, albums: 0, map: 0 });
   const [photos, setPhotos] = useState<Photo[]>([]);
+  const [photoSort, setPhotoSort] = useState<'newest' | 'popular'>('newest');
   const [albums, setAlbums] = useState<Album[]>([]);
   const [shares, setShares] = useState<ShareSummary[]>([]);
   const [events, setEvents] = useState<EventItem[]>([]);
@@ -393,7 +394,7 @@ export default function App() {
             : effectiveSection,
         albumId: route.albumId || undefined,
         hidePrivate,
-        sort: 'newest',
+        sort: photoSort,
       });
       setPhotos(data);
     } catch (err) {
@@ -401,7 +402,7 @@ export default function App() {
     } finally {
       setLoadingPhotos(false);
     }
-  }, [effectiveSection, route.albumId, hidePrivate, pushToast]);
+  }, [effectiveSection, route.albumId, hidePrivate, photoSort, pushToast]);
 
   const loadShares = useCallback(async () => {
     if (!auth.isOwner) {
@@ -596,6 +597,37 @@ export default function App() {
       navigate(`/photo/${photo.id}`);
     },
     [navigate]
+  );
+
+  const applyPhotoLikePatch = useCallback((photoId: string, liked: boolean, likesCount: number) => {
+    const patch = (p: Photo): Photo => (p.id === photoId ? { ...p, likedByMe: liked, likesCount } : p);
+    setPhotos((prev) => prev.map(patch));
+    setSearchActivePhotos((prev) => prev.map(patch));
+    setDirectPhoto((prev) => (prev ? patch(prev) : prev));
+    setSharedCollection((prev) => (prev ? { ...prev, photos: prev.photos.map(patch) } : prev));
+  }, []);
+
+  const handleToggleLike = useCallback(
+    (photo: Photo) => {
+      const prevLiked = photo.likedByMe;
+      const prevCount = photo.likesCount;
+      const nextLiked = !prevLiked;
+      const nextCount = Math.max(0, prevCount + (nextLiked ? 1 : -1));
+      applyPhotoLikePatch(photo.id, nextLiked, nextCount);
+      void api
+        .togglePhotoLike(photo.id, {
+          shareToken: route.shareToken || undefined,
+          shareColToken: route.shareColToken || undefined,
+        })
+        .then((res) => {
+          applyPhotoLikePatch(photo.id, res.liked, res.likesCount);
+        })
+        .catch(() => {
+          applyPhotoLikePatch(photo.id, prevLiked, prevCount);
+          pushToast('Не удалось сохранить лайк', 'error');
+        });
+    },
+    [applyPhotoLikePatch, route.shareToken, route.shareColToken, pushToast]
   );
 
   function handleCloseLightbox() {
@@ -1515,24 +1547,6 @@ export default function App() {
 
   const isIsolatedSharePage = Boolean(route.shareColToken || route.shareToken);
 
-  function handleDownloadAllShared() {
-    if (!sharedCollection || !sharedCollection.allowDownload || sharedCollection.photos.length === 0) return;
-    const list = sharedCollection.photos;
-    if (list.length > 1) {
-      pushToast(`Скачивание фото: ${list.length}`);
-    }
-    list.forEach((p, i) => {
-      window.setTimeout(() => {
-        const a = document.createElement('a');
-        a.href = p.originalUrl;
-        a.download = `${p.title}.jpg`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      }, i * 260);
-    });
-  }
-
   function renderAboutContent(isShareContext: boolean) {
     const sharePrefix = isShareContext && route.shareColToken ? `/share/${encodeURIComponent(route.shareColToken)}` : '';
     const effectiveOwner = auth.isOwner && !isShareContext;
@@ -1781,24 +1795,19 @@ export default function App() {
 
               <div className="flex items-center gap-1.5 shrink-0">
                 {route.tab === 'gallery' &&
+                  route.shareColToken &&
                   sharedCollection &&
                   !sharedCollection.requiresPassword &&
                   sharedCollection.allowDownload &&
                   sharedCollection.photos.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleDownloadAllShared}
-                      title="Скачать все фото"
-                      aria-label="Скачать все фото"
-                      className="w-8 h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer"
-                      style={{
-                        backgroundColor: 'var(--surface)',
-                        borderColor: 'var(--border)',
-                        color: 'var(--text-2)',
-                      }}
-                    >
-                      <Download className="w-4 h-4" />
-                    </button>
+                    <ZipDownloadButton
+                      originalUrl={api.getShareZipUrl(route.shareColToken, { quality: 'original' })}
+                      webUrl={api.getShareZipUrl(route.shareColToken, { quality: 'web' })}
+                      count={sharedCollection.photos.length}
+                      label="ZIP"
+                      variant="compact"
+                      onStartDownload={() => pushToast('Архив собирается и начинает скачиваться…')}
+                    />
                   )}
 
                 <button
@@ -1931,6 +1940,7 @@ export default function App() {
                   onOpenPhoto={(p) => setSharedColLightboxId(p.id)}
                   onToggleSelect={handleToggleSelect}
                   onToggleFavorite={() => undefined}
+                  onToggleLike={handleToggleLike}
                   emptyTitle="Фотографий нет"
                   emptySubtitle=""
                 />
@@ -1990,6 +2000,7 @@ export default function App() {
                 onToggleSelect={handleToggleSelect}
                 onToggleSelectGroup={handleToggleSelectGroup}
                 onToggleFavorite={handleToggleFavoriteVoid}
+                onToggleLike={handleToggleLike}
                 onToast={pushToast}
               />
             ) : effectiveSection === 'albums' && !route.albumId ? (
@@ -2042,7 +2053,50 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                      {photos.length > 1 && (
+                        <div
+                          className="inline-flex p-0.5 rounded-full border text-xs"
+                          style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+                          role="group"
+                          aria-label="Сортировка фото"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setPhotoSort('newest')}
+                            className="px-2.5 py-1 rounded-full cursor-pointer transition-colors"
+                            style={
+                              photoSort === 'newest'
+                                ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
+                                : { color: 'var(--text-secondary)' }
+                            }
+                          >
+                            Новые
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPhotoSort('popular')}
+                            className="px-2.5 py-1 rounded-full cursor-pointer transition-colors"
+                            style={
+                              photoSort === 'popular'
+                                ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
+                                : { color: 'var(--text-secondary)' }
+                            }
+                          >
+                            Популярные
+                          </button>
+                        </div>
+                      )}
+                      {photos.length > 0 && (
+                        <ZipDownloadButton
+                          originalUrl={api.getAlbumZipUrl(activeAlbum.id, { quality: 'original', hidePrivate })}
+                          webUrl={api.getAlbumZipUrl(activeAlbum.id, { quality: 'web', hidePrivate })}
+                          count={photos.length}
+                          label="ZIP"
+                          variant="compact"
+                          onStartDownload={() => pushToast('Архив собирается и начинает скачиваться…')}
+                        />
+                      )}
                       <button
                         type="button"
                         onClick={() => void handleShareAlbum(activeAlbum)}
@@ -2077,18 +2131,55 @@ export default function App() {
                   </div>
                 )}
 
+                {!activeAlbum && photos.length > 1 && (
+                  <div className="flex items-center justify-end">
+                    <div
+                      className="inline-flex p-0.5 rounded-full border text-xs"
+                      style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+                      role="group"
+                      aria-label="Сортировка фото"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setPhotoSort('newest')}
+                        className="px-2.5 py-1 rounded-full cursor-pointer transition-colors"
+                        style={
+                          photoSort === 'newest'
+                            ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
+                            : { color: 'var(--text-secondary)' }
+                        }
+                      >
+                        Новые
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPhotoSort('popular')}
+                        className="px-2.5 py-1 rounded-full cursor-pointer transition-colors"
+                        style={
+                          photoSort === 'popular'
+                            ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
+                            : { color: 'var(--text-secondary)' }
+                        }
+                      >
+                        Популярные
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <PhotoGrid
                   photos={photos}
                   loading={loadingPhotos}
                   isOwner={auth.isOwner}
                   showExifOverlay={showExifOverlay}
-                  groupMode="day"
+                  groupMode={photoSort === 'popular' ? 'flat' : 'day'}
                   selectedIds={selectedIds}
                   selectionMode={selectionMode}
                   onOpenPhoto={handleOpenPhoto}
                   onToggleSelect={handleToggleSelect}
                   onToggleSelectGroup={handleToggleSelectGroup}
                   onToggleFavorite={handleToggleFavoriteVoid}
+                  onToggleLike={handleToggleLike}
                   emptyTitle={
                     route.section === 'favorites'
                       ? 'В избранном пока пусто'
@@ -2172,6 +2263,7 @@ export default function App() {
         onSharePhoto={handleSharePhoto}
         onRevokeShare={handleRevokeShare}
         onCopyPhoto={handleCopyPhoto}
+        onToggleLike={handleToggleLike}
         onCreateAlbum={handleCreateAlbum}
         onUpdatePhoto={handleUpdatePhoto}
         onSetAlbumCover={handleSetAlbumCover}

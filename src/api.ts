@@ -230,7 +230,7 @@ export const api = {
     albumId?: string;
     q?: string;
     hidePrivate?: boolean;
-    sort?: 'newest' | 'oldest';
+    sort?: 'newest' | 'oldest' | 'popular';
   }) => {
     const sp = new URLSearchParams();
     if (params.section) sp.set('section', params.section);
@@ -243,6 +243,34 @@ export const api = {
   },
 
   getPhoto: (id: string) => request<Photo>(`/api/photos/${id}`),
+
+  togglePhotoLike: (id: string, opts?: { shareToken?: string; shareColToken?: string }) =>
+    request<{ liked: boolean; likesCount: number }>(`/api/photos/${encodeURIComponent(id)}/like`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(opts || {}),
+    }),
+
+  getAlbumZipUrl: (albumId: string, opts?: { quality?: 'original' | 'web'; hidePrivate?: boolean }) => {
+    const sp = new URLSearchParams();
+    if (opts?.quality === 'web') sp.set('quality', 'web');
+    if (opts?.hidePrivate) sp.set('hidePrivate', '1');
+    const qs = sp.toString();
+    return `/api/albums/${encodeURIComponent(albumId)}/zip${qs ? `?${qs}` : ''}`;
+  },
+
+  getSubjectZipUrl: (clusterId: string, opts?: { quality?: 'original' | 'web'; hidePrivate?: boolean }) => {
+    const sp = new URLSearchParams();
+    if (opts?.quality === 'web') sp.set('quality', 'web');
+    if (opts?.hidePrivate) sp.set('hidePrivate', '1');
+    const qs = sp.toString();
+    return `/api/subjects/${encodeURIComponent(clusterId)}/zip${qs ? `?${qs}` : ''}`;
+  },
+
+  getShareZipUrl: (token: string, opts?: { quality?: 'original' | 'web' }) => {
+    const qs = opts?.quality === 'web' ? '?quality=web' : '';
+    return `/api/shares/${encodeURIComponent(token)}/zip${qs}`;
+  },
 
   getSharedPhoto: (token: string) => request<Photo>(`/api/share/${encodeURIComponent(token)}`),
 

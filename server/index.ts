@@ -19,6 +19,8 @@ import {
   approveSubjectSuggestion,
   approveWithMeBatch,
   approveWithMePhoto,
+  attachPhotoLikes,
+  attachSinglePhotoLikes,
   cleanupEmptyClusters,
   createAlbum,
   createCollectionShare,
@@ -50,15 +52,18 @@ import {
   getWithMeBatchRows,
   getWithMeRowForAccess,
   isShareExpired,
+  listAlbumPhotoFilesForZip,
   listAlbums,
   listAllTrashedPhotoRows,
   listClusterDetections,
+  listClusterPhotoFilesForZip,
   listEvents,
   listExpiredTrashedPhotoRows,
   listPhotoDetections,
   listPhotos,
   listPhotosByCluster,
   listPendingSubjectSuggestions,
+  listSharePhotoFilesForZip,
   listShares,
   listSimilarSubjectClusters,
   listSubjectClusters,
@@ -74,14 +79,18 @@ import {
   revokePhotoShareToken,
   saveAboutProfile,
   softDeletePhoto,
+  togglePhotoLike,
   updateAlbum,
   updateEvent,
   updatePhoto,
   updateSubjectCluster,
   updateWithMePhoto,
   verifySharePassword,
+  type ZipPhotoRow,
 } from './db.js';
 import { aiSearch } from './ai.js';
+import { renderHtmlWithOg } from './og.js';
+import { sanitizeZipSegment, streamZipToResponse, type ZipFileEntry } from './zip.js';
 import {
   backfillMissingPhotoHashes,
   DuplicatePhotoError,
@@ -321,6 +330,55 @@ function addUnlockedShareToken(req: express.Request, res: express.Response, toke
   });
 }
 
+// Signed anonymous visitor token for guest photo likes (no registration needed)
+const VISITOR_COOKIE = 'fyr_visitor';
+
+function signVisitorId(id: string): string {
+  const sig = crypto.createHmac('sha256', config.sessionSecret).update(id).digest('base64url');
+  return `${id}.${sig}`;
+}
+
+function getVisitorId(req: express.Request): string | null {
+  const raw = req.cookies?.[VISITOR_COOKIE];
+  if (typeof raw !== 'string') return null;
+  const [id, sig] = raw.split('.');
+  if (!id || !sig || id.length > 64) return null;
+  const expected = crypto.createHmac('sha256', config.sessionSecret).update(id).digest('base64url');
+  if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {
+    return null;
+  }
+  return id;
+}
+
+function ensureVisitorId(req: express.Request, res: express.Response): string {
+  const existing = getVisitorId(req);
+  if (existing) return existing;
+  const created = crypto.randomBytes(16).toString('hex');
+  res.cookie(VISITOR_COOKIE, signVisitorId(created), {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: config.isSecureCookie,
+    maxAge: 365 * 24 * 60 * 60 * 1000,
+    path: '/',
+  });
+  return created;
+}
+
+function buildZipEntriesFromPhotoRows(files: ZipPhotoRow[], quality: 'original' | 'web'): ZipFileEntry[] {
+  const entries: ZipFileEntry[] = [];
+  for (const f of files) {
+    const resolved = resolveMediaFile(quality === 'web' ? 'medium' : 'original', f.id, f.filename);
+    if (!resolved) continue;
+    const ext = quality === 'web' ? '.webp' : path.extname(f.filename) || '.jpg';
+    const base = sanitizeZipSegment(f.title || path.basename(f.original_name || f.filename, path.extname(f.original_name || f.filename)), f.id);
+    entries.push({
+      filePath: resolved.filePath,
+      entryName: `${base}${ext}`,
+    });
+  }
+  return entries;
+}
+
 // ---- Avatar & With-Me Media Serving ----
 app.get('/api/media/avatar', (_req, res) => {
   if (!fs.existsSync(config.avatarPath)) {
@@ -478,7 +536,8 @@ app.get('/api/photos', (req, res) => {
   const section = typeof req.query.section === 'string' ? req.query.section : 'all';
   const albumId = typeof req.query.albumId === 'string' ? req.query.albumId : undefined;
   const search = typeof req.query.q === 'string' ? req.query.q : undefined;
-  const sort = req.query.sort === 'oldest' ? 'oldest' : 'newest';
+  const sort =
+    req.query.sort === 'oldest' ? 'oldest' : req.query.sort === 'popular' ? 'popular' : 'newest';
 
   res.json(
     listPhotos({
@@ -488,12 +547,13 @@ app.get('/api/photos', (req, res) => {
       albumId,
       search,
       sort,
+      visitorId: getVisitorId(req),
     })
   );
 });
 
 app.get('/api/photos/:id', (req, res) => {
-  const photo = getPhotoById(req.params.id, req.isOwner);
+  const photo = attachSinglePhotoLikes(getPhotoById(req.params.id, req.isOwner), getVisitorId(req));
   if (!photo) {
     res.status(404).json({ error: 'Фото не найдено' });
     return;
@@ -501,9 +561,25 @@ app.get('/api/photos/:id', (req, res) => {
   res.json(photo);
 });
 
+// Guest & owner photo likes (no login required, persisted via signed visitor cookie)
+app.post('/api/photos/:id/like', (req, res) => {
+  const id = String(req.params.id || '');
+  const shareToken = typeof req.body?.shareToken === 'string' ? req.body.shareToken : undefined;
+  const shareColToken = typeof req.body?.shareColToken === 'string' ? req.body.shareColToken : undefined;
+  const unlocked = shareColToken ? getUnlockedShareTokens(req) : undefined;
+  const row = getPhotoRowForAccess(id, req.isOwner, shareToken, shareColToken, unlocked);
+  if (!row || row.deleted_at) {
+    res.status(404).json({ error: 'Фото не найдено' });
+    return;
+  }
+  const visitorId = ensureVisitorId(req, res);
+  const result = togglePhotoLike(row.id, visitorId);
+  res.json(result);
+});
+
 // Public/private photo share link lookup
 app.get('/api/share/:token', (req, res) => {
-  const photo = getPhotoByShareToken(String(req.params.token));
+  const photo = attachSinglePhotoLikes(getPhotoByShareToken(String(req.params.token)), getVisitorId(req));
   if (!photo) {
     res.status(404).json({ error: 'Ссылка недействительна или фото удалено' });
     return;
@@ -667,7 +743,28 @@ app.get('/api/shares/:token', (req, res) => {
     res.status(410).json({ error: 'Срок действия ссылки истёк' });
     return;
   }
-  res.json(result.data);
+  res.json({
+    ...result.data,
+    photos: attachPhotoLikes(result.data.photos, getVisitorId(req)),
+  });
+});
+
+app.get('/api/shares/:token/zip', async (req, res) => {
+  const token = String(req.params.token || '');
+  const quality = req.query.quality === 'web' ? 'web' : 'original';
+  const unlocked = getUnlockedShareTokens(req);
+  if (req.isOwner) unlocked.add(token);
+  const bundle = listSharePhotoFilesForZip(token, unlocked);
+  if (!bundle || bundle.files.length === 0) {
+    res.status(404).json({ error: 'Подборка не найдена или скачивание отключено' });
+    return;
+  }
+  const entries = buildZipEntriesFromPhotoRows(bundle.files, quality);
+  if (entries.length === 0) {
+    res.status(404).json({ error: 'Файлы не найдены' });
+    return;
+  }
+  await streamZipToResponse(res, `${bundle.title}${quality === 'web' ? '-web' : ''}`, entries);
 });
 
 app.post('/api/shares/:token/unlock', (req, res) => {
@@ -712,6 +809,23 @@ app.post('/api/shares/collection', (req, res) => {
   const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 120) : '';
   const { token } = createCollectionShare(allowedIds, title);
   res.status(201).json({ path: `/share/${token}`, token });
+});
+
+app.get('/api/albums/:id/zip', async (req, res) => {
+  const id = String(req.params.id || '');
+  const hidePrivate = req.query.hidePrivate === '1' || req.query.hidePrivate === 'true';
+  const quality = req.query.quality === 'web' ? 'web' : 'original';
+  const bundle = listAlbumPhotoFilesForZip(id, { isOwner: req.isOwner, hidePrivate });
+  if (!bundle || bundle.files.length === 0) {
+    res.status(404).json({ error: 'Альбом не найден или пуст' });
+    return;
+  }
+  const entries = buildZipEntriesFromPhotoRows(bundle.files, quality);
+  if (entries.length === 0) {
+    res.status(404).json({ error: 'Файлы альбома не найдены' });
+    return;
+  }
+  await streamZipToResponse(res, `${bundle.albumName}${quality === 'web' ? '-web' : ''}`, entries);
 });
 
 app.post('/api/albums/:id/share', (req, res) => {
@@ -1472,7 +1586,11 @@ app.get('/api/search/query', async (req, res) => {
       camera,
       lens,
     });
-    res.json(items);
+    const likedPhotos = attachPhotoLikes(
+      items.map((i) => i.photo),
+      getVisitorId(req)
+    );
+    res.json(items.map((item, idx) => ({ ...item, photo: likedPhotos[idx] })));
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Ошибка поиска' });
   }
@@ -1490,7 +1608,11 @@ app.post('/api/search/by-image', upload.single('image'), async (req, res) => {
       isOwner: req.isOwner,
       hidePrivate,
     });
-    res.json(items);
+    const likedPhotos = attachPhotoLikes(
+      items.map((i) => i.photo),
+      getVisitorId(req)
+    );
+    res.json(items.map((item, idx) => ({ ...item, photo: likedPhotos[idx] })));
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Ошибка поиска по фото' });
   } finally {
@@ -1510,7 +1632,11 @@ app.get('/api/search/similar/:photoId', async (req, res) => {
       isOwner: req.isOwner,
       hidePrivate,
     });
-    res.json(items);
+    const likedPhotos = attachPhotoLikes(
+      items.map((i) => i.photo),
+      getVisitorId(req)
+    );
+    res.json(items.map((item, idx) => ({ ...item, photo: likedPhotos[idx] })));
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Ошибка поиска похожих фото' });
   }
@@ -1585,7 +1711,25 @@ app.post('/api/subjects/:id/suggest', async (req, res) => {
 
 app.get('/api/subjects/:id/photos', (req, res) => {
   const hidePrivate = req.query.hidePrivate === '1' || req.query.hidePrivate === 'true';
-  res.json(listPhotosByCluster(String(req.params.id), { isOwner: req.isOwner, hidePrivate }));
+  const list = listPhotosByCluster(String(req.params.id), { isOwner: req.isOwner, hidePrivate });
+  res.json(attachPhotoLikes(list, getVisitorId(req)));
+});
+
+app.get('/api/subjects/:id/zip', async (req, res) => {
+  const id = String(req.params.id || '');
+  const hidePrivate = req.query.hidePrivate === '1' || req.query.hidePrivate === 'true';
+  const quality = req.query.quality === 'web' ? 'web' : 'original';
+  const bundle = listClusterPhotoFilesForZip(id, { isOwner: req.isOwner, hidePrivate });
+  if (!bundle || bundle.files.length === 0) {
+    res.status(404).json({ error: 'Группа не найдена или пуста' });
+    return;
+  }
+  const entries = buildZipEntriesFromPhotoRows(bundle.files, quality);
+  if (entries.length === 0) {
+    res.status(404).json({ error: 'Файлы не найдены' });
+    return;
+  }
+  await streamZipToResponse(res, `${bundle.clusterName}${quality === 'web' ? '-web' : ''}`, entries);
 });
 
 app.get('/api/subjects/:id/detections', (req, res) => {
@@ -1770,12 +1914,18 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
   res.status(400).json({ error: message });
 });
 
-// Serve built client in production
+// Serve built client in production with dynamic OpenGraph tags for Telegram / Discord previews
 if (fs.existsSync(config.clientDistDir)) {
-  app.use(express.static(config.clientDistDir, { dotfiles: 'allow' }));
+  app.use(express.static(config.clientDistDir, { dotfiles: 'allow', index: false }));
   app.get('/{*splat}', (req, res, next) => {
     if (req.path.startsWith('/api/') || req.path.startsWith('/auth/')) {
       next();
+      return;
+    }
+    const html = renderHtmlWithOg(req);
+    if (html) {
+      res.setHeader('Cache-Control', 'no-cache');
+      res.type('text/html; charset=utf-8').send(html);
       return;
     }
     res.sendFile('index.html', { root: config.clientDistDir, dotfiles: 'allow' });
