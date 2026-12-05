@@ -292,7 +292,13 @@ export function Lightbox({
     if (!currentPhoto) {
       setInfoOpen(false);
       resetZoom();
+      return;
     }
+    const prevOverflow = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
+    return () => {
+      document.documentElement.style.overflow = prevOverflow;
+    };
   }, [currentPhoto, resetZoom]);
 
   useEffect(() => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Link2Off,
@@ -185,38 +185,242 @@ function sectionToPath(section: GallerySection): string {
   return '/photos';
 }
 
+function isPhotoOverlayPath(p: string): boolean {
+  return p.startsWith('/photo/') || p.startsWith('/s/');
+}
+
+function normalizeScrollKey(p: string): string {
+  const clean = (p || '/').replace(/\/+$/, '') || '/';
+  return clean === '/photos' ? '/' : clean;
+}
+
 export default function App() {
   const [pathname, setPathname] = useState<string>(() => window.location.pathname || '/');
-  const route = useMemo(() => parsePathname(pathname), [pathname]);
+  // Keep the underlying list/album/search/map/about view mounted behind /photo/:id Lightbox
+  const [bgPathname, setBgPathname] = useState<string>(() => {
+    const initial = window.location.pathname || '/';
+    return isPhotoOverlayPath(initial) ? '/' : initial;
+  });
+
+  const route = useMemo(() => {
+    const parsed = parsePathname(pathname);
+    if (parsed.photoId) {
+      const bg = parsePathname(bgPathname);
+      return {
+        ...bg,
+        photoId: parsed.photoId,
+      };
+    }
+    return parsed;
+  }, [pathname, bgPathname]);
 
   // Remember last non-photo path so "Назад" from a photo returns cleanly to the list/album/map
-  const returnPathRef = useRef<string>('/');
+  const returnPathRef = useRef<string>(bgPathname);
+  const bgPathnameRef = useRef<string>(bgPathname);
+  bgPathnameRef.current = bgPathname;
+  const pathnameRef = useRef<string>(pathname);
+  pathnameRef.current = pathname;
+  const openedPhotoInAppRef = useRef<boolean>(false);
 
-  const navigate = useCallback((nextPath: string, replace = false) => {
-    const normalized = nextPath || '/';
-    if (!normalized.startsWith('/photo/') && !normalized.startsWith('/s/')) {
-      returnPathRef.current = normalized;
+  // Universal scroll position memory per route + async-content-aware restoration
+  const scrollPositionsRef = useRef<Map<string, number>>(new Map());
+  const pendingScrollRestoreRef = useRef<{ key: string; y: number; deadline: number } | null>(null);
+  const pendingScrollToTopRef = useRef<boolean>(false);
+
+  const scheduleScrollRestore = useCallback((targetPath: string) => {
+    const key = normalizeScrollKey(targetPath);
+    const savedY = scrollPositionsRef.current.get(key) ?? 0;
+    pendingScrollToTopRef.current = false;
+    pendingScrollRestoreRef.current = {
+      key,
+      y: savedY,
+      deadline: Date.now() + 2600,
+    };
+  }, []);
+
+  const navigate = useCallback(
+    (nextPath: string, options?: boolean | { replace?: boolean; restoreScroll?: boolean }) => {
+      const normalized = nextPath || '/';
+      const replace = typeof options === 'boolean' ? options : Boolean(options?.replace);
+      const restoreScroll = typeof options === 'object' ? Boolean(options?.restoreScroll) : false;
+
+      const curPath = pathnameRef.current;
+      const curBgKey = normalizeScrollKey(bgPathnameRef.current);
+      const nextIsPhoto = isPhotoOverlayPath(normalized);
+      const curIsPhoto = isPhotoOverlayPath(curPath);
+
+      // Save current scroll position before switching away from a non-photo view
+      if (!curIsPhoto) {
+        scrollPositionsRef.current.set(curBgKey, window.scrollY);
+      }
+
+      if (nextIsPhoto) {
+        if (!curIsPhoto) {
+          openedPhotoInAppRef.current = true;
+        }
+      } else {
+        openedPhotoInAppRef.current = false;
+        returnPathRef.current = normalized;
+        const nextKey = normalizeScrollKey(normalized);
+        if (nextKey !== curBgKey) {
+          const isReturningUpToParent =
+            (curBgKey.startsWith('/search/person/') && nextKey === '/search') ||
+            (curBgKey.startsWith('/albums/') && nextKey === '/albums');
+          if (restoreScroll || isReturningUpToParent) {
+            scheduleScrollRestore(normalized);
+          } else {
+            pendingScrollRestoreRef.current = null;
+            pendingScrollToTopRef.current = true;
+          }
+          setBgPathname(normalized);
+        } else if (restoreScroll) {
+          scheduleScrollRestore(normalized);
+        }
+      }
+
+      if (window.location.pathname !== normalized) {
+        if (replace) window.history.replaceState(null, '', normalized);
+        else window.history.pushState(null, '', normalized);
+      }
+      setPathname(normalized);
+    },
+    [scheduleScrollRestore]
+  );
+
+  // Take full manual control of scroll restoration so the browser never jumps to 0 on SPA transitions
+  useEffect(() => {
+    if ('scrollRestoration' in window.history) {
+      window.history.scrollRestoration = 'manual';
     }
-    if (window.location.pathname !== normalized) {
-      if (replace) window.history.replaceState(null, '', normalized);
-      else window.history.pushState(null, '', normalized);
+  }, []);
+
+  // Continuously record scroll position of the active non-photo view (handles browser Back button!)
+  useEffect(() => {
+    function onScroll() {
+      if (pendingScrollRestoreRef.current) return;
+      if (isPhotoOverlayPath(pathnameRef.current)) return;
+      scrollPositionsRef.current.set(normalizeScrollKey(bgPathnameRef.current), window.scrollY);
     }
-    setPathname(normalized);
+    function cancelPendingRestore() {
+      pendingScrollRestoreRef.current = null;
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (
+        e.key === 'ArrowDown' ||
+        e.key === 'ArrowUp' ||
+        e.key === 'PageDown' ||
+        e.key === 'PageUp' ||
+        e.key === 'Home' ||
+        e.key === 'End' ||
+        e.key === ' '
+      ) {
+        pendingScrollRestoreRef.current = null;
+      }
+    }
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('wheel', cancelPendingRestore, { passive: true });
+    window.addEventListener('touchstart', cancelPendingRestore, { passive: true });
+    window.addEventListener('keydown', onKeyDown, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('wheel', cancelPendingRestore);
+      window.removeEventListener('touchstart', cancelPendingRestore);
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, []);
 
   useEffect(() => {
-    if (!pathname.startsWith('/photo/') && !pathname.startsWith('/s/')) {
+    if (!isPhotoOverlayPath(pathname)) {
       returnPathRef.current = pathname;
     }
   }, [pathname]);
 
   useEffect(() => {
     function onPopState() {
-      setPathname(window.location.pathname || '/');
+      const nextPath = window.location.pathname || '/';
+      const curBgKey = normalizeScrollKey(bgPathnameRef.current);
+      const nextIsPhoto = isPhotoOverlayPath(nextPath);
+
+      if (!nextIsPhoto) {
+        openedPhotoInAppRef.current = false;
+        returnPathRef.current = nextPath;
+        const nextKey = normalizeScrollKey(nextPath);
+        if (nextKey !== curBgKey) {
+          scheduleScrollRestore(nextPath);
+          setBgPathname(nextPath);
+        } else {
+          // Returning from /photo/:id to the still-mounted background view: ensure exact scroll position
+          const saved = scrollPositionsRef.current.get(nextKey);
+          if (typeof saved === 'number' && Math.abs(window.scrollY - saved) > 2) {
+            scheduleScrollRestore(nextPath);
+          }
+        }
+      }
+      setPathname(nextPath);
     }
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [scheduleScrollRestore]);
+
+  // Execute scroll-to-top or async-content-aware scroll restoration whenever background route changes
+  useLayoutEffect(() => {
+    if (pendingScrollToTopRef.current) {
+      pendingScrollToTopRef.current = false;
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      return;
+    }
+
+    const pending = pendingScrollRestoreRef.current;
+    if (!pending || pending.key !== normalizeScrollKey(bgPathname)) return;
+
+    let rafId = 0;
+    let settledFrames = 0;
+
+    const tryRestore = () => {
+      const current = pendingScrollRestoreRef.current;
+      if (!current || current.key !== normalizeScrollKey(bgPathname)) return;
+
+      const targetY = current.y;
+      window.scrollTo({ top: targetY, behavior: 'instant' as ScrollBehavior });
+
+      const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      const reached = (maxScroll >= targetY - 8 && Math.abs(window.scrollY - targetY) <= 4) || targetY === 0;
+
+      if (reached) {
+        settledFrames += 1;
+        if (settledFrames >= 2) {
+          pendingScrollRestoreRef.current = null;
+          return;
+        }
+        rafId = window.requestAnimationFrame(tryRestore);
+        return;
+      }
+
+      if (Date.now() > current.deadline) {
+        pendingScrollRestoreRef.current = null;
+      }
+    };
+
+    tryRestore();
+    rafId = window.requestAnimationFrame(tryRestore);
+
+    const ro = new ResizeObserver(() => {
+      if (pendingScrollRestoreRef.current) {
+        tryRestore();
+      }
+    });
+    ro.observe(document.body);
+
+    const timeout = window.setTimeout(() => {
+      pendingScrollRestoreRef.current = null;
+    }, 2700);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      ro.disconnect();
+      window.clearTimeout(timeout);
+    };
+  }, [bgPathname]);
 
   const [searchTrigger, setSearchTrigger] = useState<SearchTrigger | null>(null);
   const [searchActivePhotos, setSearchActivePhotos] = useState<Photo[]>([]);
@@ -383,19 +587,30 @@ export default function App() {
     }
   }, [hidePrivate]);
 
+  const photosCacheRef = useRef<Map<string, Photo[]>>(new Map());
+
   const loadPhotos = useCallback(async () => {
-    setLoadingPhotos(true);
+    const reqSection = route.albumId
+      ? 'all'
+      : effectiveSection === 'albums' || effectiveSection === 'search'
+        ? 'all'
+        : effectiveSection;
+    const cacheKey = `${reqSection}|${route.albumId || ''}|${hidePrivate ? '1' : '0'}|${photoSort}`;
+    const cached = photosCacheRef.current.get(cacheKey);
+    if (cached) {
+      setPhotos(cached);
+      setLoadingPhotos(false);
+    } else {
+      setLoadingPhotos(true);
+    }
     try {
       const data = await api.getPhotos({
-        section: route.albumId
-          ? 'all'
-          : effectiveSection === 'albums' || effectiveSection === 'search'
-            ? 'all'
-            : effectiveSection,
+        section: reqSection,
         albumId: route.albumId || undefined,
         hidePrivate,
         sort: photoSort,
       });
+      photosCacheRef.current.set(cacheKey, data);
       setPhotos(data);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Ошибка загрузки галереи', 'error');
@@ -476,7 +691,6 @@ export default function App() {
     if (
       route.tab === 'gallery' &&
       !route.shareColToken &&
-      !route.photoId &&
       !route.shareToken &&
       effectiveSection !== 'shares' &&
       effectiveSection !== 'search' &&
@@ -484,7 +698,7 @@ export default function App() {
     ) {
       void loadPhotos();
     }
-  }, [route.tab, effectiveSection, route.albumId, route.shareColToken, route.photoId, route.shareToken, loadPhotos, auth.isOwner]);
+  }, [route.tab, effectiveSection, route.albumId, route.shareColToken, route.shareToken, loadPhotos, auth.isOwner]);
 
   // Fetch shared album or multi-photo collection on /share/:token
   useEffect(() => {
@@ -601,6 +815,9 @@ export default function App() {
 
   const applyPhotoLikePatch = useCallback((photoId: string, liked: boolean, likesCount: number) => {
     const patch = (p: Photo): Photo => (p.id === photoId ? { ...p, likedByMe: liked, likesCount } : p);
+    for (const [k, list] of photosCacheRef.current.entries()) {
+      photosCacheRef.current.set(k, list.map(patch));
+    }
     setPhotos((prev) => prev.map(patch));
     setSearchActivePhotos((prev) => prev.map(patch));
     setDirectPhoto((prev) => (prev ? patch(prev) : prev));
@@ -631,7 +848,12 @@ export default function App() {
   );
 
   function handleCloseLightbox() {
-    navigate(returnPathRef.current || '/');
+    if (openedPhotoInAppRef.current && window.history.length > 1) {
+      openedPhotoInAppRef.current = false;
+      window.history.back();
+      return;
+    }
+    navigate(returnPathRef.current || '/', { restoreScroll: true });
   }
 
   const activePhotoList = useMemo(() => {
@@ -1603,7 +1825,7 @@ export default function App() {
           onSelectEventId={setSelectedWithMeEventId}
           loading={loadingWithMe}
           isOwner={effectiveOwner}
-          onBack={() => navigate(`${sharePrefix}/about`)}
+          onBack={() => navigate(`${sharePrefix}/about`, { restoreScroll: true })}
           onOpenSubmit={(droppedFiles?: File[]) => {
             if (droppedFiles && droppedFiles.length > 0) {
               setSubmitWithMeInitialFiles(droppedFiles);
@@ -1991,7 +2213,10 @@ export default function App() {
                 selectionMode={selectionMode}
                 activeSubjectId={route.subjectId}
                 onSelectSubject={(id) =>
-                  navigate(id ? `/search/person/${encodeURIComponent(id)}` : '/search')
+                  navigate(
+                    id ? `/search/person/${encodeURIComponent(id)}` : '/search',
+                    id ? undefined : { restoreScroll: true }
+                  )
                 }
                 externalTrigger={searchTrigger}
                 onConsumeTrigger={() => setSearchTrigger(null)}
@@ -2027,7 +2252,7 @@ export default function App() {
                     <div className="flex items-center gap-3 min-w-0">
                       <button
                         type="button"
-                        onClick={() => navigate('/albums')}
+                        onClick={() => navigate('/albums', { restoreScroll: true })}
                         className="w-9 h-9 rounded-full border flex items-center justify-center shrink-0 cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
                         style={{
                           backgroundColor: 'var(--surface)',
