@@ -2661,6 +2661,59 @@ export function listPhotosByCluster(
   return rows.map((r) => mapPhoto(r, options.isOwner));
 }
 
+export function listClusterDetections(
+  clusterId: string,
+  options: { isOwner: boolean; hidePrivate: boolean }
+): Array<PhotoSubjectDetection & { photoTitle: string; photoThumbUrl: string }> {
+  const allowPrivate = options.isOwner && !options.hidePrivate;
+  const visibilitySql = allowPrivate ? ACTIVE_PHOTO_FILTER : PUBLIC_PHOTO_FILTER;
+
+  const rows = db
+    .prepare(`
+      SELECT
+        d.id,
+        d.photo_id,
+        d.cluster_id,
+        d.box_x,
+        d.box_y,
+        d.box_w,
+        d.box_h,
+        d.score,
+        COALESCE(c.name, '') AS cluster_name,
+        p.title AS photo_title
+      FROM subject_detections d
+      INNER JOIN photos p ON p.id = d.photo_id
+      LEFT JOIN albums a ON a.id = p.album_id
+      LEFT JOIN subject_clusters c ON c.id = d.cluster_id
+      WHERE d.cluster_id = ? AND ${visibilitySql}
+      ORDER BY COALESCE(p.taken_at, p.created_at) DESC, p.created_at DESC
+    `)
+    .all(clusterId) as unknown as Array<{
+    id: string;
+    photo_id: string;
+    cluster_id: string | null;
+    box_x: number;
+    box_y: number;
+    box_w: number;
+    box_h: number;
+    score: number;
+    cluster_name: string;
+    photo_title: string;
+  }>;
+
+  return rows.map((r) => ({
+    id: r.id,
+    photoId: r.photo_id,
+    clusterId: r.cluster_id,
+    clusterName: r.cluster_name,
+    cropUrl: `/api/media/crops/${r.id}`,
+    box: { x: r.box_x, y: r.box_y, w: r.box_w, h: r.box_h },
+    score: r.score,
+    photoTitle: r.photo_title || '',
+    photoThumbUrl: `/api/media/thumb/${r.photo_id}`,
+  }));
+}
+
 export function listPhotoDetections(photoId: string, isOwner: boolean): PhotoSubjectDetection[] {
   const photoRow = getPhotoRowForAccess(photoId, isOwner);
   if (!photoRow) return [];
@@ -2746,23 +2799,41 @@ export function updateSubjectCluster(
   return all.find((c) => c.id === id) || null;
 }
 
-export function mergeSubjectClusters(sourceId: string, targetId: string): boolean {
-  if (!sourceId || !targetId || sourceId === targetId) return false;
+export function mergeSubjectClusters(sourceId: string, targetId: string): string | null {
+  if (!sourceId || !targetId || sourceId === targetId) return null;
   const src = db.prepare('SELECT id, name FROM subject_clusters WHERE id = ?').get(sourceId) as
     | { id: string; name: string }
     | undefined;
   const dst = db.prepare('SELECT id, name FROM subject_clusters WHERE id = ?').get(targetId) as
     | { id: string; name: string }
     | undefined;
-  if (!src || !dst) return false;
+  if (!src || !dst) return null;
 
-  db.prepare('UPDATE subject_detections SET cluster_id = ? WHERE cluster_id = ?').run(targetId, sourceId);
-  if (!dst.name && src.name) {
-    db.prepare('UPDATE subject_clusters SET name = ? WHERE id = ?').run(src.name, targetId);
+  const srcCntRow = db
+    .prepare('SELECT COUNT(DISTINCT photo_id) AS cnt FROM subject_detections WHERE cluster_id = ?')
+    .get(sourceId) as { cnt: number };
+  const dstCntRow = db
+    .prepare('SELECT COUNT(DISTINCT photo_id) AS cnt FROM subject_detections WHERE cluster_id = ?')
+    .get(targetId) as { cnt: number };
+
+  const srcCount = srcCntRow.cnt || 0;
+  const dstCount = dstCntRow.cnt || 0;
+
+  // Always merge the smaller group into the larger group (tie-break: keep named cluster, else targetId)
+  let keep = dst;
+  let drop = src;
+  if (srcCount > dstCount || (srcCount === dstCount && Boolean(src.name) && !dst.name)) {
+    keep = src;
+    drop = dst;
   }
-  db.prepare('DELETE FROM subject_clusters WHERE id = ?').run(sourceId);
-  recomputeClusterCentroid(targetId);
-  return true;
+
+  db.prepare('UPDATE subject_detections SET cluster_id = ? WHERE cluster_id = ?').run(keep.id, drop.id);
+  if (!keep.name && drop.name) {
+    db.prepare('UPDATE subject_clusters SET name = ? WHERE id = ?').run(drop.name, keep.id);
+  }
+  db.prepare('DELETE FROM subject_clusters WHERE id = ?').run(drop.id);
+  recomputeClusterCentroid(keep.id);
+  return keep.id;
 }
 
 export function detachPhotoFromSubjectCluster(clusterId: string, photoId: string): boolean {

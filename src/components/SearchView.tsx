@@ -14,6 +14,7 @@ import {
   PawPrint,
   Pencil,
   RefreshCw,
+  Scan,
   Scissors,
   Search,
   SlidersHorizontal,
@@ -30,6 +31,7 @@ import type {
   CustomModelSlot,
   CustomModelsStatus,
   Photo,
+  PhotoSubjectDetection,
   PlaceCard,
   SearchIndexStatus,
   SearchResultItem,
@@ -152,6 +154,12 @@ export function SearchView({
   const [mergeCandidates, setMergeCandidates] = useState<Array<SubjectCluster & { similarity?: number }>>([]);
   const [detachMode, setDetachMode] = useState(false);
   const [deleteCropMode, setDeleteCropMode] = useState(false);
+  const [quickDeletePeopleMode, setQuickDeletePeopleMode] = useState(false);
+  const [clusterViewMode, setClusterViewMode] = useState<'photos' | 'frames'>('photos');
+  const [clusterDetections, setClusterDetections] = useState<
+    Array<PhotoSubjectDetection & { photoTitle: string; photoThumbUrl: string }>
+  >([]);
+  const [loadingDetections, setLoadingDetections] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
 
   // Owner custom ONNX models modal
@@ -213,6 +221,8 @@ export function SearchView({
       setMerging(false);
       setDetachMode(false);
       setDeleteCropMode(false);
+      setClusterViewMode('photos');
+      setClusterDetections([]);
       if (queryImagePreview) {
         URL.revokeObjectURL(queryImagePreview);
         setQueryImagePreview(null);
@@ -495,6 +505,50 @@ export function SearchView({
     }
   }
 
+  // Load individual detections ("рамки") when owner switches to Frames tab inside a person cluster
+  const loadClusterDetections = useCallback(
+    async (clusterId: string) => {
+      setLoadingDetections(true);
+      try {
+        const list = await api.getSubjectDetections(clusterId, hidePrivate);
+        setClusterDetections(list);
+      } catch {
+        setClusterDetections([]);
+      } finally {
+        setLoadingDetections(false);
+      }
+    },
+    [hidePrivate]
+  );
+
+  useEffect(() => {
+    if (!activeCluster || clusterViewMode !== 'frames') return;
+    void loadClusterDetections(activeCluster.id);
+  }, [activeCluster?.id, clusterViewMode, loadClusterDetections]);
+
+  async function handleDeleteSingleDetection(detectionId: string) {
+    if (!activeCluster || busyAction) return;
+    setBusyAction(true);
+    try {
+      await api.deleteDetection(detectionId);
+      clusterViewCache.delete(activeCluster.id);
+      const nextDets = clusterDetections.filter((d) => d.id !== detectionId);
+      setClusterDetections(nextDets);
+      const remainingPhotoIds = new Set(nextDets.map((d) => d.photoId));
+      setResults((prev) => prev.filter((r) => remainingPhotoIds.has(r.photo.id)));
+      await loadSubjectsAndStatus();
+      onToast('Рамка удалена');
+      if (nextDets.length === 0) {
+        setClusterViewMode('photos');
+        handleResetAll();
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Ошибка удаления рамки', 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
   async function handleDetachPhoto(photoId: string) {
     if (!activeCluster || busyAction) return;
     setBusyAction(true);
@@ -502,6 +556,7 @@ export function SearchView({
       await api.detachPhotoFromSubject(activeCluster.id, photoId);
       clusterViewCache.delete(activeCluster.id);
       setResults((prev) => prev.filter((r) => r.photo.id !== photoId));
+      setClusterDetections((prev) => prev.filter((d) => d.photoId !== photoId));
       await loadSubjectsAndStatus();
       onToast('Фото откреплено от этого персонажа');
     } catch (err) {
@@ -519,28 +574,31 @@ export function SearchView({
       clusterViewCache.delete(activeCluster.id);
       const remaining = results.filter((r) => r.photo.id !== photoId);
       setResults(remaining);
+      setClusterDetections((prev) => prev.filter((d) => d.photoId !== photoId));
       await loadSubjectsAndStatus();
-      onToast('Кроп удалён');
+      onToast('Рамка удалена');
       if (remaining.length === 0) {
         setDeleteCropMode(false);
         handleResetAll();
       }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Ошибка удаления кропа', 'error');
+      onToast(err instanceof Error ? err.message : 'Ошибка удаления рамки', 'error');
     } finally {
       setBusyAction(false);
     }
   }
 
-  async function handleDeleteCluster(cluster: SubjectCluster) {
+  async function handleDeleteCluster(cluster: SubjectCluster, skipConfirm = false) {
     if (busyAction) return;
-    const ok = await confirm({
-      title: `Удалить все кропы «${cluster.name || 'без имени'}»?`,
-      description: `Будут удалены только распознанные кропы этой группы (${cluster.photoCount} фото). Сами фотографии в галерее останутся нетронутыми.`,
-      confirmLabel: 'Удалить кропы',
-      danger: true,
-    });
-    if (!ok) return;
+    if (!skipConfirm) {
+      const ok = await confirm({
+        title: `Удалить все рамки «${cluster.name || 'без имени'}»?`,
+        description: `Будут удалены только распознанные рамки этой группы (${cluster.photoCount} фото). Сами фотографии в галерее останутся нетронутыми.`,
+        confirmLabel: 'Удалить рамки',
+        danger: true,
+      });
+      if (!ok) return;
+    }
     setBusyAction(true);
     try {
       await api.deleteSubject(cluster.id);
@@ -548,12 +606,13 @@ export function SearchView({
       if (activeCluster?.id === cluster.id) {
         setDeleteCropMode(false);
         setDetachMode(false);
+        setClusterViewMode('photos');
         handleResetAll();
       }
       await loadSubjectsAndStatus();
-      onToast('Кропы группы удалены');
+      onToast('Рамки группы удалены');
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Ошибка удаления кропов', 'error');
+      onToast(err instanceof Error ? err.message : 'Ошибка удаления рамок', 'error');
     } finally {
       setBusyAction(false);
     }
@@ -561,22 +620,41 @@ export function SearchView({
 
   async function handleMergeInto(target: SubjectCluster) {
     if (!activeCluster || busyAction) return;
+    const currentCount = activeCluster.photoCount || results.length;
+    const targetCount = target.photoCount || 0;
+    const keepCurrent =
+      currentCount > targetCount ||
+      (currentCount === targetCount && Boolean(activeCluster.name) && !target.name);
+    const smaller = keepCurrent ? target : activeCluster;
+    const larger = keepCurrent ? activeCluster : target;
+    const smallerCnt = keepCurrent ? targetCount : currentCount;
+    const largerCnt = keepCurrent ? currentCount : targetCount;
+
     const ok = await confirm({
-      title: `Объединить с «${target.name || 'без имени'}»?`,
-      description: 'Все фото текущего персонажа перенесутся в выбранную группу.',
+      title: `Объединить «${smaller.name || 'без имени'}» и «${larger.name || 'без имени'}»?`,
+      description: `Меньшая группа (${smallerCnt} фото) вольётся в большую (${largerCnt} фото).`,
       confirmLabel: 'Объединить',
       danger: false,
     });
     if (!ok) return;
     setBusyAction(true);
     try {
-      await api.mergeSubjects(activeCluster.id, target.id);
+      const res = await api.mergeSubjects(activeCluster.id, target.id);
       clusterViewCache.delete(activeCluster.id);
       clusterViewCache.delete(target.id);
       setMerging(false);
-      await loadSubjectsAndStatus();
-      await openCluster(target);
-      onToast('Группы объединены');
+      const updatedSubjects = await api.getSubjects({
+        hidePrivate,
+        includeHidden: isOwner && showHiddenSubjects,
+      });
+      setSubjects(updatedSubjects);
+      const survivingId = res.targetId || larger.id;
+      const surviving = updatedSubjects.find((s) => s.id === survivingId) || larger;
+      await openCluster(surviving, true);
+      if (clusterViewMode === 'frames') {
+        void loadClusterDetections(surviving.id);
+      }
+      onToast('Меньшая группа влита в большую');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Ошибка объединения', 'error');
     } finally {
@@ -674,6 +752,74 @@ export function SearchView({
   const photosList = results.map((r) => r.photo);
   const showSubjectsHome = !hasSearched && !activeCluster && !similarSourcePhoto && !queryImagePreview;
   const isIndexingNow = Boolean(status?.isIndexing || (status && status.pendingPhotos > 0 && status.totalPhotos > 0));
+
+  const renderAiControls = () =>
+    (isIndexingNow || isOwner) && status ? (
+      <div className="flex items-center gap-2 text-[11px]" style={{ color: 'var(--muted)' }}>
+        {isIndexingNow ? (
+          <span className="inline-flex items-center gap-1.5" style={{ color: 'var(--accent)' }}>
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            <span>
+              {status.modelProgress || `Индексация: ${status.indexedPhotos} / ${status.totalPhotos}`}
+            </span>
+          </span>
+        ) : (
+          <span className="font-mono tabular-nums">
+            Индекс: {status.indexedPhotos}/{status.totalPhotos}
+          </span>
+        )}
+
+        {isOwner && !isIndexingNow && (
+          <div className="inline-flex items-center gap-1">
+            <button
+              type="button"
+              disabled={busyAction}
+              onClick={() => void handleRecluster()}
+              title="Перегруппировать сьюты и лица"
+              aria-label="Перегруппировать сьюты и лица"
+              className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
+              style={{
+                backgroundColor: 'var(--surface)',
+                borderColor: 'var(--border)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={busyAction}
+              onClick={() => void openModelsModal()}
+              title="Свои ONNX-модели (YOLO11 / Re-ID)"
+              aria-label="Свои ONNX-модели"
+              className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
+              style={{
+                backgroundColor: 'var(--surface)',
+                borderColor: 'var(--border)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <Cpu className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={busyAction}
+              onClick={() => void handleTriggerReindex(status.pendingPhotos === 0)}
+              title={status.pendingPhotos > 0 ? 'Доиндексировать новые фото' : 'Полная переиндексация'}
+              aria-label="Индексация"
+              className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
+              style={{
+                backgroundColor: 'var(--surface)',
+                borderColor: 'var(--border)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+    ) : null;
 
   return (
     <div className="w-full space-y-5 animate-fade-in">
@@ -811,17 +957,11 @@ export function SearchView({
           </button>
         </form>
 
-        {/* Collapsible Filters Drawer + Always-Visible Owner AI Controls */}
-        {(filtersOpen || ((isIndexingNow || isOwner) && status)) && (
+        {/* Collapsible Filters Drawer (AI controls live on the "люди" row on home view) */}
+        {(filtersOpen || (!showSubjectsHome && isIndexingNow)) && (
           <div
-            className={`flex flex-wrap items-center justify-between gap-2.5 ${
-              filtersOpen ? 'rounded-2xl border p-3 animate-fade' : 'px-1'
-            }`}
-            style={
-              filtersOpen
-                ? { backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }
-                : undefined
-            }
+            className="rounded-2xl border p-3 flex flex-wrap items-center justify-between gap-2.5 animate-fade"
+            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
           >
             {filtersOpen ? (
               <div className="flex flex-wrap items-center gap-1.5">
@@ -934,73 +1074,7 @@ export function SearchView({
               <div />
             )}
 
-            {/* Indexing status & owner 3 AI action buttons */}
-            {(isIndexingNow || isOwner) && status && (
-              <div className="flex items-center gap-2 text-[11px] ml-auto" style={{ color: 'var(--muted)' }}>
-                {isIndexingNow ? (
-                  <span className="inline-flex items-center gap-1.5" style={{ color: 'var(--accent)' }}>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>
-                      {status.modelProgress || `Индексация: ${status.indexedPhotos} / ${status.totalPhotos}`}
-                    </span>
-                  </span>
-                ) : (
-                  <span className="font-mono tabular-nums">
-                    Индекс: {status.indexedPhotos}/{status.totalPhotos}
-                  </span>
-                )}
-
-                {isOwner && !isIndexingNow && (
-                  <div className="inline-flex items-center gap-1">
-                    <button
-                      type="button"
-                      disabled={busyAction}
-                      onClick={() => void handleRecluster()}
-                      title="Перегруппировать сьюты и лица"
-                      aria-label="Перегруппировать сьюты и лица"
-                      className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
-                      style={{
-                        backgroundColor: 'var(--surface)',
-                        borderColor: 'var(--border)',
-                        color: 'var(--text-secondary)',
-                      }}
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyAction}
-                      onClick={() => void openModelsModal()}
-                      title="Свои ONNX-модели (YOLO11 / Re-ID)"
-                      aria-label="Свои ONNX-модели"
-                      className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
-                      style={{
-                        backgroundColor: 'var(--surface)',
-                        borderColor: 'var(--border)',
-                        color: 'var(--text-secondary)',
-                      }}
-                    >
-                      <Cpu className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyAction}
-                      onClick={() => void handleTriggerReindex(status.pendingPhotos === 0)}
-                      title={status.pendingPhotos > 0 ? 'Доиндексировать новые фото' : 'Полная переиндексация'}
-                      aria-label="Индексация"
-                      className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
-                      style={{
-                        backgroundColor: 'var(--surface)',
-                        borderColor: 'var(--border)',
-                        color: 'var(--text-secondary)',
-                      }}
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
+            {!showSubjectsHome && <div className="ml-auto">{renderAiControls()}</div>}
           </div>
         )}
       </div>
@@ -1143,7 +1217,44 @@ export function SearchView({
           </div>
 
           {isOwner && !renaming && (
-            <div className="flex items-center gap-1.5 relative">
+            <div className="flex items-center gap-1.5 flex-wrap relative">
+              {/* Photos / Frames ("Рамки") Switcher */}
+              <div
+                className="inline-flex p-0.5 rounded-full border text-xs mr-1"
+                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+                role="group"
+                aria-label="Режим просмотра персонажа"
+              >
+                <button
+                  type="button"
+                  onClick={() => setClusterViewMode('photos')}
+                  className="px-2.5 py-1 rounded-full cursor-pointer transition-colors"
+                  style={
+                    clusterViewMode === 'photos'
+                      ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
+                      : { color: 'var(--text-secondary)' }
+                  }
+                >
+                  Фото
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClusterViewMode('frames');
+                    setDeleteCropMode(false);
+                    setDetachMode(false);
+                  }}
+                  className="px-2.5 py-1 rounded-full cursor-pointer transition-colors"
+                  style={
+                    clusterViewMode === 'frames'
+                      ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
+                      : { color: 'var(--text-secondary)' }
+                  }
+                >
+                  Рамки
+                </button>
+              </div>
+
               <button
                 type="button"
                 onClick={() => {
@@ -1177,7 +1288,7 @@ export function SearchView({
                         .catch(() => undefined);
                     }
                   }}
-                  title="Объединить с другим персонажем"
+                  title="Объединить с другим персонажем (меньшая вольётся в большую)"
                   aria-label="Объединить"
                   className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
                   style={{
@@ -1195,7 +1306,7 @@ export function SearchView({
                     style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
                   >
                     <div className="px-2 py-1 text-[11px] font-medium" style={{ color: 'var(--muted)' }}>
-                      Похожие группы (объединить с):
+                      Объединить (меньшая → в большую):
                     </div>
                     {mergeCandidates.map((s) => (
                       <button
@@ -1223,43 +1334,47 @@ export function SearchView({
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setDetachMode((v) => !v);
-                  setDeleteCropMode(false);
-                  setMerging(false);
-                }}
-                title={detachMode ? 'Выйти из режима открепления' : 'Открепить фото в отдельную группу'}
-                aria-label="Открепить фото"
-                className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
-                style={{
-                  backgroundColor: detachMode ? 'var(--accent-soft)' : 'var(--surface-2)',
-                  borderColor: detachMode ? 'var(--accent-border)' : 'var(--border)',
-                  color: detachMode ? 'var(--accent)' : 'var(--text-secondary)',
-                }}
-              >
-                <Scissors className="w-3.5 h-3.5" />
-              </button>
+              {clusterViewMode === 'photos' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDetachMode((v) => !v);
+                      setDeleteCropMode(false);
+                      setMerging(false);
+                    }}
+                    title={detachMode ? 'Выйти из режима открепления' : 'Открепить фото в отдельную группу'}
+                    aria-label="Открепить фото"
+                    className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
+                    style={{
+                      backgroundColor: detachMode ? 'var(--accent-soft)' : 'var(--surface-2)',
+                      borderColor: detachMode ? 'var(--accent-border)' : 'var(--border)',
+                      color: detachMode ? 'var(--accent)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    <Scissors className="w-3.5 h-3.5" />
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setDeleteCropMode((v) => !v);
-                  setDetachMode(false);
-                  setMerging(false);
-                }}
-                title={deleteCropMode ? 'Выйти из режима удаления кропов' : 'Удалять отдельные кропы по клику'}
-                aria-label="Удалить кропы по клику"
-                className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
-                style={{
-                  backgroundColor: deleteCropMode ? 'var(--private-bg)' : 'var(--surface-2)',
-                  borderColor: deleteCropMode ? 'var(--private-border)' : 'var(--border)',
-                  color: deleteCropMode ? 'var(--private-text)' : 'var(--text-secondary)',
-                }}
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeleteCropMode((v) => !v);
+                      setDetachMode(false);
+                      setMerging(false);
+                    }}
+                    title={deleteCropMode ? 'Выйти из режима удаления рамок' : 'Удалять отдельные рамки по клику'}
+                    aria-label="Удалить рамки по клику"
+                    className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
+                    style={{
+                      backgroundColor: deleteCropMode ? 'var(--private-bg)' : 'var(--surface-2)',
+                      borderColor: deleteCropMode ? 'var(--private-border)' : 'var(--border)',
+                      color: deleteCropMode ? 'var(--private-text)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    <Scan className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
 
               <button
                 type="button"
@@ -1280,8 +1395,8 @@ export function SearchView({
                 type="button"
                 disabled={busyAction}
                 onClick={() => void handleDeleteCluster(activeCluster)}
-                title="Удалить все кропы этой группы (фото останутся)"
-                aria-label="Удалить все кропы группы"
+                title="Удалить все рамки этой группы (фото останутся)"
+                aria-label="Удалить все рамки группы"
                 className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
                 style={{
                   backgroundColor: 'var(--surface-2)',
@@ -1315,11 +1430,17 @@ export function SearchView({
           >
             <button
               type="button"
-              onClick={() => void openCluster(sub)}
+              onClick={() => {
+                if (isOwner && quickDeletePeopleMode) {
+                  void handleDeleteCluster(sub, true);
+                } else {
+                  void openCluster(sub);
+                }
+              }}
               className="w-full block relative aspect-[4/5] rounded-2xl overflow-hidden border text-left cursor-pointer transition-all duration-200 group-hover:border-[var(--accent-border)]"
               style={{
                 backgroundColor: 'var(--surface-2)',
-                borderColor: 'var(--border)',
+                borderColor: isOwner && quickDeletePeopleMode ? 'var(--private-border)' : 'var(--border)',
               }}
             >
               <img
@@ -1338,12 +1459,17 @@ export function SearchView({
                   {sub.photoCount}
                 </span>
               </div>
+              {isOwner && quickDeletePeopleMode && (
+                <span className="absolute top-2 right-2 w-6 h-6 rounded-full bg-red-600 text-white flex items-center justify-center shadow-md">
+                  <X className="w-3.5 h-3.5 stroke-[2.5]" />
+                </span>
+              )}
             </button>
-            {isOwner && (
+            {isOwner && !quickDeletePeopleMode && (
               <button
                 type="button"
-                title="Удалить кропы этой группы"
-                aria-label="Удалить кропы группы"
+                title="Удалить рамки этой группы"
+                aria-label="Удалить рамки группы"
                 onClick={(e) => {
                   e.stopPropagation();
                   void handleDeleteCluster(sub);
@@ -1402,7 +1528,7 @@ export function SearchView({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap">
                   {isOwner && primarySubjects.length > 0 && singletonCount > 0 && (
                     <button
                       type="button"
@@ -1424,8 +1550,63 @@ export function SearchView({
                       {showHiddenSubjects ? 'без скрытых' : 'скрытые'}
                     </button>
                   )}
+
+                  {isOwner && visibleSubjects.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setQuickDeletePeopleMode((v) => !v)}
+                      className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full border cursor-pointer transition-colors"
+                      style={
+                        quickDeletePeopleMode
+                          ? {
+                              backgroundColor: 'var(--private-bg)',
+                              borderColor: 'var(--private-border)',
+                              color: 'var(--private-text)',
+                            }
+                          : {
+                              backgroundColor: 'transparent',
+                              borderColor: 'transparent',
+                              color: 'var(--muted)',
+                            }
+                      }
+                    >
+                      <Scan className="w-3.5 h-3.5" />
+                      <span>{quickDeletePeopleMode ? 'готово' : 'удалять рамки'}</span>
+                    </button>
+                  )}
+
+                  {isOwner && status && (
+                    <span
+                      className="hidden sm:inline-block h-4 w-px mx-0.5"
+                      style={{ backgroundColor: 'var(--border-strong)' }}
+                    />
+                  )}
+
+                  {renderAiControls()}
                 </div>
               </div>
+
+              {isOwner && quickDeletePeopleMode && (
+                <div
+                  className="rounded-xl border px-3.5 py-2 flex items-center justify-between gap-2 text-xs"
+                  style={{
+                    backgroundColor: 'var(--private-bg)',
+                    borderColor: 'var(--private-border)',
+                    color: 'var(--private-text)',
+                  }}
+                >
+                  <span>
+                    Режим удаления рамок: нажмите на любую карточку, чтобы сразу удалить её рамки (сами фото останутся в галерее)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setQuickDeletePeopleMode(false)}
+                    className="font-medium underline cursor-pointer shrink-0"
+                  >
+                    Готово
+                  </button>
+                </div>
+              )}
 
               {loadingSubjects ? (
                 <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-3">
@@ -1543,7 +1724,7 @@ export function SearchView({
       })()}
 
       {/* Detach / Delete-crop hint banner when owner is cleaning a cluster */}
-      {activeCluster && (detachMode || deleteCropMode) && isOwner && (
+      {activeCluster && clusterViewMode === 'photos' && (detachMode || deleteCropMode) && isOwner && (
         <div
           className="rounded-xl border px-3.5 py-2 flex items-center justify-between gap-2 text-xs"
           style={{
@@ -1554,7 +1735,7 @@ export function SearchView({
         >
           <span>
             {deleteCropMode
-              ? 'Нажмите на фото, чтобы удалить его кроп из этой группы (само фото в галерее останется)'
+              ? 'Нажмите на фото, чтобы удалить его рамку из этой группы (само фото в галерее останется)'
               : 'Нажмите на любое лишнее фото, чтобы открепить его от этого персонажа'}
           </span>
           <button
@@ -1570,46 +1751,129 @@ export function SearchView({
         </div>
       )}
 
-      {/* Minimal Result Count Header for Text / Semantic / Facet Search */}
-      {hasSearched && !activeCluster && !similarSourcePhoto && !queryImagePreview && (
-        <div className="flex items-center justify-between gap-2 px-1 text-xs" style={{ color: 'var(--muted)' }}>
-          <span>
-            {searching ? 'Ищу...' : `Найдено: ${results.length}`}
-          </span>
-          {!searching && results.length > 0 && query.trim() && (
-            <span className="font-mono text-[11px]">
-              {mode === 'text' ? 'текст' : mode === 'semantic' ? 'по смыслу' : 'умный поиск'}
-            </span>
-          )}
-        </div>
-      )}
+      {/* Owner Frames ("Рамки") Grid inside a person cluster */}
+      {activeCluster && isOwner && clusterViewMode === 'frames' ? (
+        loadingDetections ? (
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2.5">
+            {Array.from({ length: 8 }).map((_, i) => (
+              <div
+                key={i}
+                className="aspect-square rounded-2xl border animate-pulse"
+                style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+              />
+            ))}
+          </div>
+        ) : clusterDetections.length === 0 ? (
+          <div
+            className="rounded-2xl border border-dashed py-12 text-center text-xs"
+            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)', color: 'var(--muted)' }}
+          >
+            Рамок в этой группе не осталось
+          </div>
+        ) : (
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2.5">
+            {clusterDetections.map((det) => {
+              const linkedPhoto = photosList.find((p) => p.id === det.photoId);
+              return (
+                <div
+                  key={det.id}
+                  className="group relative aspect-square rounded-2xl overflow-hidden border"
+                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (linkedPhoto) onOpenPhoto(linkedPhoto);
+                    }}
+                    title={det.photoTitle || 'Открыть фото'}
+                    className="w-full h-full block cursor-pointer"
+                  >
+                    <img
+                      src={det.cropUrl}
+                      alt={det.photoTitle}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full h-full object-cover block transition-transform duration-200 group-hover:scale-105"
+                    />
+                  </button>
 
-      {/* Search Results Grid */}
-      {(hasSearched || searching) && (
-        <PhotoGrid
-          photos={photosList}
-          loading={searching}
-          isOwner={isOwner}
-          canSelect={!detachMode && !deleteCropMode}
-          showExifOverlay={showExifOverlay}
-          groupMode="flat"
-          selectedIds={selectedIds}
-          selectionMode={detachMode || deleteCropMode ? false : selectionMode}
-          onOpenPhoto={(photo) => {
-            if (deleteCropMode && activeCluster && isOwner) {
-              void handleDeletePhotoCrop(photo.id);
-            } else if (detachMode && activeCluster && isOwner) {
-              void handleDetachPhoto(photo.id);
-            } else {
-              onOpenPhoto(photo);
-            }
-          }}
-          onToggleSelect={onToggleSelect}
-          onToggleSelectGroup={onToggleSelectGroup}
-          onToggleFavorite={onToggleFavorite}
-          emptyTitle="Ничего не найдено"
-          emptySubtitle=""
-        />
+                  <div className="absolute top-1.5 right-1.5 flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDetachPhoto(det.photoId);
+                      }}
+                      title="Открепить в отдельную группу"
+                      aria-label="Открепить"
+                      className="w-6 h-6 rounded-full bg-black/70 text-white hover:bg-[var(--accent)] flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                    >
+                      <Scissors className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDeleteSingleDetection(det.id);
+                      }}
+                      title="Удалить эту рамку (фото останется)"
+                      aria-label="Удалить рамку"
+                      className="w-6 h-6 rounded-full bg-black/75 text-white hover:bg-red-600 flex items-center justify-center cursor-pointer transition-colors"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )
+      ) : (
+        <>
+          {/* Minimal Result Count Header for Text / Semantic / Facet Search */}
+          {hasSearched && !activeCluster && !similarSourcePhoto && !queryImagePreview && (
+            <div className="flex items-center justify-between gap-2 px-1 text-xs" style={{ color: 'var(--muted)' }}>
+              <span>
+                {searching ? 'Ищу...' : `Найдено: ${results.length}`}
+              </span>
+              {!searching && results.length > 0 && query.trim() && (
+                <span className="font-mono text-[11px]">
+                  {mode === 'text' ? 'текст' : mode === 'semantic' ? 'по смыслу' : 'умный поиск'}
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Search Results Grid */}
+          {(hasSearched || searching) && (
+            <PhotoGrid
+              photos={photosList}
+              loading={searching}
+              isOwner={isOwner}
+              canSelect={!detachMode && !deleteCropMode}
+              showExifOverlay={showExifOverlay}
+              groupMode="flat"
+              selectedIds={selectedIds}
+              selectionMode={detachMode || deleteCropMode ? false : selectionMode}
+              onOpenPhoto={(photo) => {
+                if (deleteCropMode && activeCluster && isOwner) {
+                  void handleDeletePhotoCrop(photo.id);
+                } else if (detachMode && activeCluster && isOwner) {
+                  void handleDetachPhoto(photo.id);
+                } else {
+                  onOpenPhoto(photo);
+                }
+              }}
+              onToggleSelect={onToggleSelect}
+              onToggleSelectGroup={onToggleSelectGroup}
+              onToggleFavorite={onToggleFavorite}
+              emptyTitle="Ничего не найдено"
+              emptySubtitle=""
+            />
+          )}
+        </>
       )}
 
       {/* Owner Modal: Custom ONNX Models (YOLO11 / Re-ID) */}

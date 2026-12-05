@@ -50,6 +50,7 @@ import {
   isShareExpired,
   listAlbums,
   listAllTrashedPhotoRows,
+  listClusterDetections,
   listEvents,
   listExpiredTrashedPhotoRows,
   listPhotoDetections,
@@ -1520,6 +1521,11 @@ app.get('/api/subjects/:id/photos', (req, res) => {
   res.json(listPhotosByCluster(String(req.params.id), { isOwner: req.isOwner, hidePrivate }));
 });
 
+app.get('/api/subjects/:id/detections', (req, res) => {
+  const hidePrivate = req.query.hidePrivate === '1' || req.query.hidePrivate === 'true';
+  res.json(listClusterDetections(String(req.params.id), { isOwner: req.isOwner, hidePrivate }));
+});
+
 app.get('/api/photos/:id/subjects', (req, res) => {
   res.json(listPhotoDetections(String(req.params.id), req.isOwner));
 });
@@ -1551,11 +1557,12 @@ app.get('/api/subjects/:id/similar', requireOwner, (req, res) => {
 app.post('/api/subjects/merge', requireOwner, (req, res) => {
   const sourceId = typeof req.body?.sourceId === 'string' ? req.body.sourceId : '';
   const targetId = typeof req.body?.targetId === 'string' ? req.body.targetId : '';
-  if (!mergeSubjectClusters(sourceId, targetId)) {
+  const keptId = mergeSubjectClusters(sourceId, targetId);
+  if (!keptId) {
     res.status(400).json({ error: 'Не удалось объединить группы' });
     return;
   }
-  res.json({ ok: true });
+  res.json({ ok: true, targetId: keptId });
 });
 
 app.delete('/api/subjects/:id/photos/:photoId', requireOwner, (req, res) => {

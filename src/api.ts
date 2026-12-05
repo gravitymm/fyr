@@ -770,6 +770,11 @@ export const api = {
       `/api/subjects/${encodeURIComponent(clusterId)}/photos${hidePrivate ? '?hidePrivate=1' : ''}`
     ),
 
+  getSubjectDetections: (clusterId: string, hidePrivate: boolean) =>
+    request<Array<PhotoSubjectDetection & { photoTitle: string; photoThumbUrl: string }>>(
+      `/api/subjects/${encodeURIComponent(clusterId)}/detections${hidePrivate ? '?hidePrivate=1' : ''}`
+    ),
+
   getPhotoSubjects: (photoId: string) =>
     request<PhotoSubjectDetection[]>(`/api/photos/${encodeURIComponent(photoId)}/subjects`),
 
@@ -781,7 +786,7 @@ export const api = {
     }),
 
   mergeSubjects: (sourceId: string, targetId: string) =>
-    request<{ ok: boolean }>('/api/subjects/merge', {
+    request<{ ok: boolean; targetId: string }>('/api/subjects/merge', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sourceId, targetId }),
