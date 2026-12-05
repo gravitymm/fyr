@@ -813,6 +813,13 @@ export const api = {
       body: JSON.stringify({ sourceId, targetId }),
     }),
 
+  mergeManySubjects: (clusterIds: string[]) =>
+    request<{ ok: boolean; targetId: string }>('/api/subjects/merge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clusterIds }),
+    }),
+
   getSimilarSubjects: (clusterId: string, opts?: { hidePrivate?: boolean; includeHidden?: boolean }) => {
     const qs = new URLSearchParams();
     if (opts?.hidePrivate) qs.set('hidePrivate', '1');

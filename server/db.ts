@@ -2830,45 +2830,62 @@ export function updateSubjectCluster(
   return all.find((c) => c.id === id) || null;
 }
 
-export function mergeSubjectClusters(sourceId: string, targetId: string): string | null {
-  if (!sourceId || !targetId || sourceId === targetId) return null;
-  const src = db.prepare('SELECT id, name, link FROM subject_clusters WHERE id = ?').get(sourceId) as
-    | { id: string; name: string; link: string }
-    | undefined;
-  const dst = db.prepare('SELECT id, name, link FROM subject_clusters WHERE id = ?').get(targetId) as
-    | { id: string; name: string; link: string }
-    | undefined;
-  if (!src || !dst) return null;
+export function mergeMultipleSubjectClusters(clusterIds: string[]): string | null {
+  const uniqueIds = Array.from(new Set(clusterIds.map((s) => s.trim()).filter(Boolean)));
+  if (uniqueIds.length < 2) return null;
 
-  const srcCntRow = db
-    .prepare('SELECT COUNT(DISTINCT photo_id) AS cnt FROM subject_detections WHERE cluster_id = ?')
-    .get(sourceId) as { cnt: number };
-  const dstCntRow = db
-    .prepare('SELECT COUNT(DISTINCT photo_id) AS cnt FROM subject_detections WHERE cluster_id = ?')
-    .get(targetId) as { cnt: number };
+  const existing: Array<{ id: string; name: string; link: string; photoCount: number }> = [];
+  const getClusterStmt = db.prepare('SELECT id, name, link FROM subject_clusters WHERE id = ?');
+  const countStmt = db.prepare('SELECT COUNT(DISTINCT photo_id) AS cnt FROM subject_detections WHERE cluster_id = ?');
 
-  const srcCount = srcCntRow.cnt || 0;
-  const dstCount = dstCntRow.cnt || 0;
+  for (const cid of uniqueIds) {
+    const row = getClusterStmt.get(cid) as { id: string; name: string; link: string } | undefined;
+    if (!row) continue;
+    const cntRow = countStmt.get(cid) as { cnt: number };
+    existing.push({
+      id: row.id,
+      name: row.name || '',
+      link: row.link || '',
+      photoCount: cntRow.cnt || 0,
+    });
+  }
+  if (existing.length < 2) return null;
 
-  // Always merge the smaller group into the larger group (tie-break: keep named cluster, else targetId)
-  let keep = dst;
-  let drop = src;
-  if (srcCount > dstCount || (srcCount === dstCount && Boolean(src.name) && !dst.name)) {
-    keep = src;
-    drop = dst;
+  // Always merge all smaller groups into the single largest group (tie-break: named, then linked)
+  existing.sort((a, b) => {
+    if (b.photoCount !== a.photoCount) return b.photoCount - a.photoCount;
+    if (Boolean(b.name) !== Boolean(a.name)) return b.name ? 1 : -1;
+    if (Boolean(b.link) !== Boolean(a.link)) return b.link ? 1 : -1;
+    return 0;
+  });
+
+  const keep = existing[0];
+  const absorbed = existing.slice(1);
+  let finalName = keep.name;
+  let finalLink = keep.link;
+
+  const moveDetStmt = db.prepare('UPDATE subject_detections SET cluster_id = ? WHERE cluster_id = ?');
+  const moveSugStmt = db.prepare('UPDATE subject_suggestions SET cluster_id = ? WHERE cluster_id = ?');
+  const delStmt = db.prepare('DELETE FROM subject_clusters WHERE id = ?');
+
+  for (const drop of absorbed) {
+    moveDetStmt.run(keep.id, drop.id);
+    moveSugStmt.run(keep.id, drop.id);
+    if (!finalName && drop.name) finalName = drop.name;
+    if (!finalLink && drop.link) finalLink = drop.link;
+    delStmt.run(drop.id);
   }
 
-  db.prepare('UPDATE subject_detections SET cluster_id = ? WHERE cluster_id = ?').run(keep.id, drop.id);
-  db.prepare('UPDATE subject_suggestions SET cluster_id = ? WHERE cluster_id = ?').run(keep.id, drop.id);
-  if (!keep.name && drop.name) {
-    db.prepare('UPDATE subject_clusters SET name = ? WHERE id = ?').run(drop.name, keep.id);
+  if (finalName !== keep.name || finalLink !== keep.link) {
+    db.prepare('UPDATE subject_clusters SET name = ?, link = ? WHERE id = ?').run(finalName, finalLink, keep.id);
   }
-  if (!keep.link && drop.link) {
-    db.prepare('UPDATE subject_clusters SET link = ? WHERE id = ?').run(drop.link, keep.id);
-  }
-  db.prepare('DELETE FROM subject_clusters WHERE id = ?').run(drop.id);
+
   recomputeClusterCentroid(keep.id);
   return keep.id;
+}
+
+export function mergeSubjectClusters(sourceId: string, targetId: string): string | null {
+  return mergeMultipleSubjectClusters([sourceId, targetId]);
 }
 
 // ---- Guest Name & Link Suggestions for Subject Clusters (Moderation Queue) ----

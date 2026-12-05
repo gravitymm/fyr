@@ -177,6 +177,9 @@ export function SearchView({
   const [linkDraft, setLinkDraft] = useState('');
   const [merging, setMerging] = useState(false);
   const [mergeCandidates, setMergeCandidates] = useState<Array<SubjectCluster & { similarity?: number }>>([]);
+  const [selectedMergeIds, setSelectedMergeIds] = useState<Set<string>>(new Set());
+  const [batchMergeMode, setBatchMergeMode] = useState(false);
+  const [selectedPeopleMergeIds, setSelectedPeopleMergeIds] = useState<Set<string>>(new Set());
   const [detachMode, setDetachMode] = useState(false);
   const [deleteCropMode, setDeleteCropMode] = useState(false);
   const [quickDeletePeopleMode, setQuickDeletePeopleMode] = useState(false);
@@ -254,6 +257,7 @@ export function SearchView({
       setSimilarSourcePhoto(null);
       setRenaming(false);
       setMerging(false);
+      setSelectedMergeIds(new Set());
       setDetachMode(false);
       setDeleteCropMode(false);
       setClusterViewMode('photos');
@@ -389,6 +393,7 @@ export function SearchView({
       setActiveCluster(null);
       setRenaming(false);
       setMerging(false);
+      setSelectedMergeIds(new Set());
       setDetachMode(false);
       setDeleteCropMode(false);
       setResults([]);
@@ -722,43 +727,96 @@ export function SearchView({
     }
   }
 
-  async function handleMergeInto(target: SubjectCluster) {
-    if (!activeCluster || busyAction) return;
-    const currentCount = activeCluster.photoCount || results.length;
-    const targetCount = target.photoCount || 0;
-    const keepCurrent =
-      currentCount > targetCount ||
-      (currentCount === targetCount && Boolean(activeCluster.name) && !target.name);
-    const smaller = keepCurrent ? target : activeCluster;
-    const larger = keepCurrent ? activeCluster : target;
-    const smallerCnt = keepCurrent ? targetCount : currentCount;
-    const largerCnt = keepCurrent ? currentCount : targetCount;
+  function toggleDropdownMergeId(id: string) {
+    setSelectedMergeIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
+  function togglePeopleMergeId(id: string) {
+    setSelectedPeopleMergeIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function handleMergeSelectedFromDropdown() {
+    if (!activeCluster || busyAction || selectedMergeIds.size === 0) return;
+    const allIds = [activeCluster.id, ...Array.from(selectedMergeIds)];
+    const chosen = [
+      { ...activeCluster, photoCount: activeCluster.photoCount || results.length },
+      ...mergeCandidates.filter((s) => selectedMergeIds.has(s.id)),
+    ].sort((a, b) => {
+      if (b.photoCount !== a.photoCount) return b.photoCount - a.photoCount;
+      if (Boolean(b.name) !== Boolean(a.name)) return b.name ? 1 : -1;
+      return 0;
+    });
+    const largest = chosen[0];
     const ok = await confirm({
-      title: `Объединить «${smaller.name || 'без имени'}» и «${larger.name || 'без имени'}»?`,
-      description: `Меньшая группа (${smallerCnt} фото) вольётся в большую (${largerCnt} фото).`,
-      confirmLabel: 'Объединить',
+      title: `Объединить ${allIds.length} группы в одну?`,
+      description: `Все выбранные группы вольются в самую большую — «${largest.name || 'без имени'}» (${largest.photoCount} фото).`,
+      confirmLabel: `Объединить (${allIds.length})`,
       danger: false,
     });
     if (!ok) return;
     setBusyAction(true);
     try {
-      const res = await api.mergeSubjects(activeCluster.id, target.id);
-      clusterViewCache.delete(activeCluster.id);
-      clusterViewCache.delete(target.id);
+      const res = await api.mergeManySubjects(allIds);
+      for (const cid of allIds) clusterViewCache.delete(cid);
       setMerging(false);
+      setSelectedMergeIds(new Set());
       const updatedSubjects = await api.getSubjects({
         hidePrivate,
         includeHidden: isOwner && showHiddenSubjects,
       });
       setSubjects(updatedSubjects);
-      const survivingId = res.targetId || larger.id;
-      const surviving = updatedSubjects.find((s) => s.id === survivingId) || larger;
+      const survivingId = res.targetId || largest.id;
+      const surviving = updatedSubjects.find((s) => s.id === survivingId) || largest;
       await openCluster(surviving, true);
       if (clusterViewMode === 'frames') {
         void loadClusterDetections(surviving.id);
       }
-      onToast('Меньшая группа влита в большую');
+      onToast(`Объединено групп: ${allIds.length}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Ошибка объединения', 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleMergeSelectedFromGrid() {
+    if (busyAction || selectedPeopleMergeIds.size < 2) return;
+    const ids = Array.from(selectedPeopleMergeIds);
+    const chosen = subjects
+      .filter((s) => selectedPeopleMergeIds.has(s.id))
+      .sort((a, b) => {
+        if (b.photoCount !== a.photoCount) return b.photoCount - a.photoCount;
+        if (Boolean(b.name) !== Boolean(a.name)) return b.name ? 1 : -1;
+        return 0;
+      });
+    const largest = chosen[0];
+    const ok = await confirm({
+      title: `Объединить ${ids.length} группы в одну?`,
+      description: largest
+        ? `Все выбранные группы вольются в самую большую — «${largest.name || 'без имени'}» (${largest.photoCount} фото).`
+        : 'Все выбранные группы вольются в самую большую.',
+      confirmLabel: `Объединить (${ids.length})`,
+      danger: false,
+    });
+    if (!ok) return;
+    setBusyAction(true);
+    try {
+      await api.mergeManySubjects(ids);
+      for (const cid of ids) clusterViewCache.delete(cid);
+      setSelectedPeopleMergeIds(new Set());
+      setBatchMergeMode(false);
+      await loadSubjectsAndStatus();
+      onToast(`Объединено групп: ${ids.length}`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Ошибка объединения', 'error');
     } finally {
@@ -1450,6 +1508,7 @@ export function SearchView({
                   onClick={() => {
                     const next = !merging;
                     setMerging(next);
+                    setSelectedMergeIds(new Set());
                     setDetachMode(false);
                     if (next && activeCluster) {
                       setMergeCandidates(subjects.filter((s) => s.id !== activeCluster.id));
@@ -1462,7 +1521,7 @@ export function SearchView({
                         .catch(() => undefined);
                     }
                   }}
-                  title="Объединить с другим персонажем (меньшая вольётся в большую)"
+                  title="Объединить с одной или несколькими группами"
                   aria-label="Объединить"
                   className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
                   style={{
@@ -1476,34 +1535,90 @@ export function SearchView({
 
                 {merging && (
                   <div
-                    className="absolute right-0 mt-2 w-64 max-h-72 overflow-y-auto rounded-2xl border p-2 shadow-2xl z-30 space-y-1"
+                    className="absolute right-0 mt-2 w-72 rounded-2xl border shadow-2xl z-30 flex flex-col overflow-hidden"
                     style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
                   >
-                    <div className="px-2 py-1 text-[11px] font-medium" style={{ color: 'var(--muted)' }}>
-                      Объединить (меньшая → в большую):
+                    <div
+                      className="px-3 py-2 text-[11px] font-medium border-b flex items-center justify-between gap-2"
+                      style={{ color: 'var(--muted)', borderColor: 'var(--border)' }}
+                    >
+                      <span>Выберите группы (→ в большую)</span>
+                      {selectedMergeIds.size > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedMergeIds(new Set())}
+                          className="text-[11px] underline cursor-pointer"
+                          style={{ color: 'var(--text-2)' }}
+                        >
+                          Сбросить
+                        </button>
+                      )}
                     </div>
-                    {mergeCandidates.map((s) => (
+
+                    <div className="max-h-64 overflow-y-auto p-1.5 space-y-1">
+                      {mergeCandidates.map((s) => {
+                        const checked = selectedMergeIds.has(s.id);
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() => toggleDropdownMergeId(s.id)}
+                            className="w-full flex items-center gap-2 p-1.5 rounded-xl text-left text-xs cursor-pointer transition-colors border"
+                            style={{
+                              color: 'var(--text)',
+                              backgroundColor: checked ? 'var(--accent-soft)' : 'transparent',
+                              borderColor: checked ? 'var(--accent-border)' : 'transparent',
+                            }}
+                          >
+                            <span
+                              className="w-4 h-4 rounded-md border flex items-center justify-center shrink-0"
+                              style={
+                                checked
+                                  ? {
+                                      backgroundColor: 'var(--accent)',
+                                      borderColor: 'var(--accent)',
+                                      color: '#fff',
+                                    }
+                                  : { borderColor: 'var(--border-strong)' }
+                              }
+                            >
+                              {checked && <Check className="w-3 h-3 stroke-[3]" />}
+                            </span>
+                            <img src={s.coverCropUrl} alt="" className="w-7 h-7 rounded-lg object-cover shrink-0" />
+                            <span className="truncate flex-1">{s.name || 'Без имени'}</span>
+                            {typeof s.similarity === 'number' && s.similarity > 0.2 && (
+                              <span
+                                className="text-[10px] font-mono px-1.5 py-0.5 rounded-md"
+                                style={{ backgroundColor: 'var(--surface-2)', color: 'var(--accent)' }}
+                              >
+                                {Math.round(s.similarity * 100)}%
+                              </span>
+                            )}
+                            <span className="text-[11px] font-mono shrink-0" style={{ color: 'var(--muted)' }}>
+                              {s.photoCount}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div
+                      className="p-2 border-t flex items-center justify-between gap-2"
+                      style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
+                    >
+                      <span className="text-[11px] pl-1" style={{ color: 'var(--muted)' }}>
+                        Выбрано: {selectedMergeIds.size}
+                      </span>
                       <button
-                        key={s.id}
                         type="button"
-                        onClick={() => void handleMergeInto(s)}
-                        className="w-full flex items-center gap-2 p-1.5 rounded-xl text-left text-xs cursor-pointer transition-colors"
-                        style={{ color: 'var(--text)' }}
-                        onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--surface-2)')}
-                        onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                        disabled={busyAction || selectedMergeIds.size === 0}
+                        onClick={() => void handleMergeSelectedFromDropdown()}
+                        className="px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer disabled:opacity-40"
+                        style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
                       >
-                        <img src={s.coverCropUrl} alt="" className="w-7 h-7 rounded-lg object-cover shrink-0" />
-                        <span className="truncate flex-1">{s.name || 'Без имени'}</span>
-                        {typeof s.similarity === 'number' && s.similarity > 0.2 && (
-                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md" style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}>
-                            {Math.round(s.similarity * 100)}%
-                          </span>
-                        )}
-                        <span className="text-[11px] font-mono" style={{ color: 'var(--muted)' }}>
-                          {s.photoCount}
-                        </span>
+                        Объединить{selectedMergeIds.size > 0 ? ` (${selectedMergeIds.size + 1})` : ''}
                       </button>
-                    ))}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1681,64 +1796,85 @@ export function SearchView({
           ref.current?.scrollBy({ left: dir * 420, behavior: 'smooth' });
         };
 
-        const renderPersonCard = (sub: SubjectCluster) => (
-          <div
-            key={sub.id}
-            className={`group relative ${sub.isHidden ? 'opacity-50' : ''}`}
-          >
-            <button
-              type="button"
-              onClick={() => {
-                if (isOwner && quickDeletePeopleMode) {
-                  void handleDeleteCluster(sub, true);
-                } else {
-                  void openCluster(sub);
-                }
-              }}
-              className="w-full block relative aspect-[4/5] rounded-2xl overflow-hidden border text-left cursor-pointer transition-all duration-200 group-hover:border-[var(--accent-border)]"
-              style={{
-                backgroundColor: 'var(--surface-2)',
-                borderColor: isOwner && quickDeletePeopleMode ? 'var(--private-border)' : 'var(--border)',
-              }}
+        const renderPersonCard = (sub: SubjectCluster) => {
+          const isPickedForMerge = isOwner && batchMergeMode && selectedPeopleMergeIds.has(sub.id);
+          return (
+            <div
+              key={sub.id}
+              className={`group relative ${sub.isHidden ? 'opacity-50' : ''}`}
             >
-              <img
-                src={sub.coverCropUrl}
-                alt={sub.name || 'Персонаж'}
-                loading="lazy"
-                decoding="async"
-                className="w-full h-full object-cover block transition-transform duration-300 group-hover:scale-105"
-              />
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/80 via-black/35 to-transparent" />
-              <div className="absolute inset-x-2.5 bottom-2.5 flex items-end justify-between gap-1.5">
-                <span className="text-xs font-medium text-white truncate drop-shadow">
-                  {sub.name || 'без имени'}
-                </span>
-                <span className="text-[10px] font-mono text-white/80 shrink-0 tabular-nums">
-                  {sub.photoCount}
-                </span>
-              </div>
-              {isOwner && quickDeletePeopleMode && (
-                <span className="absolute top-2 right-2 w-6 h-6 rounded-full bg-red-600 text-white flex items-center justify-center shadow-md">
-                  <X className="w-3.5 h-3.5 stroke-[2.5]" />
-                </span>
-              )}
-            </button>
-            {isOwner && !quickDeletePeopleMode && (
               <button
                 type="button"
-                title="Удалить рамки этой группы"
-                aria-label="Удалить рамки группы"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void handleDeleteCluster(sub);
+                onClick={() => {
+                  if (isOwner && batchMergeMode) {
+                    togglePeopleMergeId(sub.id);
+                  } else if (isOwner && quickDeletePeopleMode) {
+                    void handleDeleteCluster(sub, true);
+                  } else {
+                    void openCluster(sub);
+                  }
                 }}
-                className="absolute top-2 right-2 w-6 h-6 rounded-full bg-black/65 text-white/85 hover:bg-red-500 hover:text-white flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                className="w-full block relative aspect-[4/5] rounded-2xl overflow-hidden border-2 text-left cursor-pointer transition-all duration-200 group-hover:border-[var(--accent-border)]"
+                style={{
+                  backgroundColor: 'var(--surface-2)',
+                  borderColor: isPickedForMerge
+                    ? 'var(--accent)'
+                    : isOwner && quickDeletePeopleMode
+                      ? 'var(--private-border)'
+                      : 'var(--border)',
+                }}
               >
-                <Trash2 className="w-3 h-3" />
+                <img
+                  src={sub.coverCropUrl}
+                  alt={sub.name || 'Персонаж'}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full h-full object-cover block transition-transform duration-300 group-hover:scale-105"
+                />
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/80 via-black/35 to-transparent" />
+                <div className="absolute inset-x-2.5 bottom-2.5 flex items-end justify-between gap-1.5">
+                  <span className="text-xs font-medium text-white truncate drop-shadow">
+                    {sub.name || 'без имени'}
+                  </span>
+                  <span className="text-[10px] font-mono text-white/80 shrink-0 tabular-nums">
+                    {sub.photoCount}
+                  </span>
+                </div>
+                {isOwner && batchMergeMode && (
+                  <span
+                    className="absolute top-2 right-2 w-6 h-6 rounded-full border-2 flex items-center justify-center shadow-md transition-colors"
+                    style={
+                      isPickedForMerge
+                        ? { backgroundColor: 'var(--accent)', borderColor: 'var(--accent)', color: '#fff' }
+                        : { backgroundColor: 'rgba(0,0,0,0.4)', borderColor: 'rgba(255,255,255,0.85)', color: '#fff' }
+                    }
+                  >
+                    {isPickedForMerge && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                  </span>
+                )}
+                {isOwner && quickDeletePeopleMode && !batchMergeMode && (
+                  <span className="absolute top-2 right-2 w-6 h-6 rounded-full bg-red-600 text-white flex items-center justify-center shadow-md">
+                    <X className="w-3.5 h-3.5 stroke-[2.5]" />
+                  </span>
+                )}
               </button>
-            )}
-          </div>
-        );
+              {isOwner && !quickDeletePeopleMode && !batchMergeMode && (
+                <button
+                  type="button"
+                  title="Удалить рамки этой группы"
+                  aria-label="Удалить рамки группы"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleDeleteCluster(sub);
+                  }}
+                  className="absolute top-2 right-2 w-6 h-6 rounded-full bg-black/65 text-white/85 hover:bg-red-500 hover:text-white flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          );
+        };
 
         const renderPlaceCard = (pl: PlaceCard) => (
           <button
@@ -1926,10 +2062,50 @@ export function SearchView({
                     </button>
                   )}
 
+                  {isOwner && visibleSubjects.length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBatchMergeMode((v) => {
+                          const next = !v;
+                          if (next) setQuickDeletePeopleMode(false);
+                          else setSelectedPeopleMergeIds(new Set());
+                          return next;
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full border cursor-pointer transition-colors"
+                      style={
+                        batchMergeMode
+                          ? {
+                              backgroundColor: 'var(--accent-soft)',
+                              borderColor: 'var(--accent-border)',
+                              color: 'var(--accent)',
+                            }
+                          : {
+                              backgroundColor: 'transparent',
+                              borderColor: 'transparent',
+                              color: 'var(--muted)',
+                            }
+                      }
+                    >
+                      <GitMerge className="w-3.5 h-3.5" />
+                      <span>{batchMergeMode ? 'готово' : 'объединить'}</span>
+                    </button>
+                  )}
+
                   {isOwner && visibleSubjects.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => setQuickDeletePeopleMode((v) => !v)}
+                      onClick={() => {
+                        setQuickDeletePeopleMode((v) => {
+                          const next = !v;
+                          if (next) {
+                            setBatchMergeMode(false);
+                            setSelectedPeopleMergeIds(new Set());
+                          }
+                          return next;
+                        });
+                      }}
                       className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full border cursor-pointer transition-colors"
                       style={
                         quickDeletePeopleMode
@@ -1960,6 +2136,51 @@ export function SearchView({
                   {renderAiControls()}
                 </div>
               </div>
+
+              {isOwner && batchMergeMode && (
+                <div
+                  className="rounded-xl border px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    borderColor: 'var(--accent-border)',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  <span>
+                    Выберите 2 или более групп — все выбранные вольются в самую большую (выбрано: {selectedPeopleMergeIds.size})
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {selectedPeopleMergeIds.size > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPeopleMergeIds(new Set())}
+                        className="underline cursor-pointer"
+                      >
+                        Сбросить
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busyAction || selectedPeopleMergeIds.size < 2}
+                      onClick={() => void handleMergeSelectedFromGrid()}
+                      className="px-3 py-1 rounded-full text-xs font-semibold cursor-pointer disabled:opacity-45"
+                      style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                    >
+                      Объединить ({selectedPeopleMergeIds.size})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBatchMergeMode(false);
+                        setSelectedPeopleMergeIds(new Set());
+                      }}
+                      className="font-medium underline cursor-pointer"
+                    >
+                      Готово
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {isOwner && quickDeletePeopleMode && (
                 <div

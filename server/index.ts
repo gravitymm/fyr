@@ -63,6 +63,7 @@ import {
   listSimilarSubjectClusters,
   listSubjectClusters,
   listWithMePhotos,
+  mergeMultipleSubjectClusters,
   mergeSubjectClusters,
   rejectSubjectSuggestion,
   rejectWithMeBatchRows,
@@ -1622,11 +1623,19 @@ app.get('/api/subjects/:id/similar', requireOwner, (req, res) => {
 });
 
 app.post('/api/subjects/merge', requireOwner, (req, res) => {
-  const sourceId = typeof req.body?.sourceId === 'string' ? req.body.sourceId : '';
-  const targetId = typeof req.body?.targetId === 'string' ? req.body.targetId : '';
-  const keptId = mergeSubjectClusters(sourceId, targetId);
+  const rawList = Array.isArray(req.body?.clusterIds)
+    ? req.body.clusterIds.filter((x: unknown): x is string => typeof x === 'string' && x.trim() !== '')
+    : null;
+  let keptId: string | null = null;
+  if (rawList && rawList.length >= 2) {
+    keptId = mergeMultipleSubjectClusters(rawList);
+  } else {
+    const sourceId = typeof req.body?.sourceId === 'string' ? req.body.sourceId : '';
+    const targetId = typeof req.body?.targetId === 'string' ? req.body.targetId : '';
+    keptId = mergeSubjectClusters(sourceId, targetId);
+  }
   if (!keptId) {
-    res.status(400).json({ error: 'Не удалось объединить группы' });
+    res.status(400).json({ error: 'Выберите минимум 2 группы для объединения' });
     return;
   }
   res.json({ ok: true, targetId: keptId });
