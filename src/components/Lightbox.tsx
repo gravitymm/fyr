@@ -13,6 +13,7 @@ import {
   Image as ImageIcon,
   Info,
   Link2Off,
+  Loader2,
   Lock,
   MapPin,
   Maximize2,
@@ -147,6 +148,9 @@ export function Lightbox({
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
+  const [loadedMediumUrl, setLoadedMediumUrl] = useState<string | null>(null);
+  const [loadedOriginalUrl, setLoadedOriginalUrl] = useState<string | null>(null);
+  const [loadingOriginalUrl, setLoadingOriginalUrl] = useState<string | null>(null);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -259,6 +263,8 @@ export function Lightbox({
   useEffect(() => {
     if (!photo) return;
     setImgNatSize({ w: 0, h: 0 });
+    setLoadedOriginalUrl(null);
+    setLoadingOriginalUrl(null);
     setEditing(false);
     setMobileMenuOpen(false);
     setCreatingAlbum(false);
@@ -378,11 +384,45 @@ export function Lightbox({
     };
   }, [photo?.id, infoOpen, allowMetadata]);
 
+  const wantOriginal = Boolean(photo && scale > 1.01 && allowDownload);
+
+  // Seamlessly preload full-resolution original when zoomed in without blanking the current view
+  useEffect(() => {
+    if (!photo || !wantOriginal) {
+      setLoadingOriginalUrl(null);
+      return;
+    }
+    if (loadedOriginalUrl === photo.originalUrl) {
+      setLoadingOriginalUrl(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingOriginalUrl(photo.originalUrl);
+    const img = new window.Image();
+    img.onload = () => {
+      if (cancelled) return;
+      setLoadedOriginalUrl(photo.originalUrl);
+      setLoadingOriginalUrl(null);
+    };
+    img.onerror = () => {
+      if (cancelled) return;
+      setLoadingOriginalUrl(null);
+    };
+    img.src = photo.originalUrl;
+    return () => {
+      cancelled = true;
+    };
+  }, [photo?.id, photo?.originalUrl, wantOriginal, loadedOriginalUrl]);
+
   if (!photo) return null;
 
   const hasPrev = index > 0;
   const hasNext = index >= 0 && index < photos.length - 1;
   const isZoomed = scale > 1.01;
+  const mediumLoaded = loadedMediumUrl === photo.mediumUrl;
+  const originalReady = wantOriginal && loadedOriginalUrl === photo.originalUrl;
+  const displaySrc = originalReady ? photo.originalUrl : photo.mediumUrl;
+  const isLoadingOriginal = wantOriginal && !originalReady && loadingOriginalUrl === photo.originalUrl;
   const megapixels = photo.width && photo.height ? ((photo.width * photo.height) / 1_000_000).toFixed(1) : null;
   const aspectLabel = formatAspect(photo.width, photo.height);
 
@@ -764,16 +804,62 @@ export function Lightbox({
             </button>
           )}
 
+          {/* Instant cached thumbnail backdrop while medium image loads */}
+          {!mediumLoaded && photo.thumbUrl && (
+            <img
+              src={photo.thumbUrl}
+              alt=""
+              aria-hidden="true"
+              draggable={false}
+              className="pointer-events-none absolute inset-0 w-full h-full object-contain blur-[6px] opacity-60 scale-[1.01]"
+            />
+          )}
+
+          {/* Centered loading spinner while main photo loads */}
+          {!mediumLoaded && (
+            <div
+              role="status"
+              aria-label="Загрузка фото"
+              className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
+            >
+              <div className="w-12 h-12 rounded-full bg-black/60 backdrop-blur-md border border-white/15 shadow-2xl flex items-center justify-center text-white">
+                <Loader2 className="w-6 h-6 animate-spin" />
+              </div>
+            </div>
+          )}
+
+          {/* Subtle badge when upgrading to full original resolution on zoom */}
+          {mediumLoaded && isLoadingOriginal && (
+            <div
+              role="status"
+              aria-label="Загрузка оригинала"
+              className="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-xs text-zinc-100 shadow-lg"
+            >
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <span>Загрузка оригинала…</span>
+            </div>
+          )}
+
           <img
-            ref={imgRef}
-            src={isZoomed && allowDownload ? photo.originalUrl : photo.mediumUrl}
+            key={photo.id}
+            ref={(el) => {
+              imgRef.current = el;
+              if (el && el.complete && el.naturalWidth > 0 && loadedMediumUrl !== photo.mediumUrl) {
+                setLoadedMediumUrl(photo.mediumUrl);
+              }
+            }}
+            src={displaySrc}
             alt={photo.title}
             draggable={false}
             onLoad={(e) => {
               const el = e.currentTarget;
+              setLoadedMediumUrl(photo.mediumUrl);
               if (el.naturalWidth > 0 && el.naturalHeight > 0) {
                 setImgNatSize({ w: el.naturalWidth, h: el.naturalHeight });
               }
+            }}
+            onError={() => {
+              setLoadedMediumUrl(photo.mediumUrl);
             }}
             onClick={(e) => e.stopPropagation()}
             onDoubleClick={(e) => {
@@ -783,9 +869,11 @@ export function Lightbox({
             }}
             style={{
               transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${scale})`,
-              transition: isDragging ? 'none' : 'transform 120ms cubic-bezier(0.2, 0, 0, 1)',
+              transition: isDragging ? 'none' : 'transform 120ms cubic-bezier(0.2, 0, 0, 1), opacity 180ms ease-out',
             }}
-            className="w-full h-full object-contain will-change-transform"
+            className={`w-full h-full object-contain will-change-transform ${
+              mediumLoaded ? 'opacity-100' : 'opacity-0'
+            }`}
           />
 
           {/* Detected Face / Fursuit Head Bounding Box Overlay (synced with rendered image + zoom/pan) */}

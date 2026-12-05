@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
-import { ArrowUpRight, ChevronLeft, ChevronRight, Lock, MapPin, X } from 'lucide-react';
+import { ArrowUpRight, ChevronLeft, ChevronRight, Loader2, Lock, MapPin, X } from 'lucide-react';
 import type { Photo } from '../../shared/types';
 
 interface MapViewProps {
@@ -127,6 +127,7 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
   const [selectedId, setSelectedId] = useState<string | null>(mappedPhotos[0]?.id ?? null);
   const [cardDismissed, setCardDismissed] = useState(false);
   const [selectedClusterPhotos, setSelectedClusterPhotos] = useState<Photo[]>([]);
+  const [loadedPreviewUrl, setLoadedPreviewUrl] = useState<string | null>(null);
 
   const selectedPhoto = useMemo(() => {
     if (cardDismissed) return null;
@@ -416,10 +417,30 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
                 className="w-full h-full block cursor-pointer"
                 aria-label="Открыть фото"
               >
+                {loadedPreviewUrl !== selectedPhoto.mediumUrl && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center"
+                  >
+                    <div className="w-9 h-9 rounded-full bg-black/55 backdrop-blur-md border border-white/15 flex items-center justify-center text-white">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    </div>
+                  </div>
+                )}
                 <img
+                  key={selectedPhoto.id}
+                  ref={(el) => {
+                    if (el && el.complete && el.naturalWidth > 0 && loadedPreviewUrl !== selectedPhoto.mediumUrl) {
+                      setLoadedPreviewUrl(selectedPhoto.mediumUrl);
+                    }
+                  }}
                   src={selectedPhoto.mediumUrl}
                   alt={selectedPhoto.title}
-                  className="w-full h-full object-cover block transition-transform duration-300 group-hover/preview:scale-[1.03]"
+                  onLoad={() => setLoadedPreviewUrl(selectedPhoto.mediumUrl)}
+                  onError={() => setLoadedPreviewUrl(selectedPhoto.mediumUrl)}
+                  className={`w-full h-full object-cover block transition-all duration-300 group-hover/preview:scale-[1.03] ${
+                    loadedPreviewUrl === selectedPhoto.mediumUrl ? 'opacity-100' : 'opacity-0'
+                  }`}
                 />
               </button>
 

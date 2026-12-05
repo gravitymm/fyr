@@ -8,6 +8,7 @@ import {
   Download,
   ImageOff,
   Link2,
+  Loader2,
   Pencil,
   Search,
   Trash2,
@@ -132,6 +133,7 @@ export function PhotosWithMeView({
   // Lightbox viewer
   const [viewerList, setViewerList] = useState<PhotoWithMe[]>([]);
   const [viewerIdx, setViewerIdx] = useState<number>(-1);
+  const [loadedViewerUrl, setLoadedViewerUrl] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
 
   // Inline editor inside lightbox floating card
@@ -926,10 +928,32 @@ export function PhotosWithMeView({
                 </button>
               )}
 
+              {loadedViewerUrl !== currentViewerPhoto.mediumUrl && (
+                <div
+                  role="status"
+                  aria-label="Загрузка фото"
+                  className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center"
+                >
+                  <div className="w-11 h-11 rounded-full bg-black/60 backdrop-blur-md border border-white/15 shadow-2xl flex items-center justify-center text-white">
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                  </div>
+                </div>
+              )}
+
               <img
+                key={currentViewerPhoto.id}
+                ref={(el) => {
+                  if (el && el.complete && el.naturalWidth > 0 && loadedViewerUrl !== currentViewerPhoto.mediumUrl) {
+                    setLoadedViewerUrl(currentViewerPhoto.mediumUrl);
+                  }
+                }}
                 src={currentViewerPhoto.mediumUrl}
                 alt={currentViewerPhoto.caption || currentViewerPhoto.photographer || ''}
-                className="max-w-full max-h-full rounded-2xl object-contain shadow-2xl"
+                onLoad={() => setLoadedViewerUrl(currentViewerPhoto.mediumUrl)}
+                onError={() => setLoadedViewerUrl(currentViewerPhoto.mediumUrl)}
+                className={`max-w-full max-h-full rounded-2xl object-contain shadow-2xl transition-opacity duration-200 ${
+                  loadedViewerUrl === currentViewerPhoto.mediumUrl ? 'opacity-100' : 'opacity-0'
+                }`}
               />
 
               {viewerIdx < viewerList.length - 1 && (

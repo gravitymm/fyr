@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Check, Heart, ImageOff, Lock } from 'lucide-react';
+import { Check, Heart, ImageOff, Loader2, Lock } from 'lucide-react';
 import type { Photo } from '../../shared/types';
 
 export type GroupMode = 'day' | 'month' | 'flat';
@@ -168,6 +168,8 @@ const PhotoTile = memo(function PhotoTile({
   onToggleSelect,
   onToggleFavorite,
 }: PhotoTileProps) {
+  const [loaded, setLoaded] = useState(false);
+
   const exifText = showExifOverlay
     ? [
         photo.focalLength,
@@ -203,14 +205,33 @@ const PhotoTile = memo(function PhotoTile({
         }
       }}
     >
+      {!loaded && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center"
+        >
+          <Loader2
+            className="w-5 h-5 animate-spin opacity-55"
+            style={{ color: 'var(--muted)' }}
+          />
+        </div>
+      )}
+
       <img
+        ref={(el) => {
+          if (el && el.complete && el.naturalWidth > 0 && !loaded) {
+            setLoaded(true);
+          }
+        }}
         src={photo.thumbUrl}
         alt={photo.title}
         loading="lazy"
         decoding="async"
-        className={`w-full h-full object-cover block ${
-          isSelected ? 'rounded-[4px]' : 'group-hover/tile:brightness-[1.04]'
-        }`}
+        onLoad={() => setLoaded(true)}
+        onError={() => setLoaded(true)}
+        className={`w-full h-full object-cover block transition-opacity duration-200 ${
+          loaded ? 'opacity-100' : 'opacity-0'
+        } ${isSelected ? 'rounded-[4px]' : 'group-hover/tile:brightness-[1.04]'}`}
       />
 
       {/* Top subtle scrim on hover / selection (CSS-driven via .fyr-selecting so 0 sibling re-renders!) */}
