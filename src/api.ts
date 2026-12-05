@@ -16,6 +16,7 @@ import type {
   SharedCollection,
   ShareSummary,
   SubjectCluster,
+  SubjectSuggestion,
 } from '../shared/types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -778,11 +779,31 @@ export const api = {
   getPhotoSubjects: (photoId: string) =>
     request<PhotoSubjectDetection[]>(`/api/photos/${encodeURIComponent(photoId)}/subjects`),
 
-  updateSubject: (id: string, patch: { name?: string; isHidden?: boolean }) =>
+  updateSubject: (id: string, patch: { name?: string; link?: string; isHidden?: boolean }) =>
     request<SubjectCluster>(`/api/subjects/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
+    }),
+
+  suggestSubjectName: (id: string, payload: { name?: string; link?: string; note?: string }) =>
+    request<SubjectSuggestion>(`/api/subjects/${encodeURIComponent(id)}/suggest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  getSubjectSuggestions: () => request<SubjectSuggestion[]>('/api/subjects/suggestions'),
+
+  approveSubjectSuggestion: (id: string) =>
+    request<{ ok: boolean; cluster: SubjectCluster }>(
+      `/api/subjects/suggestions/${encodeURIComponent(id)}/approve`,
+      { method: 'POST' }
+    ),
+
+  rejectSubjectSuggestion: (id: string) =>
+    request<{ ok: boolean }>(`/api/subjects/suggestions/${encodeURIComponent(id)}/reject`, {
+      method: 'POST',
     }),
 
   mergeSubjects: (sourceId: string, targetId: string) =>

@@ -244,9 +244,24 @@ export interface PhotoWithMe {
 export interface SubjectCluster {
   id: string;
   name: string;
+  link: string;
   isHidden: boolean;
   coverCropUrl: string;
   photoCount: number;
+  createdAt: string;
+}
+
+export interface SubjectSuggestion {
+  id: string;
+  clusterId: string;
+  currentName: string;
+  currentLink: string;
+  coverCropUrl: string;
+  photoCount: number;
+  suggestedName: string;
+  suggestedLink: string;
+  note: string;
+  status: 'pending' | 'approved' | 'rejected';
   createdAt: string;
 }
 

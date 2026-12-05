@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowUpRight,
   Camera,
   Check,
   ChevronLeft,
@@ -10,6 +11,7 @@ import {
   EyeOff,
   GitMerge,
   ImagePlus,
+  Link2,
   Loader2,
   PawPrint,
   Pencil,
@@ -21,6 +23,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  UserPlus,
   X,
 } from 'lucide-react';
 import { api } from '../api';
@@ -36,7 +39,27 @@ import type {
   SearchIndexStatus,
   SearchResultItem,
   SubjectCluster,
+  SubjectSuggestion,
 } from '../../shared/types';
+
+function normalizeProfileLink(raw: string): string | null {
+  const s = raw.trim();
+  if (!s) return null;
+  if (/^https?:\/\//i.test(s)) return s;
+  if (s.startsWith('@') && s.length > 1) return `https://t.me/${s.slice(1).replace(/[^a-zA-Z0-9_]/g, '')}`;
+  if (/^t\.me\//i.test(s)) return `https://${s}`;
+  if (/^[a-z0-9.-]+\.[a-z]{2,}/i.test(s)) return `https://${s}`;
+  return null;
+}
+
+function formatLinkLabel(raw: string): string {
+  const s = raw.trim();
+  if (!s) return '';
+  if (s.startsWith('@')) return s;
+  const tgMatch = s.match(/^(?:https?:\/\/)?(?:www\.)?t\.me\/([a-zA-Z0-9_]+)\/?$/i);
+  if (tgMatch) return `@${tgMatch[1]}`;
+  return s.replace(/^https?:\/\/(?:www\.)?/i, '').replace(/\/+$/, '');
+}
 
 // Keep last viewed subject cluster + photos in memory so returning from Lightbox is instant
 const clusterViewCache = new Map<string, { cluster: SubjectCluster; photos: Photo[]; hidePrivate: boolean }>();
@@ -125,6 +148,7 @@ export function SearchView({
         ? {
             id: activeSubjectId,
             name: '',
+            link: '',
             isHidden: false,
             coverCropUrl: '',
             photoCount: 0,
@@ -150,6 +174,7 @@ export function SearchView({
   // Owner cluster editing
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
+  const [linkDraft, setLinkDraft] = useState('');
   const [merging, setMerging] = useState(false);
   const [mergeCandidates, setMergeCandidates] = useState<Array<SubjectCluster & { similarity?: number }>>([]);
   const [detachMode, setDetachMode] = useState(false);
@@ -162,6 +187,14 @@ export function SearchView({
   const [loadingDetections, setLoadingDetections] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
 
+  // Guest name/link suggestions + owner moderation queue
+  const [pendingSuggestions, setPendingSuggestions] = useState<SubjectSuggestion[]>([]);
+  const [suggestModalOpen, setSuggestModalOpen] = useState(false);
+  const [suggestName, setSuggestName] = useState('');
+  const [suggestLink, setSuggestLink] = useState('');
+  const [suggestNote, setSuggestNote] = useState('');
+  const [submittingSuggest, setSubmittingSuggest] = useState(false);
+
   // Owner custom ONNX models modal
   const [modelsModalOpen, setModelsModalOpen] = useState(false);
   const [modelsStatus, setModelsStatus] = useState<CustomModelsStatus | null>(null);
@@ -172,14 +205,16 @@ export function SearchView({
 
   const loadSubjectsAndStatus = useCallback(async () => {
     try {
-      const [st, subs, fac] = await Promise.all([
+      const [st, subs, fac, suggs] = await Promise.all([
         api.getSearchStatus(),
         api.getSubjects({ hidePrivate, includeHidden: isOwner && showHiddenSubjects }),
         api.getSearchFacets(hidePrivate),
+        isOwner ? api.getSubjectSuggestions().catch(() => [] as SubjectSuggestion[]) : Promise.resolve([] as SubjectSuggestion[]),
       ]);
       setStatus(st);
       setSubjects(subs);
       setFacets(fac);
+      setPendingSuggestions(suggs);
       setActiveCluster((prev) => (prev ? subs.find((s) => s.id === prev.id) || prev : null));
     } catch {
       // ignore transient errors
@@ -341,6 +376,7 @@ export function SearchView({
         cached?.cluster || {
           id: activeSubjectId,
           name: '',
+          link: '',
           isHidden: false,
           coverCropUrl: '',
           photoCount: 0,
@@ -443,6 +479,7 @@ export function SearchView({
         void openCluster({
           id: targetId,
           name: '',
+          link: '',
           isHidden: false,
           coverCropUrl: '',
           photoCount: 0,
@@ -478,13 +515,80 @@ export function SearchView({
     if (!activeCluster || busyAction) return;
     setBusyAction(true);
     try {
-      const updated = await api.updateSubject(activeCluster.id, { name: renameDraft.trim() });
+      const updated = await api.updateSubject(activeCluster.id, {
+        name: renameDraft.trim(),
+        link: linkDraft.trim(),
+      });
       setActiveCluster(updated);
       setRenaming(false);
       await loadSubjectsAndStatus();
-      onToast(updated.name ? `Персонаж назван «${updated.name}»` : 'Имя очищено');
+      onToast(updated.name ? `Сохранено: «${updated.name}»` : 'Данные обновлены');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Ошибка сохранения', 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  function openSuggestModal() {
+    if (!activeCluster) return;
+    setSuggestName(activeCluster.name || '');
+    setSuggestLink(activeCluster.link || '');
+    setSuggestNote('');
+    setSuggestModalOpen(true);
+  }
+
+  async function handleSubmitSuggestion(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeCluster || submittingSuggest) return;
+    if (!suggestName.trim() && !suggestLink.trim()) {
+      onToast('Укажите имя или ссылку на профиль', 'error');
+      return;
+    }
+    setSubmittingSuggest(true);
+    try {
+      await api.suggestSubjectName(activeCluster.id, {
+        name: suggestName.trim(),
+        link: suggestLink.trim(),
+        note: suggestNote.trim(),
+      });
+      setSuggestModalOpen(false);
+      onToast('Отправлено на проверку владельцу');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Не удалось отправить заявку', 'error');
+    } finally {
+      setSubmittingSuggest(false);
+    }
+  }
+
+  async function handleApproveSuggestion(sug: SubjectSuggestion) {
+    if (busyAction) return;
+    setBusyAction(true);
+    try {
+      const res = await api.approveSubjectSuggestion(sug.id);
+      clusterViewCache.delete(sug.clusterId);
+      setPendingSuggestions((prev) => prev.filter((s) => s.id !== sug.id));
+      if (activeCluster?.id === sug.clusterId) {
+        setActiveCluster(res.cluster);
+      }
+      await loadSubjectsAndStatus();
+      onToast(res.cluster.name ? `Принято: «${res.cluster.name}»` : 'Заявка принята');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Ошибка подтверждения', 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleRejectSuggestion(sug: SubjectSuggestion) {
+    if (busyAction) return;
+    setBusyAction(true);
+    try {
+      await api.rejectSubjectSuggestion(sug.id);
+      setPendingSuggestions((prev) => prev.filter((s) => s.id !== sug.id));
+      onToast('Заявка отклонена');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Ошибка отклонения', 'error');
     } finally {
       setBusyAction(false);
     }
@@ -1150,125 +1254,195 @@ export function SearchView({
         </div>
       )}
 
-      {/* Active Subject Cluster Header + Owner Controls */}
-      {activeCluster && (
-        <div
-          className="rounded-2xl border p-3.5 flex flex-wrap items-center justify-between gap-3"
-          style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--accent-border)' }}
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={handleResetAll}
-              aria-label="Назад ко всем персонажам"
-              className="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
-              style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
+      {/* Active Subject Cluster Header + Owner Controls / Guest Suggest Button */}
+      {activeCluster && (() => {
+        const profileHref = normalizeProfileLink(activeCluster.link || '');
+        const activeSuggestions = isOwner
+          ? pendingSuggestions.filter((s) => s.clusterId === activeCluster.id)
+          : [];
+        return (
+          <div className="space-y-3">
+            <div
+              className="rounded-2xl border p-3.5 flex flex-wrap items-center justify-between gap-3"
+              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--accent-border)' }}
             >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-
-            {activeCluster.coverCropUrl && (
-              <img
-                src={activeCluster.coverCropUrl}
-                alt={activeCluster.name || 'Персонаж'}
-                className="w-12 h-12 rounded-xl object-cover border shrink-0"
-                style={{ borderColor: 'var(--accent-border)' }}
-              />
-            )}
-
-            {renaming ? (
-              <form onSubmit={(e) => void handleSaveClusterName(e)} className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  autoFocus
-                  value={renameDraft}
-                  onChange={(e) => setRenameDraft(e.target.value)}
-                  placeholder="Имя персонажа или @ник"
-                  className="px-2.5 py-1.5 rounded-xl border text-xs focus:outline-none w-48"
-                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--accent-border)', color: 'var(--text)' }}
-                />
-                <button
-                  type="submit"
-                  disabled={busyAction}
-                  className="w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer"
-                  style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                >
-                  <Check className="w-4 h-4" />
-                </button>
+              <div className="flex items-center gap-3 min-w-0 flex-1">
                 <button
                   type="button"
-                  onClick={() => setRenaming(false)}
-                  className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
-                  style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
+                  onClick={handleResetAll}
+                  aria-label="Назад ко всем персонажам"
+                  className="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
+                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
                 >
-                  <X className="w-4 h-4" />
+                  <ArrowLeft className="w-4 h-4" />
                 </button>
-              </form>
-            ) : (
-              <div className="min-w-0">
-                <div className="text-sm font-semibold truncate" style={{ color: 'var(--text)' }}>
-                  {activeCluster.name || 'Без имени'}
-                </div>
-                <div className="text-xs font-mono" style={{ color: 'var(--muted)' }}>
-                  {results.length} фото
-                </div>
+
+                {activeCluster.coverCropUrl && (
+                  <img
+                    src={activeCluster.coverCropUrl}
+                    alt={activeCluster.name || 'Персонаж'}
+                    className="w-12 h-12 rounded-xl object-cover border shrink-0"
+                    style={{ borderColor: 'var(--accent-border)' }}
+                  />
+                )}
+
+                {renaming ? (
+                  <form onSubmit={(e) => void handleSaveClusterName(e)} className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={renameDraft}
+                      onChange={(e) => setRenameDraft(e.target.value)}
+                      placeholder="Имя персонажа"
+                      className="px-2.5 py-1.5 rounded-xl border text-xs focus:outline-none w-44 sm:w-48"
+                      style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--accent-border)', color: 'var(--text)' }}
+                    />
+                    <input
+                      type="text"
+                      value={linkDraft}
+                      onChange={(e) => setLinkDraft(e.target.value)}
+                      placeholder="Ссылка (@ник или https://...)"
+                      className="px-2.5 py-1.5 rounded-xl border text-xs focus:outline-none w-48 sm:w-56"
+                      style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
+                    />
+                    <button
+                      type="submit"
+                      disabled={busyAction}
+                      aria-label="Сохранить"
+                      className="w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer shrink-0"
+                      style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                    >
+                      <Check className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRenaming(false)}
+                      aria-label="Отмена"
+                      className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer shrink-0"
+                      style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </form>
+                ) : (
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="text-sm font-semibold truncate" style={{ color: 'var(--text)' }}>
+                        {activeCluster.name || 'Без имени'}
+                      </div>
+                      {profileHref ? (
+                        <a
+                          href={profileHref}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-medium transition-colors hover:border-[var(--accent-border)] max-w-[200px]"
+                          style={{
+                            backgroundColor: 'var(--accent-soft)',
+                            borderColor: 'var(--accent-border)',
+                            color: 'var(--accent)',
+                          }}
+                        >
+                          <Link2 className="w-3 h-3 shrink-0" />
+                          <span className="truncate">{formatLinkLabel(activeCluster.link)}</span>
+                          <ArrowUpRight className="w-3 h-3 shrink-0" />
+                        </a>
+                      ) : activeCluster.link ? (
+                        <span
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] max-w-[200px] truncate"
+                          style={{
+                            backgroundColor: 'var(--surface-2)',
+                            borderColor: 'var(--border)',
+                            color: 'var(--text-2)',
+                          }}
+                        >
+                          <Link2 className="w-3 h-3 shrink-0" />
+                          <span className="truncate">{activeCluster.link}</span>
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="text-xs font-mono" style={{ color: 'var(--muted)' }}>
+                      {results.length} фото
+                    </div>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
 
-          {isOwner && !renaming && (
-            <div className="flex items-center gap-1.5 flex-wrap relative">
-              {/* Photos / Frames ("Рамки") Switcher */}
-              <div
-                className="inline-flex p-0.5 rounded-full border text-xs mr-1"
-                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-                role="group"
-                aria-label="Режим просмотра персонажа"
-              >
+              {!isOwner && (
                 <button
                   type="button"
-                  onClick={() => setClusterViewMode('photos')}
-                  className="px-2.5 py-1 rounded-full cursor-pointer transition-colors"
-                  style={
-                    clusterViewMode === 'photos'
-                      ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
-                      : { color: 'var(--text-secondary)' }
-                  }
-                >
-                  Фото
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setClusterViewMode('frames');
-                    setDeleteCropMode(false);
-                    setDetachMode(false);
+                  onClick={openSuggestModal}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border text-xs font-medium cursor-pointer transition-colors hover:border-[var(--accent-border)] shrink-0"
+                  style={{
+                    backgroundColor: !activeCluster.name ? 'var(--accent-soft)' : 'var(--surface-2)',
+                    borderColor: !activeCluster.name ? 'var(--accent-border)' : 'var(--border)',
+                    color: !activeCluster.name ? 'var(--accent)' : 'var(--text)',
                   }}
-                  className="px-2.5 py-1 rounded-full cursor-pointer transition-colors"
-                  style={
-                    clusterViewMode === 'frames'
-                      ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
-                      : { color: 'var(--text-secondary)' }
-                  }
                 >
-                  Рамки
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>
+                    {!activeCluster.name
+                      ? 'Предложить имя'
+                      : !activeCluster.link
+                        ? 'Добавить ссылку'
+                        : 'Предложить правку'}
+                  </span>
                 </button>
-              </div>
+              )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  setRenameDraft(activeCluster.name);
-                  setRenaming(true);
-                  setMerging(false);
-                }}
-                title="Переименовать"
-                aria-label="Переименовать персонажа"
-                className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
-                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
-              >
-                <Pencil className="w-3.5 h-3.5" />
-              </button>
+              {isOwner && !renaming && (
+                <div className="flex items-center gap-1.5 flex-wrap relative">
+                  {/* Photos / Frames ("Рамки") Switcher */}
+                  <div
+                    className="inline-flex p-0.5 rounded-full border text-xs mr-1"
+                    style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+                    role="group"
+                    aria-label="Режим просмотра персонажа"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setClusterViewMode('photos')}
+                      className="px-2.5 py-1 rounded-full cursor-pointer transition-colors"
+                      style={
+                        clusterViewMode === 'photos'
+                          ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
+                          : { color: 'var(--text-secondary)' }
+                      }
+                    >
+                      Фото
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setClusterViewMode('frames');
+                        setDeleteCropMode(false);
+                        setDetachMode(false);
+                      }}
+                      className="px-2.5 py-1 rounded-full cursor-pointer transition-colors"
+                      style={
+                        clusterViewMode === 'frames'
+                          ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
+                          : { color: 'var(--text-secondary)' }
+                      }
+                    >
+                      Рамки
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRenameDraft(activeCluster.name);
+                      setLinkDraft(activeCluster.link || '');
+                      setRenaming(true);
+                      setMerging(false);
+                    }}
+                    title="Изменить имя и ссылку"
+                    aria-label="Переименовать персонажа"
+                    className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
+                    style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
 
               <div className="relative">
                 <button
@@ -1391,25 +1565,109 @@ export function SearchView({
                 {activeCluster.isHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
               </button>
 
-              <button
-                type="button"
-                disabled={busyAction}
-                onClick={() => void handleDeleteCluster(activeCluster)}
-                title="Удалить все рамки этой группы (фото останутся)"
-                aria-label="Удалить все рамки группы"
-                className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
-                style={{
-                  backgroundColor: 'var(--surface-2)',
-                  borderColor: 'var(--border)',
-                  color: 'var(--private-text)',
-                }}
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => void handleDeleteCluster(activeCluster)}
+                    title="Удалить все рамки этой группы (фото останутся)"
+                    aria-label="Удалить все рамки группы"
+                    className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--surface-2)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--private-text)',
+                    }}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      )}
+
+            {/* Pending guest suggestions for this specific person (owner) */}
+            {activeSuggestions.length > 0 && (
+              <div
+                className="rounded-2xl border p-3.5 space-y-2.5"
+                style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--accent-border)' }}
+              >
+                <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--text)' }}>
+                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--accent)' }} />
+                  <span>Предложения от гостей</span>
+                  <span
+                    className="px-2 py-0.5 rounded-full text-[11px] font-mono"
+                    style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                  >
+                    {activeSuggestions.length}
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {activeSuggestions.map((sug) => {
+                    const href = normalizeProfileLink(sug.suggestedLink);
+                    return (
+                      <div
+                        key={sug.id}
+                        className="rounded-xl border p-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs"
+                        style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {sug.suggestedName && (
+                              <span className="font-semibold" style={{ color: 'var(--text)' }}>
+                                {sug.suggestedName}
+                              </span>
+                            )}
+                            {href ? (
+                              <a
+                                href={href}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-0.5 hover:underline"
+                                style={{ color: 'var(--accent)' }}
+                              >
+                                <span>{formatLinkLabel(sug.suggestedLink)}</span>
+                                <ArrowUpRight className="w-3 h-3" />
+                              </a>
+                            ) : sug.suggestedLink ? (
+                              <span style={{ color: 'var(--text-2)' }}>{sug.suggestedLink}</span>
+                            ) : null}
+                          </div>
+                          {sug.note && (
+                            <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                              {sug.note}
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busyAction}
+                            onClick={() => void handleApproveSuggestion(sug)}
+                            className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold cursor-pointer"
+                            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Принять</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyAction}
+                            onClick={() => void handleRejectSuggestion(sug)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs cursor-pointer"
+                            style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>Отклонить</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Default Search Home: Full "люди" Grid & "места" Strip */}
       {showSubjectsHome && (() => {
@@ -1511,6 +1769,123 @@ export function SearchView({
 
         return (
           <div className="space-y-8">
+            {/* Owner Moderation Queue: Pending Guest Name & Link Suggestions */}
+            {isOwner && pendingSuggestions.length > 0 && (
+              <section
+                className="rounded-2xl border p-4 space-y-3"
+                style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--accent-border)' }}
+              >
+                <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--text)' }}>
+                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--accent)' }} />
+                  <span>Заявки на имена и ссылки</span>
+                  <span
+                    className="px-2 py-0.5 rounded-full text-[11px] font-mono"
+                    style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                  >
+                    {pendingSuggestions.length}
+                  </span>
+                </div>
+
+                <div className="space-y-2">
+                  {pendingSuggestions.map((sug) => {
+                    const href = normalizeProfileLink(sug.suggestedLink);
+                    return (
+                      <div
+                        key={sug.id}
+                        className="rounded-xl border p-2.5 flex flex-wrap items-center justify-between gap-3"
+                        style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+                      >
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          {sug.coverCropUrl && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const found = subjects.find((s) => s.id === sug.clusterId);
+                                void openCluster(
+                                  found || {
+                                    id: sug.clusterId,
+                                    name: sug.currentName,
+                                    link: sug.currentLink,
+                                    isHidden: false,
+                                    coverCropUrl: sug.coverCropUrl,
+                                    photoCount: sug.photoCount,
+                                    createdAt: '',
+                                  }
+                                );
+                              }}
+                              title="Открыть персонажа"
+                              className="w-11 h-11 rounded-xl overflow-hidden border shrink-0 cursor-pointer"
+                              style={{ borderColor: 'var(--border)' }}
+                            >
+                              <img src={sug.coverCropUrl} alt="" className="w-full h-full object-cover block" />
+                            </button>
+                          )}
+                          <div className="min-w-0 space-y-0.5 text-xs">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span style={{ color: 'var(--muted)' }}>
+                                {sug.currentName || 'без имени'}
+                              </span>
+                              <span style={{ color: 'var(--muted)' }}>→</span>
+                              {sug.suggestedName && (
+                                <span className="font-semibold" style={{ color: 'var(--text)' }}>
+                                  {sug.suggestedName}
+                                </span>
+                              )}
+                              {href ? (
+                                <a
+                                  href={href}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[11px] hover:underline"
+                                  style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                                >
+                                  <Link2 className="w-3 h-3" />
+                                  <span>{formatLinkLabel(sug.suggestedLink)}</span>
+                                  <ArrowUpRight className="w-3 h-3" />
+                                </a>
+                              ) : sug.suggestedLink ? (
+                                <span className="text-[11px]" style={{ color: 'var(--text-2)' }}>
+                                  {sug.suggestedLink}
+                                </span>
+                              ) : null}
+                            </div>
+                            {sug.note && (
+                              <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                                {sug.note}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busyAction}
+                            onClick={() => void handleApproveSuggestion(sug)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+                            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Принять</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyAction}
+                            onClick={() => void handleRejectSuggestion(sug)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs cursor-pointer"
+                            style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>Отклонить</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
             {/* Section 1: люди */}
             <section className="space-y-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -1874,6 +2249,123 @@ export function SearchView({
             />
           )}
         </>
+      )}
+
+      {/* Guest Modal: Suggest Name & Profile Link for a Person */}
+      {suggestModalOpen && activeCluster && !isOwner && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Предложить имя персонажа"
+          onClick={() => !submittingSuggest && setSuggestModalOpen(false)}
+        >
+          <form
+            onSubmit={(e) => void handleSubmitSuggestion(e)}
+            onClick={(e) => e.stopPropagation()}
+            className="animate-fade-in w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border p-5 space-y-4 shadow-2xl pb-safe"
+            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {activeCluster.coverCropUrl && (
+                  <img
+                    src={activeCluster.coverCropUrl}
+                    alt=""
+                    className="w-9 h-9 rounded-xl object-cover border shrink-0"
+                    style={{ borderColor: 'var(--border)' }}
+                  />
+                )}
+                <div className="min-w-0">
+                  <h2 className="text-sm font-semibold truncate" style={{ color: 'var(--text)' }}>
+                    Предложить имя и ссылку
+                  </h2>
+                  <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                    Появится на сайте после проверки владельцем
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={submittingSuggest}
+                onClick={() => setSuggestModalOpen(false)}
+                aria-label="Закрыть"
+                className="w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer shrink-0"
+                style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <label className="block space-y-1">
+                <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  Имя персонажа / ник
+                </span>
+                <input
+                  type="text"
+                  autoFocus
+                  disabled={submittingSuggest}
+                  value={suggestName}
+                  onChange={(e) => setSuggestName(e.target.value)}
+                  placeholder="Например: Фыр Фыр"
+                  className="w-full px-3 py-2 rounded-xl border text-xs focus:outline-none"
+                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  Ссылка на профиль
+                </span>
+                <input
+                  type="text"
+                  disabled={submittingSuggest}
+                  value={suggestLink}
+                  onChange={(e) => setSuggestLink(e.target.value)}
+                  placeholder="@username, t.me/... или https://..."
+                  className="w-full px-3 py-2 rounded-xl border text-xs focus:outline-none"
+                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  Комментарий (необязательно)
+                </span>
+                <input
+                  type="text"
+                  disabled={submittingSuggest}
+                  value={suggestNote}
+                  onChange={(e) => setSuggestNote(e.target.value)}
+                  placeholder="Если нужно что-то уточнить"
+                  className="w-full px-3 py-2 rounded-xl border text-xs focus:outline-none"
+                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={submittingSuggest}
+                onClick={() => setSuggestModalOpen(false)}
+                className="px-4 py-2 rounded-xl text-xs cursor-pointer"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                Отмена
+              </button>
+              <button
+                type="submit"
+                disabled={submittingSuggest || (!suggestName.trim() && !suggestLink.trim())}
+                className="px-4 py-2 rounded-full text-xs font-medium cursor-pointer disabled:opacity-45"
+                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+              >
+                {submittingSuggest ? 'Отправляю...' : 'Отправить на проверку'}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
 
       {/* Owner Modal: Custom ONNX Models (YOLO11 / Re-ID) */}

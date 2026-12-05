@@ -16,6 +16,7 @@ import type {
   SharedCollection,
   ShareSummary,
   SubjectCluster,
+  SubjectSuggestion,
 } from '../shared/types.js';
 
 export const db = new DatabaseSync(config.dbPath);
@@ -214,6 +215,29 @@ ensureEventCol('album_id', 'TEXT REFERENCES albums(id) ON DELETE SET NULL');
 ensureEventCol('cover_url', 'TEXT');
 ensureEventCol('lat', 'REAL');
 ensureEventCol('lng', 'REAL');
+
+// Schema migrations for subject_clusters (profile link) & guest name/link suggestions
+const subjectClusterCols = new Set(
+  (db.prepare('PRAGMA table_info(subject_clusters)').all() as unknown as Array<{ name: string }>).map((c) => c.name)
+);
+if (!subjectClusterCols.has('link')) {
+  db.exec("ALTER TABLE subject_clusters ADD COLUMN link TEXT NOT NULL DEFAULT ''");
+}
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS subject_suggestions (
+    id TEXT PRIMARY KEY,
+    cluster_id TEXT NOT NULL REFERENCES subject_clusters(id) ON DELETE CASCADE,
+    suggested_name TEXT NOT NULL DEFAULT '',
+    suggested_link TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_subject_suggestions_status ON subject_suggestions(status, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_subject_suggestions_cluster ON subject_suggestions(cluster_id, status);
+`);
 
 export const DEFAULT_FURSUITER: AboutProfile['fursuiter'] = {
   characterName: 'Фыр Фыр',
@@ -2571,6 +2595,7 @@ export function listSubjectClusters(options: {
       SELECT
         c.id,
         c.name,
+        c.link,
         c.is_hidden,
         c.cover_detection_id,
         c.created_at,
@@ -2587,6 +2612,7 @@ export function listSubjectClusters(options: {
     .all() as unknown as Array<{
     id: string;
     name: string;
+    link: string;
     is_hidden: number;
     cover_detection_id: string | null;
     created_at: string;
@@ -2628,6 +2654,7 @@ export function listSubjectClusters(options: {
     result.push({
       id: r.id,
       name: r.name,
+      link: r.link || '',
       isHidden: Boolean(r.is_hidden),
       coverCropUrl: `/api/media/crops/${coverId}`,
       photoCount: r.photo_count,
@@ -2776,7 +2803,7 @@ export function getDetectionForAccess(
 
 export function updateSubjectCluster(
   id: string,
-  patch: { name?: string; isHidden?: boolean }
+  patch: { name?: string; link?: string; isHidden?: boolean }
 ): SubjectCluster | null {
   const existing = db.prepare('SELECT id FROM subject_clusters WHERE id = ?').get(id);
   if (!existing) return null;
@@ -2786,6 +2813,10 @@ export function updateSubjectCluster(
   if (patch.name !== undefined) {
     updates.push('name = ?');
     params.push(patch.name.trim().slice(0, 80));
+  }
+  if (patch.link !== undefined) {
+    updates.push('link = ?');
+    params.push(patch.link.trim().slice(0, 240));
   }
   if (patch.isHidden !== undefined) {
     updates.push('is_hidden = ?');
@@ -2801,11 +2832,11 @@ export function updateSubjectCluster(
 
 export function mergeSubjectClusters(sourceId: string, targetId: string): string | null {
   if (!sourceId || !targetId || sourceId === targetId) return null;
-  const src = db.prepare('SELECT id, name FROM subject_clusters WHERE id = ?').get(sourceId) as
-    | { id: string; name: string }
+  const src = db.prepare('SELECT id, name, link FROM subject_clusters WHERE id = ?').get(sourceId) as
+    | { id: string; name: string; link: string }
     | undefined;
-  const dst = db.prepare('SELECT id, name FROM subject_clusters WHERE id = ?').get(targetId) as
-    | { id: string; name: string }
+  const dst = db.prepare('SELECT id, name, link FROM subject_clusters WHERE id = ?').get(targetId) as
+    | { id: string; name: string; link: string }
     | undefined;
   if (!src || !dst) return null;
 
@@ -2828,12 +2859,161 @@ export function mergeSubjectClusters(sourceId: string, targetId: string): string
   }
 
   db.prepare('UPDATE subject_detections SET cluster_id = ? WHERE cluster_id = ?').run(keep.id, drop.id);
+  db.prepare('UPDATE subject_suggestions SET cluster_id = ? WHERE cluster_id = ?').run(keep.id, drop.id);
   if (!keep.name && drop.name) {
     db.prepare('UPDATE subject_clusters SET name = ? WHERE id = ?').run(drop.name, keep.id);
+  }
+  if (!keep.link && drop.link) {
+    db.prepare('UPDATE subject_clusters SET link = ? WHERE id = ?').run(drop.link, keep.id);
   }
   db.prepare('DELETE FROM subject_clusters WHERE id = ?').run(drop.id);
   recomputeClusterCentroid(keep.id);
   return keep.id;
+}
+
+// ---- Guest Name & Link Suggestions for Subject Clusters (Moderation Queue) ----
+export function createSubjectSuggestion(data: {
+  clusterId: string;
+  suggestedName?: string;
+  suggestedLink?: string;
+  note?: string;
+}): SubjectSuggestion | null {
+  const cluster = db
+    .prepare('SELECT id, name, link, is_hidden FROM subject_clusters WHERE id = ?')
+    .get(data.clusterId) as { id: string; name: string; link: string; is_hidden: number } | undefined;
+  if (!cluster || cluster.is_hidden) return null;
+
+  const suggestedName = (data.suggestedName || '').trim().slice(0, 80);
+  const suggestedLink = (data.suggestedLink || '').trim().slice(0, 240);
+  const note = (data.note || '').trim().slice(0, 300);
+  if (!suggestedName && !suggestedLink) return null;
+
+  const id = `sn_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO subject_suggestions (id, cluster_id, suggested_name, suggested_link, note, status, created_at)
+    VALUES (?, ?, ?, ?, ?, 'pending', ?)
+  `).run(id, cluster.id, suggestedName, suggestedLink, note, now);
+
+  const details = getSubjectSuggestionDetails(id);
+  return details ? details.suggestion : null;
+}
+
+export function getSubjectSuggestionDetails(
+  id: string
+): { suggestion: SubjectSuggestion; coverCropFilename: string | null } | null {
+  const row = db
+    .prepare(`
+      SELECT
+        s.id,
+        s.cluster_id,
+        s.suggested_name,
+        s.suggested_link,
+        s.note,
+        s.status,
+        s.created_at,
+        c.name AS current_name,
+        c.link AS current_link,
+        c.cover_detection_id
+      FROM subject_suggestions s
+      INNER JOIN subject_clusters c ON c.id = s.cluster_id
+      WHERE s.id = ?
+    `)
+    .get(id) as
+    | {
+        id: string;
+        cluster_id: string;
+        suggested_name: string;
+        suggested_link: string;
+        note: string;
+        status: 'pending' | 'approved' | 'rejected';
+        created_at: string;
+        current_name: string;
+        current_link: string;
+        cover_detection_id: string | null;
+      }
+    | undefined;
+  if (!row) return null;
+
+  let det: { id: string; crop_filename: string } | undefined;
+  if (row.cover_detection_id) {
+    det = db
+      .prepare('SELECT id, crop_filename FROM subject_detections WHERE id = ?')
+      .get(row.cover_detection_id) as { id: string; crop_filename: string } | undefined;
+  }
+  if (!det) {
+    det = db
+      .prepare('SELECT id, crop_filename FROM subject_detections WHERE cluster_id = ? LIMIT 1')
+      .get(row.cluster_id) as { id: string; crop_filename: string } | undefined;
+  }
+  const cntRow = db
+    .prepare('SELECT COUNT(DISTINCT photo_id) AS cnt FROM subject_detections WHERE cluster_id = ?')
+    .get(row.cluster_id) as { cnt: number };
+
+  return {
+    suggestion: {
+      id: row.id,
+      clusterId: row.cluster_id,
+      currentName: row.current_name || '',
+      currentLink: row.current_link || '',
+      coverCropUrl: det ? `/api/media/crops/${det.id}` : '',
+      photoCount: cntRow.cnt || 0,
+      suggestedName: row.suggested_name || '',
+      suggestedLink: row.suggested_link || '',
+      note: row.note || '',
+      status: row.status,
+      createdAt: row.created_at,
+    },
+    coverCropFilename: det?.crop_filename || null,
+  };
+}
+
+export function listPendingSubjectSuggestions(): SubjectSuggestion[] {
+  const rows = db
+    .prepare(`
+      SELECT id
+      FROM subject_suggestions
+      WHERE status = 'pending'
+      ORDER BY created_at DESC
+    `)
+    .all() as unknown as Array<{ id: string }>;
+
+  const out: SubjectSuggestion[] = [];
+  for (const r of rows) {
+    const details = getSubjectSuggestionDetails(r.id);
+    if (details && details.suggestion.photoCount > 0) {
+      out.push(details.suggestion);
+    }
+  }
+  return out;
+}
+
+export function approveSubjectSuggestion(
+  id: string
+): { suggestion: SubjectSuggestion; cluster: SubjectCluster } | null {
+  const details = getSubjectSuggestionDetails(id);
+  if (!details || details.suggestion.status !== 'pending') return null;
+
+  const { suggestion } = details;
+  const patch: { name?: string; link?: string } = {};
+  if (suggestion.suggestedName) patch.name = suggestion.suggestedName;
+  if (suggestion.suggestedLink) patch.link = suggestion.suggestedLink;
+
+  const updatedCluster = updateSubjectCluster(suggestion.clusterId, patch);
+  if (!updatedCluster) return null;
+
+  db.prepare("UPDATE subject_suggestions SET status = 'approved' WHERE id = ?").run(id);
+  return {
+    suggestion: { ...suggestion, status: 'approved' },
+    cluster: updatedCluster,
+  };
+}
+
+export function rejectSubjectSuggestion(id: string): boolean {
+  const res = db
+    .prepare("UPDATE subject_suggestions SET status = 'rejected' WHERE id = ? AND status = 'pending'")
+    .run(id);
+  return Number(res.changes) > 0;
 }
 
 export function detachPhotoFromSubjectCluster(clusterId: string, photoId: string): boolean {

@@ -16,6 +16,7 @@ import {
   requireOwner,
 } from './auth.js';
 import {
+  approveSubjectSuggestion,
   approveWithMeBatch,
   approveWithMePhoto,
   cleanupEmptyClusters,
@@ -23,6 +24,7 @@ import {
   createCollectionShare,
   createEvent,
   createShareLink,
+  createSubjectSuggestion,
   deleteAlbum,
   deleteEvent,
   deletePhotoDetectionsInCluster,
@@ -56,11 +58,13 @@ import {
   listPhotoDetections,
   listPhotos,
   listPhotosByCluster,
+  listPendingSubjectSuggestions,
   listShares,
   listSimilarSubjectClusters,
   listSubjectClusters,
   listWithMePhotos,
   mergeSubjectClusters,
+  rejectSubjectSuggestion,
   rejectWithMeBatchRows,
   repairInfoZipEncodedTitles,
   restoreAllTrashedPhotos,
@@ -97,6 +101,7 @@ import {
 } from './media.js';
 import {
   sendLoginApprovalRequest,
+  sendSubjectSuggestionNotification,
   sendWithMeSubmissionNotification,
   startTelegramBot,
   stopTelegramBot,
@@ -1516,6 +1521,67 @@ app.get('/api/subjects', (req, res) => {
   res.json(listSubjectClusters({ isOwner: req.isOwner, hidePrivate, includeHidden }));
 });
 
+const suggestionRateMap = new Map<string, { count: number; resetAt: number }>();
+function checkSuggestionRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const cur = suggestionRateMap.get(ip);
+  if (!cur || now > cur.resetAt) {
+    suggestionRateMap.set(ip, { count: 1, resetAt: now + 5 * 60 * 1000 });
+    return true;
+  }
+  if (cur.count >= 15) return false;
+  cur.count += 1;
+  return true;
+}
+
+app.get('/api/subjects/suggestions', requireOwner, (_req, res) => {
+  res.json(listPendingSubjectSuggestions());
+});
+
+app.post('/api/subjects/suggestions/:id/approve', requireOwner, (req, res) => {
+  const approved = approveSubjectSuggestion(String(req.params.id || ''));
+  if (!approved) {
+    res.status(404).json({ error: 'Заявка не найдена или уже обработана' });
+    return;
+  }
+  res.json({ ok: true, cluster: approved.cluster });
+});
+
+app.post('/api/subjects/suggestions/:id/reject', requireOwner, (req, res) => {
+  if (!rejectSubjectSuggestion(String(req.params.id || ''))) {
+    res.status(404).json({ error: 'Заявка не найдена или уже обработана' });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+app.post('/api/subjects/:id/suggest', async (req, res) => {
+  if (!req.isOwner && !checkSuggestionRateLimit(req.ip || 'local')) {
+    res.status(429).json({ error: 'Слишком много отправок, попробуйте чуть позже' });
+    return;
+  }
+  const clusterId = String(req.params.id || '');
+  const suggestedName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+  const suggestedLink = typeof req.body?.link === 'string' ? req.body.link.trim() : '';
+  const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+  if (!suggestedName && !suggestedLink) {
+    res.status(400).json({ error: 'Укажите имя или ссылку на профиль' });
+    return;
+  }
+  const created = createSubjectSuggestion({
+    clusterId,
+    suggestedName,
+    suggestedLink,
+    note,
+  });
+  if (!created) {
+    res.status(404).json({ error: 'Персонаж не найден' });
+    return;
+  }
+  void sendSubjectSuggestionNotification(created.id).catch(() => undefined);
+  res.status(201).json(created);
+});
+
 app.get('/api/subjects/:id/photos', (req, res) => {
   const hidePrivate = req.query.hidePrivate === '1' || req.query.hidePrivate === 'true';
   res.json(listPhotosByCluster(String(req.params.id), { isOwner: req.isOwner, hidePrivate }));
@@ -1533,6 +1599,7 @@ app.get('/api/photos/:id/subjects', (req, res) => {
 app.patch('/api/subjects/:id', requireOwner, (req, res) => {
   const updated = updateSubjectCluster(String(req.params.id), {
     name: typeof req.body?.name === 'string' ? req.body.name : undefined,
+    link: typeof req.body?.link === 'string' ? req.body.link : undefined,
     isHidden: typeof req.body?.isHidden === 'boolean' ? req.body.isHidden : undefined,
   });
   if (!updated) {

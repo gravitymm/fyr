@@ -10,6 +10,7 @@ import {
 } from './auth.js';
 import {
   approveAllPendingWithMe,
+  approveSubjectSuggestion,
   approveWithMeBatch,
   approveWithMePhoto,
   createAlbum,
@@ -23,6 +24,7 @@ import {
   getEventById,
   getPhotoById,
   getPhotoCropFilenames,
+  getSubjectSuggestionDetails,
   getWithMeBatchRows,
   getWithMeRowForAccess,
   listAlbums,
@@ -30,6 +32,7 @@ import {
   listPendingWithMeRows,
   listRecentWithMePhotographers,
   rejectAllPendingWithMeRows,
+  rejectSubjectSuggestion,
   rejectWithMeBatchRows,
   revokeAlbumShareToken,
   updateAlbum,
@@ -770,6 +773,58 @@ async function showWithMeReviewCard(
   }
 
   await sendOrEditText(chatId, caption, keyboard, editMessage);
+}
+
+export async function sendSubjectSuggestionNotification(suggestionId: string): Promise<boolean> {
+  if (!config.telegramConfigured) return false;
+  const details = getSubjectSuggestionDetails(suggestionId);
+  if (!details || details.suggestion.status !== 'pending') return false;
+
+  const { suggestion, coverCropFilename } = details;
+  const lines = [
+    'Предложено имя для персонажа',
+    suggestion.currentName ? `Сейчас: ${suggestion.currentName}` : 'Сейчас: без имени',
+    suggestion.suggestedName ? `Имя: ${suggestion.suggestedName}` : '',
+    suggestion.suggestedLink ? `Ссылка: ${suggestion.suggestedLink}` : '',
+    suggestion.note ? `Комментарий: ${truncateText(suggestion.note, 260)}` : '',
+    `Фото в группе: ${suggestion.photoCount}`,
+  ].filter(Boolean);
+
+  const summaryText = lines.join('\n');
+  const isLocal = isLocalhostUrl(config.publicUrl);
+  const personUrl = `${config.publicUrl}/search/person/${encodeURIComponent(suggestion.clusterId)}`;
+
+  const kb: InlineButton[][] = [
+    [
+      { text: 'Принять', callback_data: `sn_ok:${suggestion.id}` },
+      { text: 'Отклонить', callback_data: `sn_no:${suggestion.id}` },
+    ],
+  ];
+  if (!isLocal) {
+    kb.push([{ text: 'Открыть на сайте', url: personUrl }]);
+  }
+
+  if (coverCropFilename) {
+    const cropPath = path.join(config.cropsDir, coverCropFilename);
+    const jpgBuf = await renderJpegPreview(cropPath, cropPath, 800);
+    if (jpgBuf) {
+      const form = new FormData();
+      form.append('chat_id', config.telegramOwnerId);
+      form.append('caption', summaryText.slice(0, 1000));
+      form.append('reply_markup', JSON.stringify({ inline_keyboard: kb }));
+      form.append('photo', new Blob([new Uint8Array(jpgBuf)], { type: 'image/jpeg' }), 'crop.jpg');
+      const res = await tgFormApi('sendPhoto', form);
+      if (res) return true;
+    }
+  }
+
+  const fallback = await tgApi('sendMessage', {
+    chat_id: config.telegramOwnerId,
+    text: `${summaryText}${isLocal ? `\n\nОткрыть на сайте: ${personUrl}` : ''}`,
+    disable_web_page_preview: true,
+    reply_markup: { inline_keyboard: kb },
+  });
+  return Boolean(fallback);
 }
 
 export async function sendWithMeSubmissionNotification(batchId: string): Promise<boolean> {
@@ -1985,6 +2040,47 @@ async function handleCallbackQuery(cq: NonNullable<TelegramUpdate['callback_quer
         message_id: cq.message.message_id,
         text: `Запрос на вход в «фыр» — ${statusText.toLowerCase()}.`,
       });
+    }
+    return;
+  }
+
+  // 1b. Subject name/link suggestion approval / rejection
+  if ((action === 'sn_ok' || action === 'sn_no') && parts[1]) {
+    const sid = parts[1];
+    let resultText = 'Заявка уже обработана или не найдена';
+    if (action === 'sn_ok') {
+      const approved = approveSubjectSuggestion(sid);
+      if (approved) {
+        const applied = [
+          approved.cluster.name || 'без имени',
+          approved.cluster.link || '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        resultText = `Принято: ${applied}`;
+      }
+    } else {
+      const rejected = rejectSubjectSuggestion(sid);
+      if (rejected) resultText = 'Отклонено';
+    }
+    await answerCb(cq.id, resultText);
+    if (cq.message) {
+      if (isMedia) {
+        await tgApi('editMessageCaption', {
+          chat_id: chatId,
+          message_id: cq.message.message_id,
+          caption: `${cq.message.caption || 'Предложение имени'}\n\nСтатус: ${resultText}`,
+          reply_markup: { inline_keyboard: [] },
+        });
+      } else {
+        await tgApi('editMessageText', {
+          chat_id: chatId,
+          message_id: cq.message.message_id,
+          text: `${cq.message.text || 'Предложение имени'}\n\nСтатус: ${resultText}`,
+          disable_web_page_preview: true,
+          reply_markup: { inline_keyboard: [] },
+        });
+      }
     }
     return;
   }
