@@ -323,11 +323,27 @@ export function TimelineScrubber({
           }}
         />
 
-        {/* Hover / Drag floating date pill + horizontal accent hairline */}
+        {/* Subtle hover preview tick (only when hovering at a different spot, never duplicates the active line) */}
+        {hoverRatio !== null && !draggingDesktop && Math.abs(hoverRatio - progress) > 0.012 && (
+          <div
+            className="pointer-events-none absolute right-0 -translate-y-1/2 rounded-l-full"
+            style={{
+              top: `calc(2px + ${hoverRatio} * (100% - 4px))`,
+              width: '24px',
+              height: '2px',
+              backgroundColor: 'var(--text)',
+              opacity: 0.45,
+            }}
+          />
+        )}
+
+        {/* Hover / Drag floating date pill cleanly aligned with the single line */}
         {desktopPointerRatio !== null && desktopTooltip && (
           <div
-            className="pointer-events-none absolute right-0 -translate-y-1/2 flex items-center"
-            style={{ top: `calc(14px + ${desktopPointerRatio} * (100% - 28px))` }}
+            className="pointer-events-none absolute right-[30px] -translate-y-1/2"
+            style={{
+              top: `clamp(20px, calc(2px + ${desktopPointerRatio} * (100% - 4px)), calc(100% - 20px))`,
+            }}
           >
             <div
               className="px-3 py-1.5 rounded-full border shadow-xl backdrop-blur-xl whitespace-nowrap flex items-center gap-2"
@@ -344,13 +360,6 @@ export function TimelineScrubber({
                 </span>
               )}
             </div>
-            <span
-              className="h-[2px] shrink-0"
-              style={{
-                width: desktopEngaged ? '28px' : '22px',
-                backgroundColor: 'var(--accent)',
-              }}
-            />
           </div>
         )}
       </div>
