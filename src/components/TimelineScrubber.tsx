@@ -92,32 +92,46 @@ export function TimelineScrubber({
     [stops, totalGridHeight, isDateGrouped, totalPhotos]
   );
 
-  // Build deduplicated year labels & month dots positioned proportionally along 0..1
+  // Build year markers at the BOTTOM of each year's photo span (photos for the year first, then the year label — earliest year sits at the very bottom!)
   const railMarkers = useMemo(() => {
     if (!isDateGrouped || stops.length === 0 || totalGridHeight <= 0) {
       return { years: [] as Array<{ year: string; ratio: number }>, months: [] as Array<{ key: string; ratio: number }> };
     }
-    const years: Array<{ year: string; ratio: number }> = [];
+    const yearEndMap = new Map<string, number>();
+    const yearOrder: string[] = [];
     const months: Array<{ key: string; ratio: number }> = [];
-    const seenYears = new Set<string>();
     const seenMonths = new Set<string>();
 
     for (const s of stops) {
-      const ratio = Math.max(0, Math.min(1, s.topOffset / Math.max(1, totalGridHeight)));
-      if (s.year && !seenYears.has(s.year)) {
-        // Avoid overlapping year labels vertically (< 4.5% apart)
-        const prev = years[years.length - 1];
-        if (!prev || ratio - prev.ratio >= 0.045) {
-          seenYears.add(s.year);
-          years.push({ year: s.year, ratio });
-        }
+      const startRatio = Math.max(0, Math.min(1, s.topOffset / Math.max(1, totalGridHeight)));
+      const endRatio = Math.max(0, Math.min(1, (s.topOffset + s.height) / Math.max(1, totalGridHeight)));
+      if (s.year) {
+        if (!yearEndMap.has(s.year)) yearOrder.push(s.year);
+        yearEndMap.set(s.year, Math.max(yearEndMap.get(s.year) ?? 0, endRatio));
       }
       if (s.monthKey && !seenMonths.has(s.monthKey)) {
         const prevM = months[months.length - 1];
-        if (!prevM || ratio - prevM.ratio >= 0.018) {
+        if (!prevM || startRatio - prevM.ratio >= 0.018) {
           seenMonths.add(s.monthKey);
-          months.push({ key: s.monthKey, ratio });
+          months.push({ key: s.monthKey, ratio: startRatio });
         }
+      }
+    }
+
+    // Deduplicate overlapping year labels while always preserving the earliest year at the very bottom
+    const rawYears = yearOrder.map((year) => ({ year, ratio: yearEndMap.get(year) ?? 1 }));
+    const years: Array<{ year: string; ratio: number }> = [];
+    for (let i = 0; i < rawYears.length; i += 1) {
+      const item = rawYears[i];
+      const isLast = i === rawYears.length - 1;
+      const prev = years[years.length - 1];
+      if (!prev) {
+        years.push(item);
+      } else if (item.ratio - prev.ratio >= 0.045) {
+        years.push(item);
+      } else if (isLast) {
+        // Keep the earliest year anchored at the very bottom
+        years[years.length - 1] = item;
       }
     }
     return { years, months };
