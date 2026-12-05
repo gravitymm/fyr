@@ -3,6 +3,7 @@ import {
   Camera,
   Eye,
   EyeOff,
+  Keyboard,
   LogOut,
   Moon,
   Plus,
@@ -31,6 +32,7 @@ interface HeaderProps {
   onToggleTheme: () => void;
   showExifOverlay: boolean;
   onToggleExifOverlay: () => void;
+  onOpenShortcuts?: () => void;
 }
 
 const ABOUT_SUB_ITEMS: Array<{ id: AboutSubTab; label: string; path: string }> = [
@@ -58,6 +60,7 @@ export function Header({
   onToggleTheme,
   showExifOverlay,
   onToggleExifOverlay,
+  onOpenShortcuts,
 }: HeaderProps) {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const accountRef = useRef<HTMLDivElement>(null);
@@ -259,6 +262,23 @@ export function Header({
           >
             <Camera className="w-4 h-4" />
           </button>
+
+          {onOpenShortcuts && (
+            <button
+              type="button"
+              onClick={onOpenShortcuts}
+              title="Управление с клавиатуры (?)"
+              aria-label="Управление с клавиатуры"
+              className="hidden sm:flex w-8 h-8 rounded-full border items-center justify-center transition-colors cursor-pointer hover:bg-[var(--surface-hover)]"
+              style={{
+                backgroundColor: 'var(--surface)',
+                borderColor: 'var(--border)',
+                color: 'var(--text-2)',
+              }}
+            >
+              <Keyboard className="w-4 h-4" />
+            </button>
+          )}
 
           {/* Owner Account Chip (includes mobile quick toggles for Hide Private & EXIF!) */}
           {isOwner && (

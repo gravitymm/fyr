@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import { ArrowUpRight, ChevronLeft, ChevronRight, Loader2, Lock, MapPin, X } from 'lucide-react';
+import { hasOpenModalDialog, isEditableTarget } from '../utils/keyboard';
 import type { Photo } from '../../shared/types';
 
 interface MapViewProps {
@@ -144,6 +145,53 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
       activeThumbRef.current.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
     }
   }, [selectedPhoto?.id]);
+
+  // Keyboard navigation on Map: Left/Right browse cluster photos, Enter opens Lightbox, +/- zooms map, Esc dismisses card
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (isEditableTarget(e.target) || hasOpenModalDialog()) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') {
+        e.preventDefault();
+        mapRef.current?.zoomIn();
+        return;
+      }
+      if (e.key === '-' || e.code === 'NumpadSubtract') {
+        e.preventDefault();
+        mapRef.current?.zoomOut();
+        return;
+      }
+      if (e.key === 'Escape' && selectedPhoto) {
+        e.preventDefault();
+        setCardDismissed(true);
+        return;
+      }
+      if (e.key === 'Enter' && selectedPhoto) {
+        e.preventDefault();
+        onOpenPhoto(selectedPhoto);
+        return;
+      }
+      if (e.key === 'ArrowLeft' || e.code === 'KeyA' || e.key === 'ArrowRight' || e.code === 'KeyD') {
+        const list = selectedClusterPhotos.length > 1 ? selectedClusterPhotos : mappedPhotos;
+        if (list.length <= 1) return;
+        e.preventDefault();
+        const curIdx = selectedPhoto ? list.findIndex((p) => p.id === selectedPhoto.id) : -1;
+        const delta = e.key === 'ArrowLeft' || e.code === 'KeyA' ? -1 : 1;
+        const nextIdx = curIdx < 0 ? 0 : (curIdx + delta + list.length) % list.length;
+        const nextPhoto = list[nextIdx];
+        if (nextPhoto) {
+          setCardDismissed(false);
+          setSelectedId(nextPhoto.id);
+          if (selectedClusterPhotos.length <= 1 && nextPhoto.lat !== null && nextPhoto.lng !== null) {
+            mapRef.current?.panTo([nextPhoto.lat, nextPhoto.lng], { animate: true });
+          }
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedPhoto, selectedClusterPhotos, mappedPhotos, onOpenPhoto]);
 
   // Prevent scroll/click on floating card from zooming or panning the Leaflet map underneath
   useEffect(() => {

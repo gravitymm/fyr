@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { useConfirm } from './ConfirmDialog';
+import { hasOpenModalDialog, isEditableTarget } from '../utils/keyboard';
 import type { Album, EventItem, EventRole } from '../../shared/types';
 
 export interface EventSavePayload {
@@ -464,6 +465,20 @@ export function EventsView({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [modalOpen, saving]);
+
+  useEffect(() => {
+    if (modalOpen) return;
+    function onKey(e: KeyboardEvent) {
+      if (isEditableTarget(e.target) || hasOpenModalDialog()) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.code === 'KeyM') {
+        e.preventDefault();
+        setViewMode((v) => (v === 'list' ? 'map' : 'list'));
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [modalOpen]);
 
   useEffect(() => {
     return () => {

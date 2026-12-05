@@ -33,6 +33,8 @@ import {
 import { HiddenAuthModal } from './components/HiddenAuthModal';
 import { ToastStack, type ToastMessage } from './components/Toast';
 import { ZipDownloadButton } from './components/ZipDownloadButton';
+import { ShortcutsModal } from './components/ShortcutsModal';
+import { hasOpenModalDialog, isEditableTarget } from './utils/keyboard';
 import type {
   AboutProfile,
   Album,
@@ -482,6 +484,7 @@ export default function App() {
   const [uploadJob, setUploadJob] = useState<UploadJobState | null>(null);
   const uploadDismissTimer = useRef<number | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const pushToast = useCallback((text: string, tone: 'neutral' | 'error' = 'neutral') => {
@@ -552,17 +555,191 @@ export default function App() {
     else document.title = `${about.siteName} — фотогалерея`;
   }, [about.siteName, route.tab, route.aboutSubTab, effectiveSection]);
 
-  // Secret keyboard shortcut Alt+Shift+L (free in Edge/Chrome/Firefox, works on RU & EN layouts)
+  // Global keyboard controls across the entire app (works on both RU and EN layouts via e.code)
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
+      // Secret owner login shortcut: Alt+Shift+L
       if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyL') {
         e.preventDefault();
         if (!auth.isOwner) setAuthModalOpen(true);
+        return;
+      }
+
+      // Ctrl+K / Cmd+K: jump straight to Search and focus search box
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyK') {
+        if (route.shareColToken || route.shareToken) return;
+        e.preventDefault();
+        if (pathnameRef.current !== '/search') {
+          navigate('/search');
+          window.setTimeout(() => window.dispatchEvent(new Event('fyr:focus-search')), 60);
+        } else {
+          window.dispatchEvent(new Event('fyr:focus-search'));
+        }
+        return;
+      }
+
+      // Ctrl+A / Cmd+A: select all visible photos in gallery/album/search (when not typing or in modal)
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyA') {
+        if (isEditableTarget(e.target) || hasOpenModalDialog()) return;
+        const list = activePhotoListRef.current;
+        if (route.tab === 'gallery' && list.length > 0 && effectiveSection !== 'map' && effectiveSection !== 'albums') {
+          e.preventDefault();
+          setSelectionMode(true);
+          setSelectedIds(new Set(list.map((p) => p.id)));
+        }
+        return;
+      }
+
+      if (isEditableTarget(e.target)) return;
+
+      // "?" (Shift+/) or F1 toggles keyboard shortcuts cheatsheet
+      if ((e.key === '?' || (e.shiftKey && e.code === 'Slash') || e.code === 'F1') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (hasOpenModalDialog() && !shortcutsOpen) return;
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+
+      if (hasOpenModalDialog()) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      // "/" focuses Search
+      if (e.key === '/' || (e.code === 'Slash' && !e.shiftKey)) {
+        if (route.shareColToken || route.shareToken) return;
+        e.preventDefault();
+        if (pathnameRef.current !== '/search') {
+          navigate('/search');
+          window.setTimeout(() => window.dispatchEvent(new Event('fyr:focus-search')), 60);
+        } else {
+          window.dispatchEvent(new Event('fyr:focus-search'));
+        }
+        return;
+      }
+
+      // Escape: clear photo selection or go up one level (preserving scroll!)
+      if (e.key === 'Escape') {
+        if (selectedIds.size > 0 || selectionMode) {
+          e.preventDefault();
+          setSelectedIds(new Set());
+          setSelectionMode(false);
+          return;
+        }
+        if (route.albumId) {
+          e.preventDefault();
+          navigate('/albums', { restoreScroll: true });
+          return;
+        }
+        if (route.subjectId) {
+          e.preventDefault();
+          navigate('/search', { restoreScroll: true });
+          return;
+        }
+        if (route.tab === 'about' && route.aboutSubTab !== 'overview') {
+          e.preventDefault();
+          const prefix = route.shareColToken ? `/share/${encodeURIComponent(route.shareColToken)}` : '';
+          navigate(`${prefix}/about`, { restoreScroll: true });
+          return;
+        }
+        return;
+      }
+
+      // Backspace: browser Back (when not typing)
+      if (e.key === 'Backspace') {
+        e.preventDefault();
+        window.history.back();
+        return;
+      }
+
+      // Delete: move selected photos to trash (owner)
+      if (e.key === 'Delete' && auth.isOwner && selectedIds.size > 0 && !route.shareColToken) {
+        e.preventDefault();
+        void handleBatchAction({ action: 'delete' });
+        return;
+      }
+
+      // Number keys 1–9: quick section switching (disabled on isolated share pages)
+      if (!route.shareColToken && !route.shareToken) {
+        if (e.code === 'Digit1') {
+          e.preventDefault();
+          navigate('/');
+          return;
+        }
+        if (e.code === 'Digit2') {
+          e.preventDefault();
+          navigate('/favorites');
+          return;
+        }
+        if (e.code === 'Digit3') {
+          e.preventDefault();
+          navigate('/albums');
+          return;
+        }
+        if (e.code === 'Digit4') {
+          e.preventDefault();
+          navigate('/map');
+          return;
+        }
+        if (e.code === 'Digit5') {
+          e.preventDefault();
+          navigate('/search');
+          return;
+        }
+        if (e.code === 'Digit6') {
+          e.preventDefault();
+          navigate('/about');
+          return;
+        }
+        if (auth.isOwner && e.code === 'Digit7') {
+          e.preventDefault();
+          navigate('/private');
+          return;
+        }
+        if (auth.isOwner && e.code === 'Digit8') {
+          e.preventDefault();
+          navigate('/shares');
+          return;
+        }
+        if (auth.isOwner && e.code === 'Digit9') {
+          e.preventDefault();
+          navigate('/trash');
+          return;
+        }
+      }
+
+      // Single-key toggles
+      if (e.code === 'KeyT') {
+        e.preventDefault();
+        setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
+      } else if (e.code === 'KeyE') {
+        e.preventDefault();
+        setShowExifOverlay((v) => !v);
+      } else if (e.code === 'KeyS' && route.tab === 'gallery' && effectiveSection !== 'search' && effectiveSection !== 'map') {
+        e.preventDefault();
+        setPhotoSort((s) => (s === 'newest' ? 'popular' : 'newest'));
+      } else if (e.code === 'KeyU' && auth.isOwner && !route.shareColToken) {
+        e.preventDefault();
+        setUploadOpen(true);
+      } else if (e.code === 'KeyP' && auth.isOwner && !route.shareColToken) {
+        e.preventDefault();
+        setHidePrivate((v) => !v);
       }
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [auth.isOwner]);
+  }, [
+    auth.isOwner,
+    route.tab,
+    route.aboutSubTab,
+    route.albumId,
+    route.subjectId,
+    route.shareColToken,
+    route.shareToken,
+    effectiveSection,
+    selectedIds,
+    selectionMode,
+    shortcutsOpen,
+    navigate,
+  ]);
 
   const loadBootstrap = useCallback(async () => {
     try {
@@ -1890,6 +2067,7 @@ export default function App() {
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           showExifOverlay={showExifOverlay}
           onToggleExifOverlay={() => setShowExifOverlay((v) => !v)}
+          onOpenShortcuts={() => setShortcutsOpen(true)}
         />
       )}
 
@@ -2539,6 +2717,12 @@ export default function App() {
         auth={auth}
         onClose={() => setAuthModalOpen(false)}
         onAuthenticated={() => void handleAuthenticated()}
+      />
+
+      <ShortcutsModal
+        open={shortcutsOpen}
+        isOwner={auth.isOwner}
+        onClose={() => setShortcutsOpen(false)}
       />
 
       <ToastStack

@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useConfirm } from './ConfirmDialog';
+import { isEditableTarget } from '../utils/keyboard';
 import type { EventItem, PhotoWithMe } from '../../shared/types';
 
 interface PhotosWithMeViewProps {
@@ -196,15 +197,30 @@ export function PhotosWithMeView({
     if (!currentViewerPhoto) return;
     function onKey(e: KeyboardEvent) {
       if (editingInViewer) {
-        if (e.key === 'Escape' && !savingEdit) setEditingInViewer(false);
+        if (e.key === 'Escape' && !savingEdit) {
+          e.preventDefault();
+          setEditingInViewer(false);
+        }
         return;
       }
+      if (isEditableTarget(e.target)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
       if (e.key === 'Escape') {
+        e.preventDefault();
         setViewerIdx(-1);
-      } else if (e.key === 'ArrowLeft' && viewerIdx > 0) {
+      } else if ((e.key === 'ArrowLeft' || e.code === 'KeyA') && viewerIdx > 0) {
+        e.preventDefault();
         setViewerIdx((i) => i - 1);
-      } else if (e.key === 'ArrowRight' && viewerIdx < viewerList.length - 1) {
+      } else if ((e.key === 'ArrowRight' || e.code === 'KeyD') && viewerIdx < viewerList.length - 1) {
+        e.preventDefault();
         setViewerIdx((i) => i + 1);
+      } else if (e.key === 'Home' && viewerIdx > 0) {
+        e.preventDefault();
+        setViewerIdx(0);
+      } else if (e.key === 'End' && viewerIdx < viewerList.length - 1) {
+        e.preventDefault();
+        setViewerIdx(viewerList.length - 1);
       }
     }
     window.addEventListener('keydown', onKey);

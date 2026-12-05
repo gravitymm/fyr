@@ -1,5 +1,6 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Check, Heart, ImageOff, Loader2, Lock, ThumbsUp } from 'lucide-react';
+import { hasOpenModalDialog, isEditableTarget } from '../utils/keyboard';
 import type { Photo } from '../../shared/types';
 
 export type GroupMode = 'day' | 'month' | 'flat';
@@ -147,6 +148,7 @@ interface PhotoTileProps {
   width: number;
   height: number;
   isSelected: boolean;
+  isFocused: boolean;
   isOwner: boolean;
   canSelect: boolean;
   showExifOverlay: boolean;
@@ -162,6 +164,7 @@ const PhotoTile = memo(function PhotoTile({
   width,
   height,
   isSelected,
+  isFocused,
   isOwner,
   canSelect,
   showExifOverlay,
@@ -186,6 +189,7 @@ const PhotoTile = memo(function PhotoTile({
 
   return (
     <article
+      data-photo-id={photo.id}
       className={`fyr-photo-tile group/tile relative rounded-[6px] overflow-hidden select-none cursor-pointer shrink-0 ${
         isSelected ? 'p-[7px]' : 'p-0'
       }`}
@@ -193,11 +197,14 @@ const PhotoTile = memo(function PhotoTile({
         width: `${width}px`,
         height: `${height}px`,
         backgroundColor: isSelected ? 'var(--accent-soft)' : 'var(--surface-2)',
-        boxShadow: isSelected
-          ? 'inset 0 0 0 2px var(--accent)'
-          : photo.isPrivate
-            ? 'inset 0 0 0 1.5px var(--private-border)'
-            : undefined,
+        boxShadow: isFocused
+          ? '0 0 0 2.5px var(--accent), 0 0 18px var(--accent-soft)'
+          : isSelected
+            ? 'inset 0 0 0 2px var(--accent)'
+            : photo.isPrivate
+              ? 'inset 0 0 0 1.5px var(--private-border)'
+              : undefined,
+        zIndex: isFocused ? 5 : undefined,
       }}
       onClick={(e) => {
         if (canSelect && (anySelectedRef.current || e.shiftKey || e.ctrlKey || e.metaKey)) {
@@ -420,6 +427,145 @@ export function PhotoGrid({
     [groups, containerWidth]
   );
 
+  // Keyboard cursor navigation across justified rows (Arrows, Enter, Space, L, F)
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+
+  const flatRows = useMemo(() => {
+    const out: Array<Array<{ photo: Photo; centerX: number }>> = [];
+    for (const g of laidOutGroups) {
+      for (const r of g.rows) {
+        let x = 0;
+        const rowCells: Array<{ photo: Photo; centerX: number }> = [];
+        for (const item of r.items) {
+          rowCells.push({ photo: item.photo, centerX: x + item.width / 2 });
+          x += item.width + GAP;
+        }
+        if (rowCells.length > 0) out.push(rowCells);
+      }
+    }
+    return out;
+  }, [laidOutGroups]);
+
+  useEffect(() => {
+    if (!focusedId) return;
+    if (!photos.some((p) => p.id === focusedId)) {
+      setFocusedId(null);
+    }
+  }, [photos, focusedId]);
+
+  useEffect(() => {
+    if (!focusedId) return;
+    const el = containerRef.current?.querySelector(`[data-photo-id="${CSS.escape(focusedId)}"]`);
+    if (el instanceof HTMLElement) {
+      el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, [focusedId]);
+
+  useEffect(() => {
+    if (loading || photos.length === 0) return;
+
+    function onKeyDown(e: KeyboardEvent) {
+      if (isEditableTarget(e.target) || hasOpenModalDialog()) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      const isNavKey =
+        e.key === 'ArrowLeft' ||
+        e.key === 'ArrowRight' ||
+        e.key === 'ArrowUp' ||
+        e.key === 'ArrowDown';
+
+      if (isNavKey) {
+        if (flatRows.length === 0) return;
+        e.preventDefault();
+
+        if (!focusedId) {
+          setFocusedId(flatRows[0][0].photo.id);
+          return;
+        }
+
+        let rIdx = -1;
+        let cIdx = -1;
+        for (let r = 0; r < flatRows.length; r += 1) {
+          const idx = flatRows[r].findIndex((cell) => cell.photo.id === focusedId);
+          if (idx >= 0) {
+            rIdx = r;
+            cIdx = idx;
+            break;
+          }
+        }
+        if (rIdx < 0) {
+          setFocusedId(flatRows[0][0].photo.id);
+          return;
+        }
+
+        if (e.key === 'ArrowRight') {
+          if (cIdx + 1 < flatRows[rIdx].length) {
+            setFocusedId(flatRows[rIdx][cIdx + 1].photo.id);
+          } else if (rIdx + 1 < flatRows.length) {
+            setFocusedId(flatRows[rIdx + 1][0].photo.id);
+          }
+        } else if (e.key === 'ArrowLeft') {
+          if (cIdx > 0) {
+            setFocusedId(flatRows[rIdx][cIdx - 1].photo.id);
+          } else if (rIdx > 0) {
+            const prevRow = flatRows[rIdx - 1];
+            setFocusedId(prevRow[prevRow.length - 1].photo.id);
+          }
+        } else if (e.key === 'ArrowDown' && rIdx + 1 < flatRows.length) {
+          const curX = flatRows[rIdx][cIdx].centerX;
+          const nextRow = flatRows[rIdx + 1];
+          let best = nextRow[0];
+          let bestDist = Math.abs(best.centerX - curX);
+          for (const cell of nextRow) {
+            const d = Math.abs(cell.centerX - curX);
+            if (d < bestDist) {
+              bestDist = d;
+              best = cell;
+            }
+          }
+          setFocusedId(best.photo.id);
+        } else if (e.key === 'ArrowUp' && rIdx > 0) {
+          const curX = flatRows[rIdx][cIdx].centerX;
+          const prevRow = flatRows[rIdx - 1];
+          let best = prevRow[0];
+          let bestDist = Math.abs(best.centerX - curX);
+          for (const cell of prevRow) {
+            const d = Math.abs(cell.centerX - curX);
+            if (d < bestDist) {
+              bestDist = d;
+              best = cell;
+            }
+          }
+          setFocusedId(best.photo.id);
+        }
+        return;
+      }
+
+      if (!focusedId) return;
+      const focusedPhoto = photos.find((p) => p.id === focusedId);
+      if (!focusedPhoto) return;
+
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        onOpenPhoto(focusedPhoto);
+      } else if (e.code === 'Space' && canSelect) {
+        e.preventDefault();
+        onToggleSelect(focusedPhoto, e.shiftKey);
+      } else if (e.code === 'KeyL' && onToggleLike) {
+        e.preventDefault();
+        onToggleLike(focusedPhoto);
+      } else if (e.code === 'KeyF' && isOwner) {
+        e.preventDefault();
+        onToggleFavorite(focusedPhoto);
+      } else if (e.key === 'Escape') {
+        setFocusedId(null);
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [loading, photos, flatRows, focusedId, canSelect, isOwner, onOpenPhoto, onToggleSelect, onToggleLike, onToggleFavorite]);
+
   if (loading) {
     return (
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
@@ -464,6 +610,9 @@ export function PhotoGrid({
   return (
     <div
       ref={containerRef}
+      onPointerDown={() => {
+        if (focusedId) setFocusedId(null);
+      }}
       className={`space-y-7 w-full min-w-0 overflow-x-hidden ${anySelected ? 'fyr-selecting' : ''}`}
     >
       {laidOutGroups.map(({ label, list, rows }) => {
@@ -532,6 +681,7 @@ export function PhotoGrid({
                       width={width}
                       height={height}
                       isSelected={selectedIds.has(photo.id)}
+                      isFocused={focusedId === photo.id}
                       isOwner={isOwner}
                       canSelect={canSelect}
                       showExifOverlay={showExifOverlay}

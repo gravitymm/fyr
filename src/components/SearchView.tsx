@@ -34,6 +34,7 @@ import { api } from '../api';
 import { PhotoGrid } from './PhotoGrid';
 import { useConfirm } from './ConfirmDialog';
 import { ZipDownloadButton } from './ZipDownloadButton';
+import { hasOpenModalDialog, isEditableTarget } from '../utils/keyboard';
 import type {
   Album,
   CustomModelSlot,
@@ -123,6 +124,7 @@ export function SearchView({
   onToast,
 }: SearchViewProps) {
   const confirm = useConfirm();
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const placesStripRef = useRef<HTMLDivElement>(null);
   const searchSeqRef = useRef(0);
@@ -533,6 +535,225 @@ export function SearchView({
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
   }, [runImageFileSearch]);
+
+  // Focus search input when global "/" or Ctrl+K triggers it
+  useEffect(() => {
+    function onFocusSearch() {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    }
+    window.addEventListener('fyr:focus-search', onFocusSearch);
+    return () => window.removeEventListener('fyr:focus-search', onFocusSearch);
+  }, []);
+
+  // Keyboard shortcuts for Search home & Person cluster views
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        if (suggestModalOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          setSuggestModalOpen(false);
+          return;
+        }
+        if (modelsModalOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          setModelsModalOpen(false);
+          return;
+        }
+        if (renaming) {
+          e.preventDefault();
+          e.stopPropagation();
+          setRenaming(false);
+          return;
+        }
+        if (merging) {
+          e.preventDefault();
+          e.stopPropagation();
+          setMerging(false);
+          return;
+        }
+        if (quickCategoryMode) {
+          e.preventDefault();
+          e.stopPropagation();
+          setQuickCategoryMode(false);
+          return;
+        }
+        if (batchMergeMode) {
+          e.preventDefault();
+          e.stopPropagation();
+          setBatchMergeMode(false);
+          setSelectedPeopleMergeIds(new Set());
+          return;
+        }
+        if (quickDeletePeopleMode) {
+          e.preventDefault();
+          e.stopPropagation();
+          setQuickDeletePeopleMode(false);
+          return;
+        }
+        if (detachMode || deleteCropMode) {
+          e.preventDefault();
+          e.stopPropagation();
+          setDetachMode(false);
+          setDeleteCropMode(false);
+          return;
+        }
+        if (activeCluster && clusterViewMode === 'frames') {
+          e.preventDefault();
+          e.stopPropagation();
+          setClusterViewMode('photos');
+          return;
+        }
+        return;
+      }
+
+      if (isEditableTarget(e.target) || hasOpenModalDialog()) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      // Active person cluster shortcuts
+      if (activeCluster) {
+        if (e.code === 'KeyN') {
+          e.preventDefault();
+          if (isOwner) {
+            setRenameDraft(activeCluster.name);
+            setLinkDraft(activeCluster.link || '');
+            setRenaming(true);
+            setMerging(false);
+          } else {
+            setSuggestName(activeCluster.name || '');
+            setSuggestLink(activeCluster.link || '');
+            setSuggestNote('');
+            setSuggestModalOpen(true);
+          }
+          return;
+        }
+        if (!isOwner) return;
+        if (e.code === 'KeyR') {
+          e.preventDefault();
+          setClusterViewMode((m) => (m === 'photos' ? 'frames' : 'photos'));
+          setDeleteCropMode(false);
+          setDetachMode(false);
+        } else if (e.code === 'KeyM') {
+          e.preventDefault();
+          setMerging((prev) => {
+            const next = !prev;
+            setSelectedMergeIds(new Set());
+            setDetachMode(false);
+            if (next) {
+              setMergeCandidates(subjects.filter((s) => s.id !== activeCluster.id));
+              api
+                .getSimilarSubjects(activeCluster.id, {
+                  hidePrivate,
+                  includeHidden: isOwner && showHiddenSubjects,
+                })
+                .then((ranked) => setMergeCandidates(ranked))
+                .catch(() => undefined);
+            }
+            return next;
+          });
+        } else if (e.code === 'KeyD' && clusterViewMode === 'photos') {
+          e.preventDefault();
+          setDetachMode((v) => !v);
+          setDeleteCropMode(false);
+          setMerging(false);
+        } else if (e.code === 'KeyX' && clusterViewMode === 'photos') {
+          e.preventDefault();
+          setDeleteCropMode((v) => !v);
+          setDetachMode(false);
+          setMerging(false);
+        }
+        return;
+      }
+
+      // People grid shortcuts (owner only)
+      if (!isOwner || hasSearched || similarSourcePhoto || queryImagePreview) return;
+
+      if (quickCategoryMode) {
+        if (e.code === 'Digit1') {
+          e.preventDefault();
+          e.stopPropagation();
+          setQuickCategoryTarget('animal');
+          return;
+        }
+        if (e.code === 'Digit2') {
+          e.preventDefault();
+          e.stopPropagation();
+          setQuickCategoryTarget('other');
+          return;
+        }
+        if (e.code === 'Digit3') {
+          e.preventDefault();
+          e.stopPropagation();
+          setQuickCategoryTarget('person');
+          return;
+        }
+      }
+
+      if (e.code === 'KeyC') {
+        e.preventDefault();
+        setQuickCategoryMode((v) => {
+          const next = !v;
+          if (next) {
+            setBatchMergeMode(false);
+            setSelectedPeopleMergeIds(new Set());
+            setQuickDeletePeopleMode(false);
+          }
+          return next;
+        });
+      } else if (e.code === 'KeyM') {
+        e.preventDefault();
+        setBatchMergeMode((v) => {
+          const next = !v;
+          if (next) {
+            setQuickDeletePeopleMode(false);
+            setQuickCategoryMode(false);
+          } else {
+            setSelectedPeopleMergeIds(new Set());
+          }
+          return next;
+        });
+      } else if (e.code === 'KeyX') {
+        e.preventDefault();
+        setQuickDeletePeopleMode((v) => {
+          const next = !v;
+          if (next) {
+            setBatchMergeMode(false);
+            setSelectedPeopleMergeIds(new Set());
+            setQuickCategoryMode(false);
+          }
+          return next;
+        });
+      } else if (e.key === 'Enter' && batchMergeMode && selectedPeopleMergeIds.size >= 2) {
+        e.preventDefault();
+        void handleMergeSelectedFromGrid();
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [
+    isOwner,
+    activeCluster,
+    subjects,
+    hidePrivate,
+    showHiddenSubjects,
+    hasSearched,
+    similarSourcePhoto,
+    queryImagePreview,
+    suggestModalOpen,
+    modelsModalOpen,
+    renaming,
+    merging,
+    quickCategoryMode,
+    batchMergeMode,
+    selectedPeopleMergeIds,
+    quickDeletePeopleMode,
+    detachMode,
+    deleteCropMode,
+    clusterViewMode,
+  ]);
 
   async function handleSaveClusterName(e: React.FormEvent) {
     e.preventDefault();
@@ -1096,6 +1317,7 @@ export function SearchView({
               style={{ color: query ? 'var(--accent)' : 'var(--muted)' }}
             />
             <input
+              ref={searchInputRef}
               type="text"
               value={query}
               onChange={(e) => {

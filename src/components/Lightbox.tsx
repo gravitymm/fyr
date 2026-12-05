@@ -30,6 +30,7 @@ import {
 import { api } from '../api';
 import { MapPicker } from './MapPicker';
 import { useConfirm } from './ConfirmDialog';
+import { isEditableTarget } from '../utils/keyboard';
 import type { Album, Photo, PhotoSubjectDetection } from '../../shared/types';
 
 interface LightboxProps {
@@ -332,10 +333,13 @@ export function Lightbox({
   useEffect(() => {
     if (!photo) return;
     function onKeyDown(e: KeyboardEvent) {
-      const target = e.target as HTMLElement | null;
-      const inInput = target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
+      // If another modal (e.g. ConfirmDialog, ShareModal, ShortcutsModal) is open above Lightbox, let it handle keys
+      if (document.querySelectorAll('[role="dialog"][aria-modal="true"]').length > 1) return;
+
+      const inInput = isEditableTarget(e.target);
 
       if (e.key === 'Escape') {
+        e.preventDefault();
         if (editing) {
           setEditing(false);
         } else if (scale > 1) {
@@ -348,29 +352,125 @@ export function Lightbox({
         return;
       }
       if (inInput) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
 
-      if (e.key === 'ArrowLeft' && index > 0) {
+      const zoomed = scale > 1.01;
+      const panStep = 120;
+
+      if (zoomed) {
+        if (e.key === 'ArrowLeft' || e.code === 'KeyA') {
+          e.preventDefault();
+          setOffset((prev) => clampOffset(prev.x + panStep, prev.y, scale));
+          return;
+        }
+        if (e.key === 'ArrowRight' || e.code === 'KeyD') {
+          e.preventDefault();
+          setOffset((prev) => clampOffset(prev.x - panStep, prev.y, scale));
+          return;
+        }
+        if (e.key === 'ArrowUp' || e.code === 'KeyW') {
+          e.preventDefault();
+          setOffset((prev) => clampOffset(prev.x, prev.y + panStep, scale));
+          return;
+        }
+        if (e.key === 'ArrowDown' || e.code === 'KeyS') {
+          e.preventDefault();
+          setOffset((prev) => clampOffset(prev.x, prev.y - panStep, scale));
+          return;
+        }
+      }
+
+      if ((e.key === 'ArrowLeft' || e.code === 'KeyA') && index > 0) {
+        e.preventDefault();
         onNavigate(photos[index - 1].id);
-      } else if (e.key === 'ArrowRight' && index >= 0 && index < photos.length - 1) {
+      } else if ((e.key === 'ArrowRight' || e.code === 'KeyD') && index >= 0 && index < photos.length - 1) {
+        e.preventDefault();
         onNavigate(photos[index + 1].id);
+      } else if (e.key === 'Home' && photos.length > 0 && index > 0) {
+        e.preventDefault();
+        onNavigate(photos[0].id);
+      } else if (e.key === 'End' && photos.length > 0 && index >= 0 && index < photos.length - 1) {
+        e.preventDefault();
+        onNavigate(photos[photos.length - 1].id);
       } else if (e.code === 'KeyI' && allowMetadata) {
+        e.preventDefault();
         setInfoOpen((v) => !v);
-      } else if (e.code === 'KeyZ') {
+      } else if (e.code === 'KeyZ' || e.code === 'Space') {
+        e.preventDefault();
         if (scale > 1) resetZoom();
         else zoomToPoint(2.2);
-      } else if (e.key === '+' || e.key === '=') {
+      } else if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') {
+        e.preventDefault();
         zoomToPoint(scale * 1.3);
-      } else if (e.key === '-') {
+      } else if (e.key === '-' || e.code === 'NumpadSubtract') {
+        e.preventDefault();
         zoomToPoint(scale / 1.3);
-      } else if (e.key === '0') {
+      } else if (e.key === '0' || e.code === 'Numpad0') {
+        e.preventDefault();
         resetZoom();
+      } else if (e.code === 'KeyL' && onToggleLike && photo) {
+        e.preventDefault();
+        onToggleLike(photo);
+      } else if (e.code === 'KeyC' && photo) {
+        e.preventDefault();
+        void onCopyPhoto(photo);
+      } else if (e.code === 'KeyS' && photo) {
+        e.preventDefault();
+        void onSharePhoto(photo);
       } else if (e.code === 'KeyF' && isOwner && photo) {
+        e.preventDefault();
         void onUpdatePhoto(photo.id, { isFavorite: !photo.isFavorite });
+      } else if (e.code === 'KeyB' && isOwner && photo) {
+        e.preventDefault();
+        void onUpdatePhoto(photo.id, { isPrivate: !photo.isPrivate });
+      } else if (e.code === 'KeyE' && isOwner && allowMetadata && photo) {
+        e.preventDefault();
+        setInfoOpen(true);
+        setEditing(true);
+      } else if (e.key === 'Delete' && isOwner && photo) {
+        e.preventDefault();
+        void (async () => {
+          const ok = await confirm({
+            title: `Переместить «${photo.title}» в корзину?`,
+            description: 'Фотография будет храниться в корзине 30 дней, после чего удалится автоматически.',
+            confirmLabel: 'В корзину',
+          });
+          if (!ok) return;
+          const nextId =
+            index >= 0 && index < photos.length - 1
+              ? photos[index + 1].id
+              : index > 0
+                ? photos[index - 1].id
+                : null;
+          await onDeletePhoto(photo.id);
+          if (nextId) onNavigate(nextId);
+          else onClose();
+        })();
       }
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [photo, index, photos, editing, scale, infoOpen, isOwner, onClose, onNavigate, onUpdatePhoto, resetZoom, zoomToPoint]);
+  }, [
+    photo,
+    index,
+    photos,
+    editing,
+    scale,
+    infoOpen,
+    isOwner,
+    allowMetadata,
+    onClose,
+    onNavigate,
+    onUpdatePhoto,
+    onDeletePhoto,
+    onToggleLike,
+    onCopyPhoto,
+    onSharePhoto,
+    confirm,
+    clampOffset,
+    resetZoom,
+    zoomToPoint,
+  ]);
 
   useEffect(() => {
     if (!photo || !infoOpen || !allowMetadata) {
