@@ -1900,23 +1900,18 @@ function TileContent({
     );
   }
 
-  // 5. LINKS (modern interactive mini-tiles with service icons, titles & copy/open!)
+  // 5. LINKS (compact crisp horizontal mini-tiles with service icons, titles & copy/open)
   if (tile.type === 'links') {
     const allLinks = tile.links || [];
     const colsClass =
-      tile.w <= 3 ? 'grid-cols-1' : tile.w >= 7 ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2';
-    const maxShown = compact
-      ? tile.w <= 3
-        ? 1
-        : 2
-      : tile.h === 2
-        ? tile.w <= 3
-          ? 2
-          : tile.w >= 7
-            ? 6
-            : 4
-        : allLinks.length;
-    const shownLinks = editing ? allLinks : allLinks.slice(0, maxShown);
+      tile.w <= 3
+        ? 'grid-cols-1'
+        : tile.w >= 8
+          ? 'grid-cols-2 sm:grid-cols-3'
+          : allLinks.length <= 2 && tile.w <= 4
+            ? 'grid-cols-1'
+            : 'grid-cols-2';
+    const shownLinks = allLinks;
 
     const resolveLinkVisual = (label: string, value: string, url: string) => {
       const hay = `${label} ${value} ${url}`.toLowerCase();
@@ -2027,7 +2022,7 @@ function TileContent({
             ))}
           </div>
         ) : (
-          <div className={`grid ${colsClass} gap-2 flex-1 min-h-0 content-start`}>
+          <div className={`grid ${colsClass} gap-1.5 flex-1 min-h-0 content-start overflow-y-auto no-scrollbar`}>
             {shownLinks.map((link) => {
               const href = resolveHref(link.url, link.value);
               const { Icon, bg, color } = resolveLinkVisual(link.label, link.value, link.url);
@@ -2051,7 +2046,7 @@ function TileContent({
                     color: 'var(--text)',
                   };
 
-              const innerContent = compact ? (
+              const innerContent = (
                 <>
                   <span
                     className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
@@ -2064,10 +2059,12 @@ function TileContent({
                     <Icon className="w-3.5 h-3.5" />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="text-xs font-semibold truncate leading-tight">{link.label || link.value}</div>
+                    <div className="text-xs font-semibold truncate leading-tight">
+                      {link.label || link.value}
+                    </div>
                     {link.value && link.label && (
                       <div
-                        className="text-[10.5px] truncate leading-tight mt-0.5"
+                        className="text-[11px] truncate leading-tight mt-0.5"
                         style={{ color: isAccentTone ? 'rgba(255,255,255,0.75)' : 'var(--muted)' }}
                       >
                         {link.value}
@@ -2075,50 +2072,16 @@ function TileContent({
                     )}
                   </div>
                   {href ? (
-                    <ArrowUpRight className="w-3.5 h-3.5 shrink-0 opacity-50 group-hover/lt:opacity-100 transition-opacity" />
+                    <ArrowUpRight
+                      className="w-3.5 h-3.5 shrink-0 opacity-45 group-hover/lt:opacity-100 group-hover/lt:translate-x-0.5 group-hover/lt:-translate-y-0.5 transition-all"
+                      style={{ color: isAccentTone ? '#fff' : 'var(--muted)' }}
+                    />
                   ) : (
-                    <Copy className="w-3 h-3 shrink-0 opacity-45 group-hover/lt:opacity-95 transition-opacity" />
+                    <Copy
+                      className="w-3.5 h-3.5 shrink-0 opacity-45 group-hover/lt:opacity-100 transition-opacity"
+                      style={{ color: isAccentTone ? '#fff' : 'var(--muted)' }}
+                    />
                   )}
-                </>
-              ) : (
-                <>
-                  <div className="flex items-center justify-between gap-2 w-full">
-                    <span
-                      className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
-                      style={
-                        isAccentTone
-                          ? { backgroundColor: 'rgba(255,255,255,0.18)', color: '#fff' }
-                          : { backgroundColor: bg, color }
-                      }
-                    >
-                      <Icon className="w-4 h-4" />
-                    </span>
-                    {href ? (
-                      <ArrowUpRight
-                        className="w-3.5 h-3.5 shrink-0 opacity-45 group-hover/lt:opacity-100 group-hover/lt:translate-x-0.5 group-hover/lt:-translate-y-0.5 transition-all"
-                        style={{ color: isAccentTone ? '#fff' : 'var(--muted)' }}
-                      />
-                    ) : (
-                      <Copy
-                        className="w-3.5 h-3.5 shrink-0 opacity-45 group-hover/lt:opacity-100 transition-opacity"
-                        style={{ color: isAccentTone ? '#fff' : 'var(--muted)' }}
-                      />
-                    )}
-                  </div>
-
-                  <div className="min-w-0 w-full mt-2">
-                    <div className="text-[12.5px] font-semibold truncate leading-snug">
-                      {link.label || link.value}
-                    </div>
-                    {link.value && link.label && (
-                      <div
-                        className="text-[11px] truncate leading-snug mt-0.5"
-                        style={{ color: isAccentTone ? 'rgba(255,255,255,0.75)' : 'var(--muted)' }}
-                      >
-                        {link.value}
-                      </div>
-                    )}
-                  </div>
                 </>
               );
 
@@ -2129,11 +2092,7 @@ function TileContent({
                     href={href}
                     target={href.startsWith('http') ? '_blank' : undefined}
                     rel="noreferrer"
-                    className={`group/lt rounded-2xl border transition-all duration-150 hover:border-[var(--accent-border)] hover:-translate-y-0.5 ${
-                      compact
-                        ? 'px-2.5 py-2 flex items-center gap-2'
-                        : 'p-3 flex flex-col justify-between min-h-[78px]'
-                    }`}
+                    className="group/lt px-2.5 py-2 rounded-xl border flex items-center gap-2.5 min-w-0 transition-colors duration-150 hover:border-[var(--accent-border)] hover:bg-[var(--surface-hover)]"
                     style={cardStyle}
                   >
                     {innerContent}
@@ -2146,11 +2105,7 @@ function TileContent({
                   key={link.id}
                   type="button"
                   onClick={handleCopy}
-                  className={`group/lt rounded-2xl border text-left cursor-pointer transition-all duration-150 hover:border-[var(--accent-border)] hover:-translate-y-0.5 ${
-                    compact
-                      ? 'px-2.5 py-2 flex items-center gap-2'
-                      : 'p-3 flex flex-col justify-between min-h-[78px]'
-                  }`}
+                  className="group/lt px-2.5 py-2 rounded-xl border flex items-center gap-2.5 min-w-0 text-left cursor-pointer transition-colors duration-150 hover:border-[var(--accent-border)] hover:bg-[var(--surface-hover)]"
                   style={cardStyle}
                 >
                   {innerContent}
