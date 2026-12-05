@@ -779,7 +779,7 @@ export const api = {
   getPhotoSubjects: (photoId: string) =>
     request<PhotoSubjectDetection[]>(`/api/photos/${encodeURIComponent(photoId)}/subjects`),
 
-  updateSubject: (id: string, patch: { name?: string; link?: string; isHidden?: boolean }) =>
+  updateSubject: (id: string, patch: { name?: string; link?: string; isHidden?: boolean; coverDetectionId?: string }) =>
     request<SubjectCluster>(`/api/subjects/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },

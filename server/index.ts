@@ -1602,6 +1602,7 @@ app.patch('/api/subjects/:id', requireOwner, (req, res) => {
     name: typeof req.body?.name === 'string' ? req.body.name : undefined,
     link: typeof req.body?.link === 'string' ? req.body.link : undefined,
     isHidden: typeof req.body?.isHidden === 'boolean' ? req.body.isHidden : undefined,
+    coverDetectionId: typeof req.body?.coverDetectionId === 'string' ? req.body.coverDetectionId : undefined,
   });
   if (!updated) {
     res.status(404).json({ error: 'Персонаж не найден' });

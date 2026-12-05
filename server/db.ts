@@ -223,6 +223,9 @@ const subjectClusterCols = new Set(
 if (!subjectClusterCols.has('link')) {
   db.exec("ALTER TABLE subject_clusters ADD COLUMN link TEXT NOT NULL DEFAULT ''");
 }
+if (!subjectClusterCols.has('cover_locked')) {
+  db.exec('ALTER TABLE subject_clusters ADD COLUMN cover_locked INTEGER NOT NULL DEFAULT 0');
+}
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS subject_suggestions (
@@ -1981,11 +1984,23 @@ export function recomputeClusterCentroid(clusterId: string): void {
   }
 
   const centroid = acc ? normalizeVector(acc) : null;
+  const cur = db
+    .prepare('SELECT cover_detection_id, cover_locked FROM subject_clusters WHERE id = ?')
+    .get(clusterId) as { cover_detection_id: string | null; cover_locked: number } | undefined;
+
+  const hasLockedCover =
+    Boolean(cur?.cover_locked) &&
+    Boolean(cur?.cover_detection_id) &&
+    rows.some((r) => r.id === cur!.cover_detection_id);
+
+  const finalCoverId = hasLockedCover ? cur!.cover_detection_id! : bestCoverId;
+  const finalLocked = hasLockedCover ? 1 : 0;
+
   db.prepare(`
     UPDATE subject_clusters
-    SET centroid_vec = ?, cover_detection_id = ?
+    SET centroid_vec = ?, cover_detection_id = ?, cover_locked = ?
     WHERE id = ?
-  `).run(centroid ? float32ToBlob(centroid) : null, bestCoverId, clusterId);
+  `).run(centroid ? float32ToBlob(centroid) : null, finalCoverId, finalLocked, clusterId);
 }
 
 export function insertSubjectDetectionAndAssign(data: {
@@ -2803,7 +2818,7 @@ export function getDetectionForAccess(
 
 export function updateSubjectCluster(
   id: string,
-  patch: { name?: string; link?: string; isHidden?: boolean }
+  patch: { name?: string; link?: string; isHidden?: boolean; coverDetectionId?: string }
 ): SubjectCluster | null {
   const existing = db.prepare('SELECT id FROM subject_clusters WHERE id = ?').get(id);
   if (!existing) return null;
@@ -2821,6 +2836,15 @@ export function updateSubjectCluster(
   if (patch.isHidden !== undefined) {
     updates.push('is_hidden = ?');
     params.push(patch.isHidden ? 1 : 0);
+  }
+  if (patch.coverDetectionId !== undefined) {
+    const det = db
+      .prepare('SELECT id FROM subject_detections WHERE id = ? AND cluster_id = ?')
+      .get(patch.coverDetectionId, id) as { id: string } | undefined;
+    if (det) {
+      updates.push('cover_detection_id = ?', 'cover_locked = 1');
+      params.push(det.id);
+    }
   }
   if (updates.length > 0) {
     params.push(id);

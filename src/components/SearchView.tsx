@@ -21,6 +21,7 @@ import {
   Search,
   SlidersHorizontal,
   Sparkles,
+  Star,
   Trash2,
   Upload,
   UserPlus,
@@ -634,6 +635,22 @@ export function SearchView({
     if (!activeCluster || clusterViewMode !== 'frames') return;
     void loadClusterDetections(activeCluster.id);
   }, [activeCluster?.id, clusterViewMode, loadClusterDetections]);
+
+  async function handleSetClusterCover(detectionId: string) {
+    if (!activeCluster || busyAction) return;
+    setBusyAction(true);
+    try {
+      const updated = await api.updateSubject(activeCluster.id, { coverDetectionId: detectionId });
+      clusterViewCache.delete(activeCluster.id);
+      setActiveCluster(updated);
+      await loadSubjectsAndStatus();
+      onToast('Обложка персонажа обновлена');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Не удалось обновить обложку', 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  }
 
   async function handleDeleteSingleDetection(detectionId: string) {
     if (!activeCluster || busyAction) return;
@@ -1335,14 +1352,33 @@ export function SearchView({
                   <ArrowLeft className="w-4 h-4" />
                 </button>
 
-                {activeCluster.coverCropUrl && (
-                  <img
-                    src={activeCluster.coverCropUrl}
-                    alt={activeCluster.name || 'Персонаж'}
-                    className="w-12 h-12 rounded-xl object-cover border shrink-0"
-                    style={{ borderColor: 'var(--accent-border)' }}
-                  />
-                )}
+                {activeCluster.coverCropUrl &&
+                  (isOwner ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setClusterViewMode('frames');
+                        setDeleteCropMode(false);
+                        setDetachMode(false);
+                      }}
+                      title="Выбрать другую рамку для обложки"
+                      className="w-12 h-12 rounded-xl overflow-hidden border shrink-0 cursor-pointer transition-opacity hover:opacity-85"
+                      style={{ borderColor: 'var(--accent-border)' }}
+                    >
+                      <img
+                        src={activeCluster.coverCropUrl}
+                        alt={activeCluster.name || 'Персонаж'}
+                        className="w-full h-full object-cover block"
+                      />
+                    </button>
+                  ) : (
+                    <img
+                      src={activeCluster.coverCropUrl}
+                      alt={activeCluster.name || 'Персонаж'}
+                      className="w-12 h-12 rounded-xl object-cover border shrink-0"
+                      style={{ borderColor: 'var(--accent-border)' }}
+                    />
+                  ))}
 
                 {renaming ? (
                   <form onSubmit={(e) => void handleSaveClusterName(e)} className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
@@ -2370,11 +2406,15 @@ export function SearchView({
           <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2.5">
             {clusterDetections.map((det) => {
               const linkedPhoto = photosList.find((p) => p.id === det.photoId);
+              const isCover = activeCluster.coverCropUrl === det.cropUrl;
               return (
                 <div
                   key={det.id}
-                  className="group relative aspect-square rounded-2xl overflow-hidden border"
-                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+                  className="group relative aspect-square rounded-2xl overflow-hidden border-2 transition-colors"
+                  style={{
+                    backgroundColor: 'var(--surface-2)',
+                    borderColor: isCover ? 'var(--accent)' : 'var(--border)',
+                  }}
                 >
                   <button
                     type="button"
@@ -2392,6 +2432,38 @@ export function SearchView({
                       className="w-full h-full object-cover block transition-transform duration-200 group-hover:scale-105"
                     />
                   </button>
+
+                  {/* Top-left: Choose as display cover */}
+                  <button
+                    type="button"
+                    disabled={busyAction || isCover}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleSetClusterCover(det.id);
+                    }}
+                    title={isCover ? 'Текущая обложка персонажа' : 'Сделать обложкой персонажа'}
+                    aria-label={isCover ? 'Текущая обложка' : 'Сделать обложкой'}
+                    className={`absolute top-1.5 left-1.5 w-6 h-6 rounded-full flex items-center justify-center transition-all ${
+                      isCover
+                        ? 'opacity-100 cursor-default shadow-md'
+                        : 'bg-black/70 text-white hover:bg-[var(--accent)] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 cursor-pointer'
+                    }`}
+                    style={
+                      isCover
+                        ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }
+                        : undefined
+                    }
+                  >
+                    <Star className="w-3 h-3" fill={isCover ? 'currentColor' : 'none'} />
+                  </button>
+
+                  {isCover && (
+                    <span
+                      className="pointer-events-none absolute left-1.5 bottom-1.5 px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-black/75 text-white backdrop-blur-sm"
+                    >
+                      обложка
+                    </span>
+                  )}
 
                   <div className="absolute top-1.5 right-1.5 flex items-center gap-1">
                     <button
