@@ -811,122 +811,132 @@ export function SearchView({
           </button>
         </form>
 
-        {/* Compact Collapsible Filters & Owner AI Indexing Drawer */}
-        {(filtersOpen || isIndexingNow) && (
+        {/* Collapsible Filters Drawer + Always-Visible Owner AI Controls */}
+        {(filtersOpen || ((isIndexingNow || isOwner) && status)) && (
           <div
-            className="rounded-2xl border p-3 flex flex-wrap items-center justify-between gap-2.5 animate-fade"
-            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+            className={`flex flex-wrap items-center justify-between gap-2.5 ${
+              filtersOpen ? 'rounded-2xl border p-3 animate-fade' : 'px-1'
+            }`}
+            style={
+              filtersOpen
+                ? { backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }
+                : undefined
+            }
           >
-            <div className="flex flex-wrap items-center gap-1.5">
-              {/* Search Mode Pills */}
-              <div
-                className="inline-flex p-0.5 rounded-full border text-[11px]"
-                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-                role="group"
-                aria-label="Режим поиска"
-              >
-                {(
-                  [
-                    { id: 'auto', label: 'Умный' },
-                    { id: 'semantic', label: 'По смыслу' },
-                    { id: 'text', label: 'По тексту' },
-                  ] as const
-                ).map((m) => {
-                  const active = mode === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setMode(m.id)}
-                      className="px-2.5 py-1 rounded-full transition-colors cursor-pointer"
-                      style={
-                        active
-                          ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
-                          : { color: 'var(--text-secondary)' }
-                      }
-                    >
-                      {m.label}
-                    </button>
-                  );
-                })}
+            {filtersOpen ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {/* Search Mode Pills */}
+                <div
+                  className="inline-flex p-0.5 rounded-full border text-[11px]"
+                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+                  role="group"
+                  aria-label="Режим поиска"
+                >
+                  {(
+                    [
+                      { id: 'auto', label: 'Умный' },
+                      { id: 'semantic', label: 'По смыслу' },
+                      { id: 'text', label: 'По тексту' },
+                    ] as const
+                  ).map((m) => {
+                    const active = mode === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setMode(m.id)}
+                        className="px-2.5 py-1 rounded-full transition-colors cursor-pointer"
+                        style={
+                          active
+                            ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
+                            : { color: 'var(--text-secondary)' }
+                        }
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {albums.length > 0 && (
+                  <select
+                    value={albumId}
+                    onChange={(e) => {
+                      clearSpecialModes();
+                      setAlbumId(e.target.value);
+                    }}
+                    aria-label="Фильтр по альбому"
+                    className="px-3 py-1.5 rounded-full border text-xs cursor-pointer focus:outline-none"
+                    style={{
+                      backgroundColor: albumId ? 'var(--accent-soft)' : 'var(--surface-2)',
+                      borderColor: albumId ? 'var(--accent-border)' : 'var(--border)',
+                      color: albumId ? 'var(--accent)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    <option value="">Все альбомы</option>
+                    {albums.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {facets.cameras.length > 0 && (
+                  <select
+                    value={camera}
+                    onChange={(e) => {
+                      clearSpecialModes();
+                      setCamera(e.target.value);
+                    }}
+                    aria-label="Фильтр по камере"
+                    className="px-3 py-1.5 rounded-full border text-xs cursor-pointer focus:outline-none"
+                    style={{
+                      backgroundColor: camera ? 'var(--accent-soft)' : 'var(--surface-2)',
+                      borderColor: camera ? 'var(--accent-border)' : 'var(--border)',
+                      color: camera ? 'var(--accent)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    <option value="">Камера</option>
+                    {facets.cameras.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {facets.lenses.length > 0 && (
+                  <select
+                    value={lens}
+                    onChange={(e) => {
+                      clearSpecialModes();
+                      setLens(e.target.value);
+                    }}
+                    aria-label="Фильтр по объективу"
+                    className="px-3 py-1.5 rounded-full border text-xs cursor-pointer focus:outline-none max-w-[180px]"
+                    style={{
+                      backgroundColor: lens ? 'var(--accent-soft)' : 'var(--surface-2)',
+                      borderColor: lens ? 'var(--accent-border)' : 'var(--border)',
+                      color: lens ? 'var(--accent)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    <option value="">Объектив</option>
+                    {facets.lenses.map((l) => (
+                      <option key={l} value={l}>
+                        {l}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
+            ) : (
+              <div />
+            )}
 
-              {albums.length > 0 && (
-                <select
-                  value={albumId}
-                  onChange={(e) => {
-                    clearSpecialModes();
-                    setAlbumId(e.target.value);
-                  }}
-                  aria-label="Фильтр по альбому"
-                  className="px-3 py-1.5 rounded-full border text-xs cursor-pointer focus:outline-none"
-                  style={{
-                    backgroundColor: albumId ? 'var(--accent-soft)' : 'var(--surface-2)',
-                    borderColor: albumId ? 'var(--accent-border)' : 'var(--border)',
-                    color: albumId ? 'var(--accent)' : 'var(--text-secondary)',
-                  }}
-                >
-                  <option value="">Все альбомы</option>
-                  {albums.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-
-              {facets.cameras.length > 0 && (
-                <select
-                  value={camera}
-                  onChange={(e) => {
-                    clearSpecialModes();
-                    setCamera(e.target.value);
-                  }}
-                  aria-label="Фильтр по камере"
-                  className="px-3 py-1.5 rounded-full border text-xs cursor-pointer focus:outline-none"
-                  style={{
-                    backgroundColor: camera ? 'var(--accent-soft)' : 'var(--surface-2)',
-                    borderColor: camera ? 'var(--accent-border)' : 'var(--border)',
-                    color: camera ? 'var(--accent)' : 'var(--text-secondary)',
-                  }}
-                >
-                  <option value="">Камера</option>
-                  {facets.cameras.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              )}
-
-              {facets.lenses.length > 0 && (
-                <select
-                  value={lens}
-                  onChange={(e) => {
-                    clearSpecialModes();
-                    setLens(e.target.value);
-                  }}
-                  aria-label="Фильтр по объективу"
-                  className="px-3 py-1.5 rounded-full border text-xs cursor-pointer focus:outline-none max-w-[180px]"
-                  style={{
-                    backgroundColor: lens ? 'var(--accent-soft)' : 'var(--surface-2)',
-                    borderColor: lens ? 'var(--accent-border)' : 'var(--border)',
-                    color: lens ? 'var(--accent)' : 'var(--text-secondary)',
-                  }}
-                >
-                  <option value="">Объектив</option>
-                  {facets.lenses.map((l) => (
-                    <option key={l} value={l}>
-                      {l}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-
-            {/* Indexing status & owner actions */}
+            {/* Indexing status & owner 3 AI action buttons */}
             {(isIndexingNow || isOwner) && status && (
-              <div className="flex items-center gap-2 text-[11px]" style={{ color: 'var(--muted)' }}>
+              <div className="flex items-center gap-2 text-[11px] ml-auto" style={{ color: 'var(--muted)' }}>
                 {isIndexingNow ? (
                   <span className="inline-flex items-center gap-1.5" style={{ color: 'var(--accent)' }}>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -950,7 +960,7 @@ export function SearchView({
                       aria-label="Перегруппировать сьюты и лица"
                       className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
                       style={{
-                        backgroundColor: 'var(--surface-2)',
+                        backgroundColor: 'var(--surface)',
                         borderColor: 'var(--border)',
                         color: 'var(--text-secondary)',
                       }}
@@ -965,7 +975,7 @@ export function SearchView({
                       aria-label="Свои ONNX-модели"
                       className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
                       style={{
-                        backgroundColor: 'var(--surface-2)',
+                        backgroundColor: 'var(--surface)',
                         borderColor: 'var(--border)',
                         color: 'var(--text-secondary)',
                       }}
@@ -980,7 +990,7 @@ export function SearchView({
                       aria-label="Индексация"
                       className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
                       style={{
-                        backgroundColor: 'var(--surface-2)',
+                        backgroundColor: 'var(--surface)',
                         borderColor: 'var(--border)',
                         color: 'var(--text-secondary)',
                       }}
