@@ -649,7 +649,7 @@ export function PhotoGrid({
   }
 
   return (
-    <div className="w-full min-w-0 md:pr-8">
+    <div className="w-full min-w-0 md:pr-2">
       <div
         ref={containerRef}
         onPointerDown={() => {
