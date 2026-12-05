@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
-import { ArrowUpRight, Lock, MapPin } from 'lucide-react';
+import { ArrowUpRight, ChevronLeft, ChevronRight, Lock, MapPin, X } from 'lucide-react';
 import type { Photo } from '../../shared/types';
 
 interface MapViewProps {
@@ -14,6 +14,17 @@ interface PhotoCluster {
   lat: number;
   lng: number;
   photos: Photo[];
+}
+
+function formatPhotoDate(iso: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('ru-RU', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(d);
 }
 
 function buildPixelClusters(photos: Photo[], map: L.Map, radiusPx = 48): PhotoCluster[] {
@@ -78,6 +89,7 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
   const mapRef = useRef<L.Map | null>(null);
   const tileGroupRef = useRef<L.LayerGroup | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
+  const activeThumbRef = useRef<HTMLButtonElement>(null);
   const hasFittedRef = useRef(false);
 
   const mappedPhotos = useMemo(
@@ -99,12 +111,24 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
 
   const [zoomVersion, setZoomVersion] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(mappedPhotos[0]?.id ?? null);
+  const [cardDismissed, setCardDismissed] = useState(false);
   const [selectedClusterPhotos, setSelectedClusterPhotos] = useState<Photo[]>([]);
 
-  const selectedPhoto = useMemo(
-    () => mappedPhotos.find((p) => p.id === selectedId) || mappedPhotos[0] || null,
-    [mappedPhotos, selectedId]
-  );
+  const selectedPhoto = useMemo(() => {
+    if (cardDismissed) return null;
+    return mappedPhotos.find((p) => p.id === selectedId) || mappedPhotos[0] || null;
+  }, [mappedPhotos, selectedId, cardDismissed]);
+
+  const clusterIndex = useMemo(() => {
+    if (!selectedPhoto || selectedClusterPhotos.length <= 1) return -1;
+    return selectedClusterPhotos.findIndex((p) => p.id === selectedPhoto.id);
+  }, [selectedPhoto, selectedClusterPhotos]);
+
+  useEffect(() => {
+    if (activeThumbRef.current) {
+      activeThumbRef.current.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+  }, [selectedPhoto?.id]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -243,6 +267,7 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
       });
 
       marker.on('click', () => {
+        setCardDismissed(false);
         setSelectedId(cover.id);
         setSelectedClusterPhotos(count > 1 ? cluster.photos : []);
 
@@ -261,6 +286,7 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
   }, [mappedPhotos, selectedPhoto?.id, zoomVersion]);
 
   function focusPhoto(photo: Photo) {
+    setCardDismissed(false);
     setSelectedId(photo.id);
     setSelectedClusterPhotos([]);
     if (mapRef.current && photo.lat !== null && photo.lng !== null) {
@@ -269,6 +295,17 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
       });
     }
   }
+
+  function stepCluster(delta: -1 | 1) {
+    if (selectedClusterPhotos.length <= 1 || clusterIndex < 0) return;
+    const nextIdx = (clusterIndex + delta + selectedClusterPhotos.length) % selectedClusterPhotos.length;
+    setSelectedId(selectedClusterPhotos[nextIdx].id);
+  }
+
+  const exifLine = selectedPhoto
+    ? [selectedPhoto.camera, selectedPhoto.focalLength, selectedPhoto.aperture].filter(Boolean).join(' · ')
+    : '';
+  const dateLine = selectedPhoto ? formatPhotoDate(selectedPhoto.takenAt || selectedPhoto.createdAt) : '';
 
   return (
     <div className="space-y-4 animate-fade-in">
@@ -285,7 +322,7 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
       </div>
 
       <div
-        className="fyr-dark-map relative rounded-3xl overflow-hidden border h-[calc(100vh-16rem)] md:h-[calc(100vh-13rem)] min-h-[340px]"
+        className="fyr-dark-map relative rounded-3xl overflow-hidden border h-[calc(100vh-16rem)] md:h-[calc(100vh-13rem)] min-h-[380px]"
         style={{
           borderColor: 'var(--border)',
           backgroundColor: 'var(--surface)',
@@ -309,73 +346,158 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
 
         {selectedPhoto && (
           <div
-            className="animate-fade-in absolute bottom-3 left-3 right-3 sm:bottom-4 sm:left-4 sm:right-auto sm:w-[400px] z-20 rounded-2xl border p-2.5 shadow-xl backdrop-blur-xl space-y-2.5"
+            className="animate-fade-in absolute bottom-3 left-3 right-3 sm:bottom-4 sm:left-4 sm:right-auto sm:w-[336px] z-20 rounded-[22px] border overflow-hidden shadow-2xl backdrop-blur-2xl"
             style={{
-              backgroundColor: theme === 'dark' ? 'rgba(20, 22, 27, 0.92)' : 'rgba(255, 255, 255, 0.94)',
+              backgroundColor: theme === 'dark' ? 'rgba(18, 20, 26, 0.92)' : 'rgba(255, 255, 255, 0.95)',
               borderColor: 'var(--border-strong)',
             }}
           >
-            <div className="flex items-center gap-3">
-              <img
-                src={selectedPhoto.thumbUrl}
-                alt={selectedPhoto.title}
-                className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl object-cover shrink-0"
-              />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-sm font-medium truncate" style={{ color: 'var(--text)' }}>
-                    {selectedPhoto.title}
-                  </span>
-                  {selectedPhoto.isPrivate && (
-                    <Lock className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--danger)' }} />
-                  )}
-                </div>
-                <div className="text-xs truncate mt-0.5" style={{ color: 'var(--muted)' }}>
-                  {[selectedPhoto.place, selectedPhoto.camera, selectedPhoto.focalLength]
-                    .filter(Boolean)
-                    .join(' · ') || 'Без описания'}
-                </div>
-                <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-2)' }}>
-                  {selectedPhoto.lat?.toFixed(4)}, {selectedPhoto.lng?.toFixed(4)}
-                </div>
-              </div>
+            {/* Full-bleed Hero Preview */}
+            <div className="group/preview relative aspect-[16/10] w-full overflow-hidden bg-black/40">
               <button
                 type="button"
                 onClick={() => onOpenPhoto(selectedPhoto)}
-                className="shrink-0 inline-flex items-center gap-1 px-3 py-2 rounded-full text-xs font-medium cursor-pointer transition-opacity hover:opacity-90"
-                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                className="w-full h-full block cursor-pointer"
+                aria-label="Открыть фото"
               >
-                <span>Открыть</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
+                <img
+                  src={selectedPhoto.mediumUrl}
+                  alt={selectedPhoto.title}
+                  className="w-full h-full object-cover block transition-transform duration-300 group-hover/preview:scale-[1.03]"
+                />
               </button>
-            </div>
 
-            {selectedClusterPhotos.length > 1 && (
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 border-t" style={{ borderColor: 'var(--border)' }}>
-                {selectedClusterPhotos.slice(0, 24).map((p) => {
-                  const active = p.id === selectedPhoto.id;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => setSelectedId(p.id)}
-                      className="w-10 h-10 rounded-lg overflow-hidden shrink-0 border-2 cursor-pointer transition-opacity"
-                      style={{
-                        borderColor: active ? 'var(--accent)' : 'transparent',
-                        opacity: active ? 1 : 0.72,
-                      }}
-                    >
-                      <img src={p.thumbUrl} alt="" className="w-full h-full object-cover block" />
-                    </button>
-                  );
-                })}
-                {selectedClusterPhotos.length > 24 && (
-                  <span className="text-[11px] font-mono px-1.5 shrink-0" style={{ color: 'var(--muted)' }}>
-                    +{selectedClusterPhotos.length - 24}
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-black/55 to-transparent" />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/85 via-black/35 to-transparent" />
+
+              {/* Top-left cluster counter & private badge */}
+              <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+                {selectedClusterPhotos.length > 1 && clusterIndex >= 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-[11px] font-mono text-white/95 tabular-nums">
+                    {clusterIndex + 1} / {selectedClusterPhotos.length}
+                  </span>
+                )}
+                {selectedPhoto.isPrivate && (
+                  <span className="w-6 h-6 rounded-full bg-black/55 backdrop-blur-md border border-white/15 flex items-center justify-center text-rose-400">
+                    <Lock className="w-3 h-3" />
                   </span>
                 )}
               </div>
-            )}
+
+              {/* Top-right close button */}
+              <button
+                type="button"
+                onClick={() => setCardDismissed(true)}
+                aria-label="Скрыть карточку"
+                className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 text-white/90 flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+
+              {/* Prev / Next arrows for multi-photo cluster */}
+              {selectedClusterPhotos.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      stepCluster(-1);
+                    }}
+                    aria-label="Предыдущее фото"
+                    className="absolute left-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer opacity-85 sm:opacity-0 sm:group-hover/preview:opacity-100 transition-opacity"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      stepCluster(1);
+                    }}
+                    aria-label="Следующее фото"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer opacity-85 sm:opacity-0 sm:group-hover/preview:opacity-100 transition-opacity"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </>
+              )}
+
+              {/* Bottom-left title / place overlay */}
+              <div className="pointer-events-none absolute inset-x-3 bottom-2.5 flex items-end justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[13px] font-semibold text-white truncate drop-shadow-sm">
+                    {selectedPhoto.place || selectedPhoto.title}
+                  </div>
+                  {exifLine && (
+                    <div className="text-[11px] text-white/75 truncate">
+                      {exifLine}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Footer Info + Open Action + Smooth Filmstrip */}
+            <div className="p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium truncate" style={{ color: 'var(--text)' }}>
+                    {dateLine || selectedPhoto.title}
+                  </div>
+                  <div className="text-[10.5px] font-mono truncate" style={{ color: 'var(--muted)' }}>
+                    {selectedPhoto.lat?.toFixed(4)}, {selectedPhoto.lng?.toFixed(4)}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenPhoto(selectedPhoto)}
+                  className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-opacity hover:opacity-90"
+                  style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                >
+                  <span>Открыть</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {selectedClusterPhotos.length > 1 && (
+                <div
+                  className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2 border-t"
+                  style={{
+                    borderColor: 'var(--border)',
+                    maskImage: 'linear-gradient(to right, black 88%, transparent)',
+                    WebkitMaskImage: 'linear-gradient(to right, black 88%, transparent)',
+                  }}
+                >
+                  {selectedClusterPhotos.map((p) => {
+                    const active = p.id === selectedPhoto.id;
+                    return (
+                      <button
+                        key={p.id}
+                        ref={active ? activeThumbRef : undefined}
+                        type="button"
+                        onClick={() => setSelectedId(p.id)}
+                        className="w-11 h-11 rounded-xl overflow-hidden shrink-0 cursor-pointer transition-all"
+                        style={{
+                          outline: active ? '2px solid var(--accent)' : '1px solid var(--border)',
+                          outlineOffset: active ? '-2px' : '0px',
+                          opacity: active ? 1 : 0.62,
+                        }}
+                      >
+                        <img
+                          src={p.thumbUrl}
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                          className="w-full h-full object-cover block"
+                        />
+                      </button>
+                    );
+                  })}
+                  <div className="w-4 shrink-0" />
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>
