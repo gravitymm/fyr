@@ -16,6 +16,7 @@ import {
   Loader2,
   PawPrint,
   Pencil,
+  PencilLine,
   RefreshCw,
   Scan,
   Scissors,
@@ -26,7 +27,6 @@ import {
   Tag,
   Trash2,
   Upload,
-  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -1594,10 +1594,10 @@ export function SearchView({
         return (
           <div className="space-y-3">
             <div
-              className="rounded-2xl border p-3.5 flex flex-wrap items-center justify-between gap-3"
+              className="rounded-2xl border p-2.5 sm:p-3.5 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3"
               style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--accent-border)' }}
             >
-              <div className="flex items-center gap-3 min-w-0 flex-1">
+              <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
                 <button
                   type="button"
                   onClick={handleResetAll}
@@ -1618,7 +1618,7 @@ export function SearchView({
                         setDetachMode(false);
                       }}
                       title="Выбрать другую рамку для обложки"
-                      className="w-12 h-12 rounded-xl overflow-hidden border shrink-0 cursor-pointer transition-opacity hover:opacity-85"
+                      className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl overflow-hidden border shrink-0 cursor-pointer transition-opacity hover:opacity-85"
                       style={{ borderColor: 'var(--accent-border)' }}
                     >
                       <img
@@ -1631,7 +1631,7 @@ export function SearchView({
                     <img
                       src={activeCluster.coverCropUrl}
                       alt={activeCluster.name || 'Персонаж'}
-                      className="w-12 h-12 rounded-xl object-cover border shrink-0"
+                      className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl object-cover border shrink-0"
                       style={{ borderColor: 'var(--accent-border)' }}
                     />
                   ))}
@@ -1675,9 +1675,9 @@ export function SearchView({
                     </button>
                   </form>
                 ) : (
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <div className="text-sm font-semibold truncate" style={{ color: 'var(--text)' }}>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+                      <div className="text-sm font-semibold truncate max-w-full" style={{ color: 'var(--text)' }}>
                         {activeCluster.name || 'Без имени'}
                       </div>
                       {profileHref ? (
@@ -1685,7 +1685,7 @@ export function SearchView({
                           href={profileHref}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-medium transition-colors hover:border-[var(--accent-border)] max-w-[200px]"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-medium transition-colors hover:border-[var(--accent-border)] max-w-full sm:max-w-[200px]"
                           style={{
                             backgroundColor: 'var(--accent-soft)',
                             borderColor: 'var(--accent-border)',
@@ -1698,7 +1698,7 @@ export function SearchView({
                         </a>
                       ) : activeCluster.link ? (
                         <span
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] max-w-[200px] truncate"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] max-w-full sm:max-w-[200px] truncate"
                           style={{
                             backgroundColor: 'var(--surface-2)',
                             borderColor: 'var(--border)',
@@ -1717,37 +1717,40 @@ export function SearchView({
                 )}
               </div>
 
-              {!isOwner && (
-                <div className="flex items-center gap-2 flex-wrap shrink-0">
-                  {results.length > 0 && (
-                    <ZipDownloadButton
-                      originalUrl={api.getSubjectZipUrl(activeCluster.id, { quality: 'original', hidePrivate })}
-                      webUrl={api.getSubjectZipUrl(activeCluster.id, { quality: 'web', hidePrivate })}
-                      count={results.length}
-                      onStartDownload={() => onToast('Архив собирается и начинает скачиваться…')}
-                    />
-                  )}
-                  <button
-                    type="button"
-                    onClick={openSuggestModal}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border text-xs font-medium cursor-pointer transition-colors hover:border-[var(--accent-border)] shrink-0"
-                    style={{
-                      backgroundColor: !activeCluster.name ? 'var(--accent-soft)' : 'var(--surface-2)',
-                      borderColor: !activeCluster.name ? 'var(--accent-border)' : 'var(--border)',
-                      color: !activeCluster.name ? 'var(--accent)' : 'var(--text)',
-                    }}
-                  >
-                    <UserPlus className="w-3.5 h-3.5" />
-                    <span>
-                      {!activeCluster.name
-                        ? 'Предложить имя'
-                        : !activeCluster.link
-                          ? 'Добавить ссылку'
-                          : 'Предложить правку'}
-                    </span>
-                  </button>
-                </div>
-              )}
+              {!isOwner && (() => {
+                const suggestLabel = !activeCluster.name
+                  ? 'Предложить имя'
+                  : !activeCluster.link
+                    ? 'Добавить ссылку'
+                    : 'Предложить правку';
+                return (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {results.length > 0 && (
+                      <ZipDownloadButton
+                        originalUrl={api.getSubjectZipUrl(activeCluster.id, { quality: 'original', hidePrivate })}
+                        webUrl={api.getSubjectZipUrl(activeCluster.id, { quality: 'web', hidePrivate })}
+                        count={results.length}
+                        variant="icon"
+                        onStartDownload={() => onToast('Архив собирается и начинает скачиваться…')}
+                      />
+                    )}
+                    <button
+                      type="button"
+                      onClick={openSuggestModal}
+                      title={suggestLabel}
+                      aria-label={suggestLabel}
+                      className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer transition-colors hover:border-[var(--accent-border)] shrink-0"
+                      style={{
+                        backgroundColor: !activeCluster.name ? 'var(--accent-soft)' : 'var(--surface-2)',
+                        borderColor: !activeCluster.name ? 'var(--accent-border)' : 'var(--border)',
+                        color: !activeCluster.name ? 'var(--accent)' : 'var(--text)',
+                      }}
+                    >
+                      <PencilLine className="w-4 h-4" />
+                    </button>
+                  </div>
+                );
+              })()}
 
               {isOwner && !renaming && (
                 <div className="flex items-center gap-1.5 flex-wrap relative">
@@ -1756,8 +1759,8 @@ export function SearchView({
                       originalUrl={api.getSubjectZipUrl(activeCluster.id, { quality: 'original', hidePrivate })}
                       webUrl={api.getSubjectZipUrl(activeCluster.id, { quality: 'web', hidePrivate })}
                       count={results.length}
-                      label="ZIP"
-                      variant="compact"
+                      label="Скачать ZIP"
+                      variant="icon"
                       onStartDownload={() => onToast('Архив собирается и начинает скачиваться…')}
                     />
                   )}

@@ -126,23 +126,80 @@ function buildJustifiedRows(list: Photo[], containerWidth: number): LayoutRow[] 
   return rows;
 }
 
+const DAY_FORMATTER = new Intl.DateTimeFormat('ru-RU', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+});
+const MONTH_FORMATTER = new Intl.DateTimeFormat('ru-RU', {
+  month: 'long',
+  year: 'numeric',
+});
+const SHORT_DATE_FORMATTER = new Intl.DateTimeFormat('ru-RU', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
+
+const dayLabelCache = new Map<number, string>();
+const monthLabelCache = new Map<number, string>();
+const shortDateLabelCache = new Map<number, string>();
+
 function formatGroupLabel(iso: string | null, mode: GroupMode): string {
   if (mode === 'flat') return '';
   if (!iso) return 'Без даты';
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return 'Без даты';
+  const t = d.getTime();
+  if (Number.isNaN(t)) return 'Без даты';
 
+  const year = d.getFullYear();
+  const month = d.getMonth();
   if (mode === 'day') {
-    return new Intl.DateTimeFormat('ru-RU', {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-    }).format(d);
+    const key = year * 10000 + (month + 1) * 100 + d.getDate();
+    let cached = dayLabelCache.get(key);
+    if (!cached) {
+      cached = DAY_FORMATTER.format(d);
+      dayLabelCache.set(key, cached);
+    }
+    return cached;
   }
 
-  const label = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric' }).format(d);
-  return label.charAt(0).toUpperCase() + label.slice(1);
+  const key = year * 100 + (month + 1);
+  let cached = monthLabelCache.get(key);
+  if (!cached) {
+    const label = MONTH_FORMATTER.format(d);
+    cached = label.charAt(0).toUpperCase() + label.slice(1);
+    monthLabelCache.set(key, cached);
+  }
+  return cached;
 }
+
+function formatShortDateCached(d: Date): string {
+  const key = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+  let cached = shortDateLabelCache.get(key);
+  if (!cached) {
+    cached = SHORT_DATE_FORMATTER.format(d);
+    shortDateLabelCache.set(key, cached);
+  }
+  return cached;
+}
+
+type VirtualItem =
+  | {
+      kind: 'header';
+      key: string;
+      top: number;
+      height: number;
+      label: string;
+      list: Photo[];
+    }
+  | {
+      kind: 'row';
+      key: string;
+      top: number;
+      height: number;
+      items: Array<{ photo: Photo; width: number; height: number }>;
+    };
 
 interface PhotoTileProps {
   photo: Photo;
@@ -428,18 +485,48 @@ export function PhotoGrid({
     [groups, containerWidth]
   );
 
-  // Exact timeline stops computed deterministically from justified row heights (works even with content-visibility: auto!)
-  const { timelineStops, totalGridHeight } = useMemo(() => {
+  // Exact virtual layout + timeline stops computed deterministically from justified row heights
+  const { virtualItems, timelineStops, totalGridHeight, photoTopMap } = useMemo(() => {
+    const items: VirtualItem[] = [];
     const stops: TimelineStop[] = [];
+    const posMap = new Map<string, { top: number; height: number }>();
     let y = 0;
     const SECTION_GAP = 28; // space-y-7
-    const HEADER_H = 34; // date heading + space-y-2.5
+    const HEADER_H = 34; // date heading (24px) + 10px gap before first row
 
     for (let gi = 0; gi < laidOutGroups.length; gi += 1) {
       const g = laidOutGroups[gi];
-      const rowsHeight = g.rows.reduce((acc, r, ri) => acc + r.height + (ri > 0 ? GAP : 0), 0);
-      const sectionHeight = (g.label ? HEADER_H : 0) + rowsHeight;
+      const sectionStart = y;
 
+      if (g.label) {
+        items.push({
+          kind: 'header',
+          key: `h-${gi}-${g.label}`,
+          top: y,
+          height: 24,
+          label: g.label,
+          list: g.list,
+        });
+        y += HEADER_H;
+      }
+
+      for (let ri = 0; ri < g.rows.length; ri += 1) {
+        const r = g.rows[ri];
+        if (ri > 0) y += GAP;
+        items.push({
+          kind: 'row',
+          key: `r-${gi}-${ri}`,
+          top: y,
+          height: r.height,
+          items: r.items,
+        });
+        for (const cell of r.items) {
+          posMap.set(cell.photo.id, { top: y, height: r.height });
+        }
+        y += r.height;
+      }
+
+      const sectionHeight = y - sectionStart;
       const sampleIso = g.list[0]?.takenAt || g.list[0]?.createdAt || null;
       const sampleDate = sampleIso ? new Date(sampleIso) : null;
       const validDate = sampleDate && !Number.isNaN(sampleDate.getTime()) ? sampleDate : null;
@@ -447,9 +534,7 @@ export function PhotoGrid({
       const monthKey = validDate
         ? `${validDate.getFullYear()}-${String(validDate.getMonth() + 1).padStart(2, '0')}`
         : '';
-      const shortLabel = validDate
-        ? new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' }).format(validDate)
-        : g.label || 'Без даты';
+      const shortLabel = validDate ? formatShortDateCached(validDate) : g.label || 'Без даты';
 
       stops.push({
         key: `${gi}-${g.label}`,
@@ -457,16 +542,92 @@ export function PhotoGrid({
         shortLabel,
         year,
         monthKey,
-        topOffset: y,
+        topOffset: sectionStart,
         height: sectionHeight,
         count: g.list.length,
       });
 
-      y += sectionHeight + (gi < laidOutGroups.length - 1 ? SECTION_GAP : 0);
+      if (gi < laidOutGroups.length - 1) {
+        y += SECTION_GAP;
+      }
     }
 
-    return { timelineStops: stops, totalGridHeight: y };
+    return {
+      virtualItems: items,
+      timelineStops: stops,
+      totalGridHeight: y,
+      photoTopMap: posMap,
+    };
   }, [laidOutGroups]);
+
+  // Track visible vertical viewport window relative to containerRef so only rows in view + buffer mount
+  const [visibleRange, setVisibleRange] = useState<{ start: number; end: number }>({
+    start: 0,
+    end: 2600,
+  });
+
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el || loading) return;
+
+    let rafId: number | null = null;
+    const OVERSCAN_TOP = 1000;
+    const OVERSCAN_BOTTOM = 1400;
+    const BUCKET = 240;
+
+    const updateRange = () => {
+      rafId = null;
+      const node = containerRef.current;
+      if (!node) return;
+      const rect = node.getBoundingClientRect();
+      const viewportTopInGrid = -rect.top;
+      const vh = window.innerHeight || 900;
+      const rawStart = Math.max(0, viewportTopInGrid - OVERSCAN_TOP);
+      const rawEnd = Math.max(vh + OVERSCAN_BOTTOM, viewportTopInGrid + vh + OVERSCAN_BOTTOM);
+      const start = Math.floor(rawStart / BUCKET) * BUCKET;
+      const end = Math.ceil(rawEnd / BUCKET) * BUCKET;
+      setVisibleRange((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
+    };
+
+    const scheduleUpdate = () => {
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(updateRange);
+      }
+    };
+
+    updateRange();
+    window.addEventListener('scroll', scheduleUpdate, { passive: true });
+    window.addEventListener('resize', scheduleUpdate, { passive: true });
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', scheduleUpdate);
+      window.removeEventListener('resize', scheduleUpdate);
+    };
+  }, [loading, totalGridHeight]);
+
+  const visibleItems = useMemo(() => {
+    if (virtualItems.length === 0) return [];
+    let lo = 0;
+    let hi = virtualItems.length - 1;
+    let first = virtualItems.length;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const item = virtualItems[mid];
+      if (item.top + item.height >= visibleRange.start) {
+        first = mid;
+        hi = mid - 1;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    const out: VirtualItem[] = [];
+    for (let i = first; i < virtualItems.length; i += 1) {
+      const item = virtualItems[i];
+      if (item.top > visibleRange.end) break;
+      out.push(item);
+    }
+    return out;
+  }, [virtualItems, visibleRange]);
 
   // Keyboard cursor navigation across justified rows (Arrows, Enter, Space, L, F)
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -496,11 +657,21 @@ export function PhotoGrid({
 
   useEffect(() => {
     if (!focusedId) return;
-    const el = containerRef.current?.querySelector(`[data-photo-id="${CSS.escape(focusedId)}"]`);
-    if (el instanceof HTMLElement) {
-      el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    const containerEl = containerRef.current;
+    if (!containerEl) return;
+    const pos = photoTopMap.get(focusedId);
+    if (!pos) return;
+    const gridPageTop = containerEl.getBoundingClientRect().top + window.scrollY;
+    const itemTop = gridPageTop + pos.top;
+    const itemBottom = itemTop + pos.height;
+    const viewTop = window.scrollY + 72;
+    const viewBottom = window.scrollY + window.innerHeight - 24;
+    if (itemTop < viewTop) {
+      window.scrollTo({ top: Math.max(0, itemTop - 88), behavior: 'smooth' });
+    } else if (itemBottom > viewBottom) {
+      window.scrollTo({ top: Math.max(0, itemBottom - window.innerHeight + 48), behavior: 'smooth' });
     }
-  }, [focusedId]);
+  }, [focusedId, photoTopMap]);
 
   useEffect(() => {
     if (loading || photos.length === 0) return;
@@ -655,17 +826,25 @@ export function PhotoGrid({
         onPointerDown={() => {
           if (focusedId) setFocusedId(null);
         }}
-        className={`space-y-7 w-full min-w-0 overflow-x-hidden ${anySelected ? 'fyr-selecting' : ''}`}
+        className={`relative w-full min-w-0 overflow-x-hidden ${anySelected ? 'fyr-selecting' : ''}`}
+        style={{ height: `${totalGridHeight}px` }}
       >
-      {laidOutGroups.map(({ label, list, rows }) => {
-        const allInGroupSelected = list.length > 0 && list.every((p) => selectedIds.has(p.id));
-        const someInGroupSelected = !allInGroupSelected && list.some((p) => selectedIds.has(p.id));
-        const showCircle = allInGroupSelected || someInGroupSelected || anySelected;
+        {visibleItems.map((item) => {
+          if (item.kind === 'header') {
+            const { label, list } = item;
+            const allInGroupSelected = list.length > 0 && list.every((p) => selectedIds.has(p.id));
+            const someInGroupSelected = !allInGroupSelected && list.some((p) => selectedIds.has(p.id));
+            const showCircle = allInGroupSelected || someInGroupSelected || anySelected;
 
-        return (
-          <section key={label || 'all'} className="space-y-2.5">
-            {label && (
-              <div className="flex items-center select-none">
+            return (
+              <div
+                key={item.key}
+                className="absolute left-0 right-0 top-0 flex items-center select-none"
+                style={{
+                  height: `${item.height}px`,
+                  transform: `translate3d(0, ${item.top}px, 0)`,
+                }}
+              >
                 {canSelect && onToggleSelectGroup ? (
                   <button
                     type="button"
@@ -707,47 +886,48 @@ export function PhotoGrid({
                   </h2>
                 )}
               </div>
-            )}
+            );
+          }
 
-            <div className="flex flex-col" style={{ gap: `${GAP}px` }}>
-              {rows.map((row, rowIdx) => (
-                <div
-                  key={rowIdx}
-                  className="fyr-photo-row flex items-stretch"
-                  style={{ gap: `${GAP}px`, containIntrinsicSize: `auto ${row.height}px` }}
-                >
-                  {row.items.map(({ photo, width, height }) => (
-                    <PhotoTile
-                      key={photo.id}
-                      photo={photo}
-                      width={width}
-                      height={height}
-                      isSelected={selectedIds.has(photo.id)}
-                      isFocused={focusedId === photo.id}
-                      isOwner={isOwner}
-                      canSelect={canSelect}
-                      showExifOverlay={showExifOverlay}
-                      anySelectedRef={anySelectedRef}
-                      onOpenPhoto={onOpenPhoto}
-                      onToggleSelect={onToggleSelect}
-                      onToggleFavorite={onToggleFavorite}
-                      onToggleLike={onToggleLike}
-                    />
-                  ))}
-                </div>
+          return (
+            <div
+              key={item.key}
+              className="fyr-photo-row absolute left-0 right-0 top-0 flex items-stretch"
+              style={{
+                height: `${item.height}px`,
+                gap: `${GAP}px`,
+                transform: `translate3d(0, ${item.top}px, 0)`,
+              }}
+            >
+              {item.items.map(({ photo, width, height }) => (
+                <PhotoTile
+                  key={photo.id}
+                  photo={photo}
+                  width={width}
+                  height={height}
+                  isSelected={selectedIds.has(photo.id)}
+                  isFocused={focusedId === photo.id}
+                  isOwner={isOwner}
+                  canSelect={canSelect}
+                  showExifOverlay={showExifOverlay}
+                  anySelectedRef={anySelectedRef}
+                  onOpenPhoto={onOpenPhoto}
+                  onToggleSelect={onToggleSelect}
+                  onToggleFavorite={onToggleFavorite}
+                  onToggleLike={onToggleLike}
+                />
               ))}
             </div>
-          </section>
-        );
-      })}
+          );
+        })}
 
-      <TimelineScrubber
-        stops={timelineStops}
-        totalGridHeight={totalGridHeight}
-        containerRef={containerRef}
-        isDateGrouped={groupMode !== 'flat'}
-        totalPhotos={photos.length}
-      />
+        <TimelineScrubber
+          stops={timelineStops}
+          totalGridHeight={totalGridHeight}
+          containerRef={containerRef}
+          isDateGrouped={groupMode !== 'flat'}
+          totalPhotos={photos.length}
+        />
       </div>
     </div>
   );

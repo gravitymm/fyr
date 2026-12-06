@@ -7,7 +7,7 @@ interface ZipDownloadButtonProps {
   count: number;
   label?: string;
   onStartDownload?: (quality: 'original' | 'web') => void;
-  variant?: 'pill' | 'compact';
+  variant?: 'pill' | 'compact' | 'icon';
 }
 
 export function ZipDownloadButton({
@@ -48,11 +48,14 @@ export function ZipDownloadButton({
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-haspopup="menu"
+        aria-label={label}
         title={`Скачать все ${count} фото одним ZIP-архивом`}
         className={
-          variant === 'compact'
-            ? 'inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-xs font-medium cursor-pointer transition-colors hover:bg-[var(--surface-hover)]'
-            : 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-medium cursor-pointer transition-colors hover:bg-[var(--surface-hover)]'
+          variant === 'icon'
+            ? 'w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)] shrink-0'
+            : variant === 'compact'
+              ? 'inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-xs font-medium cursor-pointer transition-colors hover:bg-[var(--surface-hover)]'
+              : 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-medium cursor-pointer transition-colors hover:bg-[var(--surface-hover)]'
         }
         style={{
           backgroundColor: 'var(--surface-2)',
@@ -60,9 +63,13 @@ export function ZipDownloadButton({
           color: open ? 'var(--accent)' : 'var(--text)',
         }}
       >
-        <Download className="w-3.5 h-3.5 shrink-0" />
-        <span>{label}</span>
-        <ChevronDown className={`w-3 h-3 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+        <Download className={variant === 'icon' ? 'w-4 h-4 shrink-0' : 'w-3.5 h-3.5 shrink-0'} />
+        {variant !== 'icon' && (
+          <>
+            <span>{label}</span>
+            <ChevronDown className={`w-3 h-3 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+          </>
+        )}
       </button>
 
       {open && (

@@ -846,9 +846,13 @@ export default function App() {
       void loadWithMe();
       // Ensure gallery photos are loaded so Bento showcase tiles have real photos even on direct /about visits
       if (photos.length === 0) {
+        const cacheKey = `all||${hidePrivate ? '1' : '0'}`;
         void api
           .getPhotos({ section: 'all', hidePrivate, sort: 'newest' })
-          .then((list) => setPhotos(list))
+          .then((list) => {
+            photosCacheRef.current.set(cacheKey, list);
+            setPhotos(list);
+          })
           .catch(() => undefined);
       }
     }

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import multer from 'multer';
@@ -531,6 +532,24 @@ app.get('/api/counts', (req, res) => {
   res.json(getCounts(req.isOwner, includePrivate));
 });
 
+function sendJsonCompressed(req: express.Request, res: express.Response, data: unknown) {
+  const json = JSON.stringify(data);
+  const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  if (json.length > 4096 && /\bgzip\b/i.test(acceptEncoding)) {
+    zlib.gzip(Buffer.from(json, 'utf8'), { level: 4 }, (err, compressed) => {
+      if (err) {
+        res.type('application/json; charset=utf-8').send(json);
+        return;
+      }
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.type('application/json; charset=utf-8').send(compressed);
+    });
+    return;
+  }
+  res.type('application/json; charset=utf-8').send(json);
+}
+
 app.get('/api/photos', (req, res) => {
   const includePrivate = req.isOwner && req.query.hidePrivate !== '1';
   const section = typeof req.query.section === 'string' ? req.query.section : 'all';
@@ -539,7 +558,9 @@ app.get('/api/photos', (req, res) => {
   const sort =
     req.query.sort === 'oldest' ? 'oldest' : req.query.sort === 'popular' ? 'popular' : 'newest';
 
-  res.json(
+  sendJsonCompressed(
+    req,
+    res,
     listPhotos({
       isOwner: req.isOwner,
       includePrivate,

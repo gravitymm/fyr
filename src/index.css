@@ -92,7 +92,7 @@ body {
   contain: strict;
 }
 .fyr-photo-row {
-  content-visibility: auto;
+  contain: layout style;
 }
 
 /* Custom subtle scrollbars */
