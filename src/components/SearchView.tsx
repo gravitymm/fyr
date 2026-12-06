@@ -1209,8 +1209,8 @@ export function SearchView({
               type="button"
               disabled={busyAction}
               onClick={() => void handleRecluster()}
-              title="Перегруппировать сьюты и лица"
-              aria-label="Перегруппировать сьюты и лица"
+              title="Добавить одиночные кропы в подходящие группы (существующие группы сохраняются)"
+              aria-label="Добавить одиночные кропы в группы"
               className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
               style={{
                 backgroundColor: 'var(--surface)',

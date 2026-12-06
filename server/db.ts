@@ -2077,13 +2077,12 @@ export function recomputeClusterCentroid(clusterId: string): void {
     .prepare('SELECT cover_detection_id, cover_locked FROM subject_clusters WHERE id = ?')
     .get(clusterId) as { cover_detection_id: string | null; cover_locked: number } | undefined;
 
-  const hasLockedCover =
-    Boolean(cur?.cover_locked) &&
+  const hasExistingCover =
     Boolean(cur?.cover_detection_id) &&
     rows.some((r) => r.id === cur!.cover_detection_id);
 
-  const finalCoverId = hasLockedCover ? cur!.cover_detection_id! : bestCoverId;
-  const finalLocked = hasLockedCover ? 1 : 0;
+  const finalCoverId = hasExistingCover ? cur!.cover_detection_id! : bestCoverId;
+  const finalLocked = hasExistingCover && Boolean(cur?.cover_locked) ? 1 : 0;
 
   db.prepare(`
     UPDATE subject_clusters
@@ -2104,6 +2103,9 @@ export function insertSubjectDetectionAndAssign(data: {
   const storedEmb = normalizeVector(data.embedding);
   const threshold = data.matchThreshold ?? DEFAULT_SUBJECT_THRESHOLD;
   const minMemberThreshold = Math.max(0.25, threshold - 0.15);
+  const isDualHead = storedEmb.length === HEAD_REID_DIM;
+  const queryMega = isDualHead ? normalizeVector(storedEmb.subarray(0, 768)) : storedEmb;
+  const querySscd = isDualHead ? normalizeVector(storedEmb.subarray(768, 1280)) : storedEmb;
 
   // Match against existing clusters (excluding any cluster already present on this exact same photo)
   const usedOnPhoto = new Set(
@@ -2119,7 +2121,7 @@ export function insertSubjectDetectionAndAssign(data: {
     .all() as unknown as Array<{ id: string }>;
 
   let bestClusterId: string | null = null;
-  let bestAvgSim = threshold;
+  let bestScore = threshold;
 
   for (const cl of clusters) {
     if (usedOnPhoto.has(cl.id)) continue;
@@ -2129,20 +2131,64 @@ export function insertSubjectDetectionAndAssign(data: {
     if (memberRows.length === 0) continue;
 
     let sumSim = 0;
+    let sumMega = 0;
+    let sumSscd = 0;
     let validCount = 0;
     let minSim = 1;
+    let minSscd = 1;
+    let maxSim = -1;
+    const centAcc = new Float32Array(storedEmb.length);
+
     for (const mr of memberRows) {
       const mVec = blobToFloat32(mr.embedding);
       if (!mVec || mVec.length !== storedEmb.length) continue;
-      const s = dotProduct(storedEmb, mVec);
+      const nv = normalizeVector(mVec);
+      const s = dotProduct(storedEmb, nv);
       sumSim += s;
       validCount += 1;
       if (s < minSim) minSim = s;
+      if (s > maxSim) maxSim = s;
+      for (let i = 0; i < storedEmb.length; i += 1) centAcc[i] += nv[i];
+
+      if (isDualHead) {
+        const mMega = normalizeVector(nv.subarray(0, 768));
+        const mSscd = normalizeVector(nv.subarray(768, 1280));
+        const ms = dotProduct(queryMega, mMega);
+        const ss = dotProduct(querySscd, mSscd);
+        sumMega += ms;
+        sumSscd += ss;
+        if (ss < minSscd) minSscd = ss;
+      }
     }
     if (validCount === 0) continue;
+
     const avgSim = sumSim / validCount;
-    if (avgSim >= bestAvgSim && minSim >= minMemberThreshold) {
-      bestAvgSim = avgSim;
+    const avgMega = isDualHead ? sumMega / validCount : avgSim;
+    const avgSscd = isDualHead ? sumSscd / validCount : avgSim;
+    const centVec = normalizeVector(centAcc);
+    const centSim = dotProduct(storedEmb, centVec);
+    const centMega = isDualHead ? dotProduct(queryMega, normalizeVector(centVec.subarray(0, 768))) : centSim;
+    const centSscd = isDualHead ? dotProduct(querySscd, normalizeVector(centVec.subarray(768, 1280))) : centSim;
+
+    // 1. Direct match against all members (dual Mega + SSCD agreement for Re-ID embeddings)
+    const directOk =
+      avgSim >= threshold &&
+      minSim >= minMemberThreshold &&
+      (!isDualHead || (avgMega >= 0.48 && avgSscd >= 0.34 && minSscd >= 0.22));
+
+    // 2. Centroid match for larger existing groups (>= 3 crops) so one unusual angle never blocks a clear new crop
+    const centroidOk =
+      validCount >= 3 &&
+      centSim >= Math.min(0.8, threshold + 0.11) &&
+      avgSim >= Math.max(0.42, threshold - 0.04) &&
+      maxSim >= Math.max(0.55, threshold + 0.06) &&
+      (!isDualHead || (centMega >= 0.54 && centSscd >= 0.38));
+
+    if (!directOk && !centroidOk) continue;
+
+    const rankScore = directOk ? avgSim : centSim * 0.92;
+    if (rankScore >= bestScore) {
+      bestScore = rankScore;
       bestClusterId = cl.id;
     }
   }
@@ -2185,34 +2231,37 @@ export function reclusterUnnamedSubjects(threshold = DEFAULT_SUBJECT_THRESHOLD):
   const stage2AvgFloor = Math.max(0.42, stage1Threshold - 0.03); // ~0.46
   const stage2MinMember = Math.max(0.32, stage1Threshold - 0.15); // ~0.34
 
-  // Keep all owner-curated clusters fixed as anchors:
-  // named, linked, hidden, custom-cover-locked, sorted into animal/other, or with pending guest suggestions
+  // Never break apart already-created groups:
+  // Keep every existing multi-crop group (>= 2 detections) AND every owner-curated group
+  // (named, linked, hidden, custom-cover-locked, sorted into animal/other, or with pending guest suggestions) as fixed anchors
   const fixedClusters = db
     .prepare(`
-      SELECT id FROM subject_clusters
-      WHERE name != ''
-         OR link != ''
-         OR is_hidden = 1
-         OR cover_locked = 1
-         OR category != 'person'
-         OR id IN (SELECT DISTINCT cluster_id FROM subject_suggestions WHERE status = 'pending')
+      SELECT c.id FROM subject_clusters c
+      WHERE c.name != ''
+         OR c.link != ''
+         OR c.is_hidden = 1
+         OR c.cover_locked = 1
+         OR c.category != 'person'
+         OR c.id IN (SELECT DISTINCT cluster_id FROM subject_suggestions WHERE status = 'pending')
+         OR (SELECT COUNT(*) FROM subject_detections d WHERE d.cluster_id = c.id) >= 2
     `)
     .all() as unknown as Array<{ id: string }>;
   const fixedIds = new Set(fixedClusters.map((c) => c.id));
 
-  // Unassign detections belonging only to completely untouched unnamed clusters
-  const unnamedClusters = db
+  // Only untouched single-crop clusters (<= 1 detection) can be absorbed into existing groups or combined with each other
+  const singletonClusters = db
     .prepare(`
-      SELECT id FROM subject_clusters
-      WHERE name = ''
-        AND link = ''
-        AND is_hidden = 0
-        AND cover_locked = 0
-        AND category = 'person'
-        AND id NOT IN (SELECT DISTINCT cluster_id FROM subject_suggestions WHERE status = 'pending')
+      SELECT c.id FROM subject_clusters c
+      WHERE c.name = ''
+        AND c.link = ''
+        AND c.is_hidden = 0
+        AND c.cover_locked = 0
+        AND c.category = 'person'
+        AND c.id NOT IN (SELECT DISTINCT cluster_id FROM subject_suggestions WHERE status = 'pending')
+        AND (SELECT COUNT(*) FROM subject_detections d WHERE d.cluster_id = c.id) <= 1
     `)
     .all() as unknown as Array<{ id: string }>;
-  for (const cl of unnamedClusters) {
+  for (const cl of singletonClusters) {
     db.prepare('UPDATE subject_detections SET cluster_id = NULL WHERE cluster_id = ?').run(cl.id);
     db.prepare('DELETE FROM subject_clusters WHERE id = ?').run(cl.id);
   }
