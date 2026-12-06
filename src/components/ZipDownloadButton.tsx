@@ -8,6 +8,7 @@ interface ZipDownloadButtonProps {
   label?: string;
   onStartDownload?: (quality: 'original' | 'web') => void;
   variant?: 'pill' | 'compact' | 'icon';
+  iconOnlyOnMobile?: boolean;
 }
 
 export function ZipDownloadButton({
@@ -17,6 +18,7 @@ export function ZipDownloadButton({
   label = 'Скачать ZIP',
   onStartDownload,
   variant = 'pill',
+  iconOnlyOnMobile = false,
 }: ZipDownloadButtonProps) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -54,7 +56,9 @@ export function ZipDownloadButton({
           variant === 'icon'
             ? 'w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)] shrink-0'
             : variant === 'compact'
-              ? 'inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-xs font-medium cursor-pointer transition-colors hover:bg-[var(--surface-hover)]'
+              ? iconOnlyOnMobile
+                ? 'inline-flex items-center justify-center gap-1.5 h-7 w-7 sm:h-8 sm:w-auto sm:px-3 rounded-full border text-xs font-medium cursor-pointer transition-colors hover:bg-[var(--surface-hover)] shrink-0'
+                : 'inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-xs font-medium cursor-pointer transition-colors hover:bg-[var(--surface-hover)]'
               : 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-medium cursor-pointer transition-colors hover:bg-[var(--surface-hover)]'
         }
         style={{
@@ -66,8 +70,12 @@ export function ZipDownloadButton({
         <Download className={variant === 'icon' ? 'w-4 h-4 shrink-0' : 'w-3.5 h-3.5 shrink-0'} />
         {variant !== 'icon' && (
           <>
-            <span>{label}</span>
-            <ChevronDown className={`w-3 h-3 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+            <span className={iconOnlyOnMobile ? 'hidden sm:inline' : undefined}>{label}</span>
+            <ChevronDown
+              className={`w-3 h-3 shrink-0 transition-transform ${open ? 'rotate-180' : ''} ${
+                iconOnlyOnMobile ? 'hidden sm:inline' : ''
+              }`}
+            />
           </>
         )}
       </button>

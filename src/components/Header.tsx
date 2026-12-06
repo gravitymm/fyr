@@ -135,18 +135,18 @@ export function Header({
   return (
     <div className="sticky top-0 z-40 shrink-0">
       <header
-        className="h-14 border-b backdrop-blur-xl px-3 sm:px-4 md:px-5 flex items-center justify-between gap-2 sm:gap-3"
+        className="h-14 border-b backdrop-blur-xl px-2.5 sm:px-4 md:px-5 flex items-center justify-between gap-1.5 sm:gap-3"
         style={{
           backgroundColor: 'var(--header-bg)',
           borderColor: 'var(--border)',
         }}
       >
         {/* Left: Brand + pill tabs (+ inline About sub-tabs on desktop) */}
-        <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
           <a
             href="/"
             onClick={handleLogoClick}
-            className="text-base sm:text-lg font-bold tracking-tight px-1.5 sm:px-2 py-1 rounded-lg mr-1 sm:mr-2 shrink-0 cursor-pointer select-none transition-opacity hover:opacity-80"
+            className="text-[15px] sm:text-lg font-bold tracking-tight px-1 sm:px-2 py-1 rounded-lg mr-0.5 sm:mr-2 shrink-0 max-w-[72px] sm:max-w-none truncate cursor-pointer select-none transition-opacity hover:opacity-80"
             style={{ color: 'var(--text)' }}
           >
             {siteName || 'фыр'}
@@ -176,7 +176,7 @@ export function Header({
               ref={mainNav.registerItem('gallery')}
               href="/"
               onClick={(e) => handleLinkClick(e, '/')}
-              className="relative z-10 px-2.5 sm:px-3.5 py-1.5 rounded-xl text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer border border-transparent"
+              className="relative z-10 px-2 sm:px-3.5 py-1.5 rounded-xl text-[12.5px] sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer border border-transparent"
               style={{ color: activeTab === 'gallery' ? 'var(--text)' : 'var(--muted)' }}
             >
               галерея
@@ -186,7 +186,7 @@ export function Header({
               ref={mainNav.registerItem('about')}
               href="/about"
               onClick={(e) => handleLinkClick(e, '/about')}
-              className="relative z-10 px-2.5 sm:px-3.5 py-1.5 rounded-xl text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer border border-transparent"
+              className="relative z-10 px-2 sm:px-3.5 py-1.5 rounded-xl text-[12.5px] sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer border border-transparent"
               style={{ color: activeTab === 'about' ? 'var(--text)' : 'var(--muted)' }}
             >
               обо мне
@@ -247,7 +247,7 @@ export function Header({
         </div>
 
         {/* Right controls */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {isOwner && (
             <>
               <button
@@ -270,14 +270,14 @@ export function Header({
                 onClick={onOpenUpload}
                 title="Загрузить фото"
                 aria-label="Загрузить фото"
-                className="inline-flex items-center justify-center gap-1.5 h-8 w-8 sm:w-auto sm:px-3.5 rounded-full text-xs font-medium border transition-opacity hover:opacity-90 cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center justify-center gap-1.5 h-7 w-7 sm:h-8 sm:w-auto sm:px-3.5 rounded-full text-xs font-medium border transition-opacity hover:opacity-90 cursor-pointer whitespace-nowrap"
                 style={{
                   backgroundColor: 'var(--accent)',
                   borderColor: 'var(--accent)',
                   color: 'var(--accent-fg)',
                 }}
               >
-                <Plus className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                <Plus className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">загрузить</span>
               </button>
             </>
@@ -288,14 +288,14 @@ export function Header({
             onClick={onToggleTheme}
             aria-label="Сменить тему"
             title={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
-            className="w-8 h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer"
+            className="w-7 h-7 sm:w-8 sm:h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer"
             style={{
               backgroundColor: 'var(--surface)',
               borderColor: 'var(--border)',
               color: 'var(--text-2)',
             }}
           >
-            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            {theme === 'dark' ? <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
           </button>
 
           {/* Combined Settings Menu (EXIF overlay + Keyboard shortcuts) */}
@@ -309,7 +309,7 @@ export function Header({
               title="Настройки"
               aria-label="Настройки"
               aria-expanded={settingsMenuOpen}
-              className="relative w-8 h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer hover:bg-[var(--surface-hover)]"
+              className="relative w-7 h-7 sm:w-8 sm:h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer hover:bg-[var(--surface-hover)]"
               style={{
                 backgroundColor: settingsMenuOpen ? 'var(--accent-soft)' : 'var(--surface)',
                 borderColor: settingsMenuOpen ? 'var(--accent-border)' : 'var(--border)',
@@ -317,7 +317,7 @@ export function Header({
               }}
             >
               <Settings
-                className={`w-4 h-4 transition-transform duration-200 ${settingsMenuOpen ? 'rotate-45' : ''}`}
+                className={`w-3.5 h-3.5 sm:w-4 sm:h-4 transition-transform duration-200 ${settingsMenuOpen ? 'rotate-45' : ''}`}
               />
               {showExifOverlay && !settingsMenuOpen && (
                 <span
@@ -396,7 +396,7 @@ export function Header({
                 onClick={() => setAccountMenuOpen((v) => !v)}
                 title={ownerName}
                 aria-expanded={accountMenuOpen}
-                className="relative w-8 h-8 rounded-full border overflow-hidden flex items-center justify-center cursor-pointer transition-all"
+                className="relative w-7 h-7 sm:w-8 sm:h-8 rounded-full border overflow-hidden flex items-center justify-center cursor-pointer transition-all"
                 style={{
                   backgroundColor: 'var(--surface)',
                   borderColor: 'var(--accent-border)',

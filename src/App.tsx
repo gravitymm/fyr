@@ -2168,13 +2168,13 @@ export default function App() {
           {/* Flat full-width header matching main site style */}
           <div className="sticky top-0 z-40 shrink-0">
             <header
-              className="h-14 border-b backdrop-blur-xl px-4 md:px-5 flex items-center justify-between gap-3"
+              className="h-14 border-b backdrop-blur-xl px-2.5 sm:px-4 md:px-5 flex items-center justify-between gap-1.5 sm:gap-3"
               style={{
                 backgroundColor: 'var(--header-bg)',
                 borderColor: 'var(--border)',
               }}
             >
-              <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
+              <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
                 <a
                   href="/"
                   onClick={(e) => {
@@ -2182,20 +2182,20 @@ export default function App() {
                     navigate('/');
                   }}
                   title="Перейти на основной сайт"
-                  className="text-lg font-bold tracking-tight px-2 py-1 rounded-lg mr-2 shrink-0 select-none transition-opacity hover:opacity-80"
+                  className="text-[15px] sm:text-lg font-bold tracking-tight px-1 sm:px-2 py-1 rounded-lg mr-0.5 sm:mr-2 shrink-0 max-w-[72px] sm:max-w-none truncate select-none transition-opacity hover:opacity-80"
                   style={{ color: 'var(--text)' }}
                 >
                   {about.siteName || 'фыр'}
                 </a>
 
-                <nav className="flex items-center gap-1 shrink-0" aria-label="Навигация">
+                <nav className="flex items-center gap-0.5 sm:gap-1 shrink-0" aria-label="Навигация">
                   <a
                     href={`/share/${encodeURIComponent(route.shareColToken)}`}
                     onClick={(e) => {
                       e.preventDefault();
                       navigate(`/share/${encodeURIComponent(route.shareColToken!)}`);
                     }}
-                    className="px-3.5 py-1.5 rounded-xl text-[13px] font-medium whitespace-nowrap transition-all cursor-pointer border"
+                    className="px-2 sm:px-3.5 py-1.5 rounded-xl text-[12.5px] sm:text-[13px] font-medium whitespace-nowrap transition-all cursor-pointer border"
                     style={
                       route.tab === 'gallery'
                         ? {
@@ -2218,7 +2218,7 @@ export default function App() {
                       e.preventDefault();
                       navigate(`/share/${encodeURIComponent(route.shareColToken!)}/about`);
                     }}
-                    className="px-3.5 py-1.5 rounded-xl text-[13px] font-medium whitespace-nowrap transition-all cursor-pointer border"
+                    className="px-2 sm:px-3.5 py-1.5 rounded-xl text-[12.5px] sm:text-[13px] font-medium whitespace-nowrap transition-all cursor-pointer border"
                     style={
                       route.tab === 'about'
                         ? {
@@ -2286,7 +2286,7 @@ export default function App() {
                 )}
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
                 <a
                   href="/"
                   onClick={(e) => {
@@ -2294,7 +2294,7 @@ export default function App() {
                     navigate('/');
                   }}
                   title="Открыть основной сайт"
-                  className="inline-flex items-center gap-1 h-8 px-3 rounded-full border text-xs font-medium whitespace-nowrap transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1 h-7 px-2 sm:h-8 sm:px-3 rounded-full border text-[11.5px] sm:text-xs font-medium whitespace-nowrap transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
                   style={{
                     backgroundColor: 'var(--surface)',
                     borderColor: 'var(--border)',
@@ -2317,6 +2317,7 @@ export default function App() {
                       count={sharedCollection.photos.length}
                       label="ZIP"
                       variant="compact"
+                      iconOnlyOnMobile
                       onStartDownload={() => pushToast('Архив собирается и начинает скачиваться…')}
                     />
                   )}
@@ -2326,14 +2327,14 @@ export default function App() {
                   onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
                   title={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
                   aria-label="Сменить тему"
-                  className="w-8 h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer"
+                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer"
                   style={{
                     backgroundColor: 'var(--surface)',
                     borderColor: 'var(--border)',
                     color: 'var(--text-2)',
                   }}
                 >
-                  {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                  {theme === 'dark' ? <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
                 </button>
               </div>
             </header>
