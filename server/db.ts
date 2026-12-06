@@ -2185,15 +2185,32 @@ export function reclusterUnnamedSubjects(threshold = DEFAULT_SUBJECT_THRESHOLD):
   const stage2AvgFloor = Math.max(0.42, stage1Threshold - 0.03); // ~0.46
   const stage2MinMember = Math.max(0.32, stage1Threshold - 0.15); // ~0.34
 
-  // Keep all owner-named or explicitly hidden clusters fixed as anchors
+  // Keep all owner-curated clusters fixed as anchors:
+  // named, linked, hidden, custom-cover-locked, sorted into animal/other, or with pending guest suggestions
   const fixedClusters = db
-    .prepare("SELECT id FROM subject_clusters WHERE name != '' OR is_hidden = 1")
+    .prepare(`
+      SELECT id FROM subject_clusters
+      WHERE name != ''
+         OR link != ''
+         OR is_hidden = 1
+         OR cover_locked = 1
+         OR category != 'person'
+         OR id IN (SELECT DISTINCT cluster_id FROM subject_suggestions WHERE status = 'pending')
+    `)
     .all() as unknown as Array<{ id: string }>;
   const fixedIds = new Set(fixedClusters.map((c) => c.id));
 
-  // Unassign detections belonging to unnamed non-hidden clusters
+  // Unassign detections belonging only to completely untouched unnamed clusters
   const unnamedClusters = db
-    .prepare("SELECT id FROM subject_clusters WHERE name = '' AND is_hidden = 0")
+    .prepare(`
+      SELECT id FROM subject_clusters
+      WHERE name = ''
+        AND link = ''
+        AND is_hidden = 0
+        AND cover_locked = 0
+        AND category = 'person'
+        AND id NOT IN (SELECT DISTINCT cluster_id FROM subject_suggestions WHERE status = 'pending')
+    `)
     .all() as unknown as Array<{ id: string }>;
   for (const cl of unnamedClusters) {
     db.prepare('UPDATE subject_detections SET cluster_id = NULL WHERE cluster_id = ?').run(cl.id);
@@ -2958,18 +2975,40 @@ export function mergeMultipleSubjectClusters(clusterIds: string[]): string | nul
   const uniqueIds = Array.from(new Set(clusterIds.map((s) => s.trim()).filter(Boolean)));
   if (uniqueIds.length < 2) return null;
 
-  const existing: Array<{ id: string; name: string; link: string; photoCount: number }> = [];
-  const getClusterStmt = db.prepare('SELECT id, name, link FROM subject_clusters WHERE id = ?');
+  const existing: Array<{
+    id: string;
+    name: string;
+    link: string;
+    category: SubjectCategory;
+    coverDetectionId: string | null;
+    coverLocked: boolean;
+    photoCount: number;
+  }> = [];
+  const getClusterStmt = db.prepare(
+    'SELECT id, name, link, category, cover_detection_id, cover_locked FROM subject_clusters WHERE id = ?'
+  );
   const countStmt = db.prepare('SELECT COUNT(DISTINCT photo_id) AS cnt FROM subject_detections WHERE cluster_id = ?');
 
   for (const cid of uniqueIds) {
-    const row = getClusterStmt.get(cid) as { id: string; name: string; link: string } | undefined;
+    const row = getClusterStmt.get(cid) as
+      | {
+          id: string;
+          name: string;
+          link: string;
+          category: string;
+          cover_detection_id: string | null;
+          cover_locked: number;
+        }
+      | undefined;
     if (!row) continue;
     const cntRow = countStmt.get(cid) as { cnt: number };
     existing.push({
       id: row.id,
       name: row.name || '',
       link: row.link || '',
+      category: normalizeSubjectCategory(row.category),
+      coverDetectionId: row.cover_detection_id || null,
+      coverLocked: Boolean(row.cover_locked),
       photoCount: cntRow.cnt || 0,
     });
   }
@@ -2987,6 +3026,9 @@ export function mergeMultipleSubjectClusters(clusterIds: string[]): string | nul
   const absorbed = existing.slice(1);
   let finalName = keep.name;
   let finalLink = keep.link;
+  let finalCategory = keep.category;
+  let finalCoverId = keep.coverLocked ? keep.coverDetectionId : null;
+  let finalCoverLocked = keep.coverLocked;
 
   const moveDetStmt = db.prepare('UPDATE subject_detections SET cluster_id = ? WHERE cluster_id = ?');
   const moveSugStmt = db.prepare('UPDATE subject_suggestions SET cluster_id = ? WHERE cluster_id = ?');
@@ -2997,11 +3039,32 @@ export function mergeMultipleSubjectClusters(clusterIds: string[]): string | nul
     moveSugStmt.run(keep.id, drop.id);
     if (!finalName && drop.name) finalName = drop.name;
     if (!finalLink && drop.link) finalLink = drop.link;
+    if (finalCategory === 'person' && drop.category !== 'person') finalCategory = drop.category;
+    if (!finalCoverLocked && drop.coverLocked && drop.coverDetectionId) {
+      finalCoverId = drop.coverDetectionId;
+      finalCoverLocked = true;
+    }
     delStmt.run(drop.id);
   }
 
-  if (finalName !== keep.name || finalLink !== keep.link) {
-    db.prepare('UPDATE subject_clusters SET name = ?, link = ? WHERE id = ?').run(finalName, finalLink, keep.id);
+  if (
+    finalName !== keep.name ||
+    finalLink !== keep.link ||
+    finalCategory !== keep.category ||
+    finalCoverLocked !== keep.coverLocked
+  ) {
+    if (finalCoverLocked && finalCoverId) {
+      db.prepare(
+        'UPDATE subject_clusters SET name = ?, link = ?, category = ?, cover_detection_id = ?, cover_locked = 1 WHERE id = ?'
+      ).run(finalName, finalLink, finalCategory, finalCoverId, keep.id);
+    } else {
+      db.prepare('UPDATE subject_clusters SET name = ?, link = ?, category = ? WHERE id = ?').run(
+        finalName,
+        finalLink,
+        finalCategory,
+        keep.id
+      );
+    }
   }
 
   recomputeClusterCentroid(keep.id);

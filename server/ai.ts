@@ -66,6 +66,7 @@ class AiSearchService {
   private lastError: string | null = null;
   private textVecCache = new Map<string, Float32Array>();
   private uploadHoldCount = 0;
+  private needsPostBatchRecluster = false;
 
   public beginUploadHold(): void {
     this.uploadHoldCount += 1;
@@ -210,6 +211,7 @@ class AiSearchService {
     );
     this.queue = [];
     this.queuedSet.clear();
+    this.needsPostBatchRecluster = true;
     return this.enqueueAllUnindexed();
   }
 
@@ -274,8 +276,10 @@ class AiSearchService {
         }
       }
 
-      // Run global order-independent agglomerative clustering after a batch completes
-      if (indexedInBatch > 0) {
+      // Only run global agglomerative reclustering after an explicit full reindex — never wipe/reshuffle
+      // existing clusters on routine single/batch photo uploads (insertSubjectDetectionAndAssign already matches them)
+      if (indexedInBatch > 0 && this.needsPostBatchRecluster && this.queue.length === 0) {
+        this.needsPostBatchRecluster = false;
         try {
           reclusterUnnamedSubjects();
         } catch (err) {
