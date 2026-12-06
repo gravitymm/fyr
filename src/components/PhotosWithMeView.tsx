@@ -356,6 +356,7 @@ export function PhotosWithMeView({
 
   function handleDropzoneDrop(e: React.DragEvent) {
     e.preventDefault();
+    e.stopPropagation();
     setDraggingOverUpload(false);
     const files = Array.from(e.dataTransfer.files || []).filter((f) => f.type.startsWith('image/'));
     onOpenSubmit(files.length > 0 ? files : undefined);

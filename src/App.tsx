@@ -6,6 +6,7 @@ import {
   Moon,
   Share2,
   Sun,
+  UploadCloud,
 } from 'lucide-react';
 import { api, DuplicateUploadError } from './api';
 import { Header, type AboutSubTab, type MainTab } from './components/Header';
@@ -24,7 +25,14 @@ import { FursuitProfileView } from './components/FursuitProfileView';
 import { EventsView, type EventSavePayload } from './components/EventsView';
 import { PhotosWithMeView } from './components/PhotosWithMeView';
 import { GuestPhotoSubmitModal } from './components/GuestPhotoSubmitModal';
-import { UploadModal, isArchiveFile, type UploadStartPayload } from './components/UploadModal';
+import {
+  UploadModal,
+  extractDroppedFiles,
+  isArchiveFile,
+  isUploadableImageFile,
+  readSavedConcurrency,
+  type UploadStartPayload,
+} from './components/UploadModal';
 import {
   UploadProgressWidget,
   type UploadItemState,
@@ -482,6 +490,8 @@ export default function App() {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadJob, setUploadJob] = useState<UploadJobState | null>(null);
   const uploadDismissTimer = useRef<number | null>(null);
+  const [pageDropActive, setPageDropActive] = useState(false);
+  const pageDragDepthRef = useRef(0);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -1946,6 +1956,132 @@ export default function App() {
 
   const isIsolatedSharePage = Boolean(route.shareColToken || route.shareToken);
 
+  const canDropToWithMe =
+    route.tab === 'about' &&
+    route.aboutSubTab === 'photos' &&
+    !isIsolatedSharePage &&
+    !submitWithMeOpen &&
+    !uploadOpen &&
+    !authModalOpen &&
+    !shortcutsOpen;
+
+  const canDropToGallery =
+    auth.isOwner &&
+    route.tab === 'gallery' &&
+    !isIsolatedSharePage &&
+    !uploadOpen &&
+    !authModalOpen &&
+    !shortcutsOpen &&
+    !shareModalTarget &&
+    effectiveSection !== 'trash' &&
+    effectiveSection !== 'shares';
+
+  const handleStartUploadRef = useRef(handleStartUpload);
+  handleStartUploadRef.current = handleStartUpload;
+
+  const uploadActiveRef = useRef(false);
+  uploadActiveRef.current = Boolean(uploadJob?.active);
+
+  useEffect(() => {
+    if (!canDropToGallery && !canDropToWithMe) {
+      pageDragDepthRef.current = 0;
+      setPageDropActive(false);
+      return;
+    }
+
+    function hasExternalFiles(dt: DataTransfer | null): boolean {
+      if (!dt) return false;
+      return Array.from(dt.types || []).includes('Files');
+    }
+
+    function resetDrag() {
+      pageDragDepthRef.current = 0;
+      setPageDropActive(false);
+    }
+
+    function onDragEnter(e: DragEvent) {
+      if (!hasExternalFiles(e.dataTransfer) || hasOpenModalDialog()) return;
+      pageDragDepthRef.current += 1;
+      setPageDropActive(true);
+    }
+
+    function onDragOver(e: DragEvent) {
+      if (!hasExternalFiles(e.dataTransfer) || hasOpenModalDialog()) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      if (pageDragDepthRef.current === 0) pageDragDepthRef.current = 1;
+      setPageDropActive(true);
+    }
+
+    function onDragLeave(e: DragEvent) {
+      if (pageDragDepthRef.current > 0) {
+        pageDragDepthRef.current -= 1;
+      }
+      if (pageDragDepthRef.current <= 0 || e.relatedTarget === null) {
+        resetDrag();
+      }
+    }
+
+    function onDrop(e: DragEvent) {
+      const hadFiles = hasExternalFiles(e.dataTransfer);
+      resetDrag();
+      if (!hadFiles || e.defaultPrevented || hasOpenModalDialog()) return;
+      e.preventDefault();
+
+      const dt = e.dataTransfer;
+      void extractDroppedFiles(dt).then((dropped) => {
+        if (canDropToWithMe) {
+          const images = dropped.filter((f) => isUploadableImageFile(f));
+          if (images.length === 0) {
+            pushToast('Поддерживаются только изображения', 'error');
+            return;
+          }
+          setSubmitWithMeInitialFiles(images);
+          setSubmitWithMeOpen(true);
+          return;
+        }
+
+        if (uploadActiveRef.current) {
+          pushToast('Дождитесь завершения текущей загрузки', 'error');
+          return;
+        }
+
+        const accepted = dropped.filter((f) => isUploadableImageFile(f) || isArchiveFile(f));
+        if (accepted.length === 0) {
+          pushToast('Поддерживаются только фото и архивы', 'error');
+          return;
+        }
+
+        handleStartUploadRef.current({
+          files: accepted,
+          albumId: route.albumId || null,
+          place: '',
+          title: '',
+          isPrivate: effectiveSection === 'private' || Boolean(activeAlbum?.isPrivate),
+          isFavorite: effectiveSection === 'favorites',
+          lat: null,
+          lng: null,
+          concurrency: readSavedConcurrency(),
+        });
+      });
+    }
+
+    window.addEventListener('dragenter', onDragEnter);
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('drop', onDrop);
+    window.addEventListener('dragend', resetDrag);
+    window.addEventListener('blur', resetDrag);
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter);
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('drop', onDrop);
+      window.removeEventListener('dragend', resetDrag);
+      window.removeEventListener('blur', resetDrag);
+    };
+  }, [canDropToGallery, canDropToWithMe, route.albumId, effectiveSection, activeAlbum?.isPrivate, pushToast]);
+
   function renderAboutContent(isShareContext: boolean) {
     const sharePrefix = isShareContext && route.shareColToken ? `/share/${encodeURIComponent(route.shareColToken)}` : '';
     const effectiveOwner = auth.isOwner && !isShareContext;
@@ -2661,6 +2797,48 @@ export default function App() {
         offsetBottom={Boolean(uploadJob)}
         onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
       />
+
+      {pageDropActive && (canDropToGallery || canDropToWithMe) && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-50 pointer-events-none bg-black/55 backdrop-blur-[3px] p-5 sm:p-8 flex items-center justify-center animate-fade-in"
+        >
+          <div
+            className="w-full max-w-lg rounded-3xl border-2 border-dashed px-6 py-10 flex flex-col items-center justify-center text-center gap-3 shadow-2xl"
+            style={{
+              backgroundColor: 'var(--surface)',
+              borderColor: 'var(--accent)',
+            }}
+          >
+            <div
+              className="w-12 h-12 rounded-2xl border flex items-center justify-center"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                borderColor: 'var(--accent-border)',
+                color: 'var(--accent)',
+              }}
+            >
+              <UploadCloud className="w-6 h-6" />
+            </div>
+            <div className="text-base font-semibold" style={{ color: 'var(--text)' }}>
+              {canDropToWithMe
+                ? 'Отпустите, чтобы добавить в «Фото со мной»'
+                : activeAlbum
+                  ? `Отпустите, чтобы загрузить в альбом «${activeAlbum.name}»`
+                  : effectiveSection === 'favorites'
+                    ? 'Отпустите, чтобы загрузить в избранное'
+                    : effectiveSection === 'private'
+                      ? 'Отпустите, чтобы загрузить в скрытое'
+                      : 'Отпустите, чтобы загрузить в галерею'}
+            </div>
+            <div className="text-xs" style={{ color: 'var(--muted)' }}>
+              {canDropToWithMe
+                ? 'Поддерживаются изображения (JPG, PNG, WEBP, AVIF)'
+                : 'Фото (JPG, PNG, WEBP, AVIF), папки или архивы (.zip, .7z, .rar, .tar)'}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

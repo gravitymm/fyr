@@ -4,9 +4,76 @@ import { MapPicker } from './MapPicker';
 import type { Album } from '../../shared/types';
 
 const ARCHIVE_EXT_RE = /\.(zip|7z|rar|tar|tgz|tar\.gz|gz)$/i;
+const IMAGE_EXT_RE = /\.(jpe?g|png|webp|avif|gif|heic|heif)$/i;
 
 export function isArchiveFile(file: File): boolean {
   return ARCHIVE_EXT_RE.test(file.name);
+}
+
+export function isUploadableImageFile(file: File): boolean {
+  return file.type.startsWith('image/') || IMAGE_EXT_RE.test(file.name);
+}
+
+interface WebkitFileSystemEntry {
+  isFile: boolean;
+  isDirectory: boolean;
+  file?: (cb: (f: File) => void, err?: (e: unknown) => void) => void;
+  createReader?: () => {
+    readEntries: (cb: (entries: WebkitFileSystemEntry[]) => void, err?: (e: unknown) => void) => void;
+  };
+}
+
+async function readEntryFiles(entry: WebkitFileSystemEntry): Promise<File[]> {
+  if (entry.isFile && entry.file) {
+    return new Promise<File[]>((resolve) => {
+      entry.file!(
+        (f) => resolve([f]),
+        () => resolve([])
+      );
+    });
+  }
+  if (entry.isDirectory && entry.createReader) {
+    const reader = entry.createReader();
+    const out: File[] = [];
+    while (true) {
+      const batch = await new Promise<WebkitFileSystemEntry[]>((resolve) => {
+        reader.readEntries(
+          (entries) => resolve(entries),
+          () => resolve([])
+        );
+      });
+      if (batch.length === 0) break;
+      for (const child of batch) {
+        const nested = await readEntryFiles(child);
+        for (const f of nested) out.push(f);
+      }
+    }
+    return out;
+  }
+  return [];
+}
+
+export async function extractDroppedFiles(dataTransfer: DataTransfer | null): Promise<File[]> {
+  if (!dataTransfer) return [];
+  const fallbackFiles = Array.from(dataTransfer.files || []);
+  const items = dataTransfer.items ? Array.from(dataTransfer.items) : [];
+  const entries: WebkitFileSystemEntry[] = [];
+  for (const item of items) {
+    const withEntry = item as DataTransferItem & { webkitGetAsEntry?: () => WebkitFileSystemEntry | null };
+    if (typeof withEntry.webkitGetAsEntry === 'function') {
+      const entry = withEntry.webkitGetAsEntry();
+      if (entry) entries.push(entry);
+    }
+  }
+  if (entries.length > 0 && entries.some((e) => e.isDirectory)) {
+    const collected: File[] = [];
+    for (const entry of entries) {
+      const list = await readEntryFiles(entry);
+      for (const f of list) collected.push(f);
+    }
+    if (collected.length > 0) return collected;
+  }
+  return fallbackFiles;
 }
 
 function formatFileSize(bytes: number): string {
@@ -30,7 +97,7 @@ export interface UploadStartPayload {
 const CONCURRENCY_STORAGE_KEY = 'fyr_upload_concurrency';
 const CONCURRENCY_OPTIONS = [1, 2, 4, 6, 8] as const;
 
-function readSavedConcurrency(): number {
+export function readSavedConcurrency(): number {
   try {
     const raw = Number(window.localStorage.getItem(CONCURRENCY_STORAGE_KEY));
     if (Number.isInteger(raw) && raw >= 1 && raw <= 8) return raw;
@@ -142,12 +209,12 @@ export function UploadModal({
     }
   }
 
-  function addFiles(fileList: FileList | null) {
+  function addFiles(fileList: FileList | File[] | null) {
     if (!fileList) return;
     const accepted: QueuedFile[] = [];
     for (const file of Array.from(fileList)) {
       const archive = isArchiveFile(file);
-      if (!archive && !file.type.startsWith('image/')) continue;
+      if (!archive && !isUploadableImageFile(file)) continue;
       accepted.push({
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
         file,
@@ -283,8 +350,9 @@ export function UploadModal({
           onDragLeave={() => setDragging(false)}
           onDrop={(e) => {
             e.preventDefault();
+            e.stopPropagation();
             setDragging(false);
-            addFiles(e.dataTransfer.files);
+            void extractDroppedFiles(e.dataTransfer).then((files) => addFiles(files));
           }}
           onClick={() => inputRef.current?.click()}
           className="rounded-2xl border-2 border-dashed p-5 flex flex-col items-center justify-center text-center gap-1.5 cursor-pointer transition-colors"
