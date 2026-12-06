@@ -90,7 +90,7 @@ import {
   type ZipPhotoRow,
 } from './db.js';
 import { aiSearch } from './ai.js';
-import { renderHtmlWithOg } from './og.js';
+import { renderHtmlWithOg, renderOgPreviewImage } from './og.js';
 import { sanitizeZipSegment, streamZipToResponse, type ZipFileEntry } from './zip.js';
 import {
   backfillMissingPhotoHashes,
@@ -1926,6 +1926,41 @@ app.delete('/api/search/models/:slot', requireOwner, async (req, res) => {
   }
   const status = await aiSearch.removeCustomModel(slot);
   res.json(status);
+});
+
+// Dynamic 1200x630 OpenGraph collage previews for Telegram / Discord
+app.get('/api/og/preview/home', async (_req, res) => {
+  try {
+    const buf = await renderOgPreviewImage('home');
+    if (!buf) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=900');
+    res.type('image/jpeg').send(buf);
+  } catch {
+    res.status(500).end();
+  }
+});
+
+app.get('/api/og/preview/:kind/:id', async (req, res) => {
+  const kind = String(req.params.kind || '');
+  const id = String(req.params.id || '');
+  if (kind !== 'share' && kind !== 'album' && kind !== 'subject' && kind !== 'photo' && kind !== 's') {
+    res.status(404).end();
+    return;
+  }
+  try {
+    const buf = await renderOgPreviewImage(kind, id);
+    if (!buf) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.type('image/jpeg').send(buf);
+  } catch {
+    res.status(500).end();
+  }
 });
 
 // Error handler (including multer file size/type errors)
