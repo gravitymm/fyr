@@ -91,6 +91,9 @@ body {
 .fyr-photo-tile {
   contain: strict;
 }
+.fyr-photo-tile img {
+  -webkit-user-drag: none;
+}
 .fyr-photo-row {
   contain: layout style;
 }

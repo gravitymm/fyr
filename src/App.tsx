@@ -29,6 +29,7 @@ import {
   UploadModal,
   extractDroppedFiles,
   isArchiveFile,
+  isExternalOsFileDrag,
   isUploadableImageFile,
   readSavedConcurrency,
   type UploadStartPayload,
@@ -1956,25 +1957,17 @@ export default function App() {
 
   const isIsolatedSharePage = Boolean(route.shareColToken || route.shareToken);
 
-  const canDropToWithMe =
-    route.tab === 'about' &&
-    route.aboutSubTab === 'photos' &&
-    !isIsolatedSharePage &&
-    !submitWithMeOpen &&
-    !uploadOpen &&
-    !authModalOpen &&
-    !shortcutsOpen;
-
-  const canDropToGallery =
+  const canDropToPhotosPage =
     auth.isOwner &&
     route.tab === 'gallery' &&
+    effectiveSection === 'all' &&
+    !route.albumId &&
+    !route.photoId &&
     !isIsolatedSharePage &&
     !uploadOpen &&
     !authModalOpen &&
     !shortcutsOpen &&
-    !shareModalTarget &&
-    effectiveSection !== 'trash' &&
-    effectiveSection !== 'shares';
+    !shareModalTarget;
 
   const handleStartUploadRef = useRef(handleStartUpload);
   handleStartUploadRef.current = handleStartUpload;
@@ -1982,31 +1975,34 @@ export default function App() {
   const uploadActiveRef = useRef(false);
   uploadActiveRef.current = Boolean(uploadJob?.active);
 
+  const internalDragRef = useRef(false);
+
   useEffect(() => {
-    if (!canDropToGallery && !canDropToWithMe) {
+    if (!canDropToPhotosPage) {
       pageDragDepthRef.current = 0;
+      internalDragRef.current = false;
       setPageDropActive(false);
       return;
     }
 
-    function hasExternalFiles(dt: DataTransfer | null): boolean {
-      if (!dt) return false;
-      return Array.from(dt.types || []).includes('Files');
-    }
-
     function resetDrag() {
       pageDragDepthRef.current = 0;
+      internalDragRef.current = false;
       setPageDropActive(false);
     }
 
+    function onDragStart() {
+      internalDragRef.current = true;
+    }
+
     function onDragEnter(e: DragEvent) {
-      if (!hasExternalFiles(e.dataTransfer) || hasOpenModalDialog()) return;
+      if (internalDragRef.current || !isExternalOsFileDrag(e.dataTransfer) || hasOpenModalDialog()) return;
       pageDragDepthRef.current += 1;
       setPageDropActive(true);
     }
 
     function onDragOver(e: DragEvent) {
-      if (!hasExternalFiles(e.dataTransfer) || hasOpenModalDialog()) return;
+      if (internalDragRef.current || !isExternalOsFileDrag(e.dataTransfer) || hasOpenModalDialog()) return;
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
       if (pageDragDepthRef.current === 0) pageDragDepthRef.current = 1;
@@ -2018,29 +2014,20 @@ export default function App() {
         pageDragDepthRef.current -= 1;
       }
       if (pageDragDepthRef.current <= 0 || e.relatedTarget === null) {
-        resetDrag();
+        pageDragDepthRef.current = 0;
+        setPageDropActive(false);
       }
     }
 
     function onDrop(e: DragEvent) {
-      const hadFiles = hasExternalFiles(e.dataTransfer);
+      const wasInternal = internalDragRef.current;
+      const hadExternalFiles = !wasInternal && isExternalOsFileDrag(e.dataTransfer);
       resetDrag();
-      if (!hadFiles || e.defaultPrevented || hasOpenModalDialog()) return;
+      if (!hadExternalFiles || e.defaultPrevented || hasOpenModalDialog()) return;
       e.preventDefault();
 
       const dt = e.dataTransfer;
       void extractDroppedFiles(dt).then((dropped) => {
-        if (canDropToWithMe) {
-          const images = dropped.filter((f) => isUploadableImageFile(f));
-          if (images.length === 0) {
-            pushToast('Поддерживаются только изображения', 'error');
-            return;
-          }
-          setSubmitWithMeInitialFiles(images);
-          setSubmitWithMeOpen(true);
-          return;
-        }
-
         if (uploadActiveRef.current) {
           pushToast('Дождитесь завершения текущей загрузки', 'error');
           return;
@@ -2054,11 +2041,11 @@ export default function App() {
 
         handleStartUploadRef.current({
           files: accepted,
-          albumId: route.albumId || null,
+          albumId: null,
           place: '',
           title: '',
-          isPrivate: effectiveSection === 'private' || Boolean(activeAlbum?.isPrivate),
-          isFavorite: effectiveSection === 'favorites',
+          isPrivate: false,
+          isFavorite: false,
           lat: null,
           lng: null,
           concurrency: readSavedConcurrency(),
@@ -2066,21 +2053,23 @@ export default function App() {
       });
     }
 
+    window.addEventListener('dragstart', onDragStart, true);
     window.addEventListener('dragenter', onDragEnter);
     window.addEventListener('dragover', onDragOver);
     window.addEventListener('dragleave', onDragLeave);
     window.addEventListener('drop', onDrop);
-    window.addEventListener('dragend', resetDrag);
+    window.addEventListener('dragend', resetDrag, true);
     window.addEventListener('blur', resetDrag);
     return () => {
+      window.removeEventListener('dragstart', onDragStart, true);
       window.removeEventListener('dragenter', onDragEnter);
       window.removeEventListener('dragover', onDragOver);
       window.removeEventListener('dragleave', onDragLeave);
       window.removeEventListener('drop', onDrop);
-      window.removeEventListener('dragend', resetDrag);
+      window.removeEventListener('dragend', resetDrag, true);
       window.removeEventListener('blur', resetDrag);
     };
-  }, [canDropToGallery, canDropToWithMe, route.albumId, effectiveSection, activeAlbum?.isPrivate, pushToast]);
+  }, [canDropToPhotosPage, pushToast]);
 
   function renderAboutContent(isShareContext: boolean) {
     const sharePrefix = isShareContext && route.shareColToken ? `/share/${encodeURIComponent(route.shareColToken)}` : '';
@@ -2798,7 +2787,7 @@ export default function App() {
         onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
       />
 
-      {pageDropActive && (canDropToGallery || canDropToWithMe) && (
+      {pageDropActive && canDropToPhotosPage && (
         <div
           aria-hidden="true"
           className="fixed inset-0 z-50 pointer-events-none bg-black/55 backdrop-blur-[3px] p-5 sm:p-8 flex items-center justify-center animate-fade-in"
@@ -2821,20 +2810,10 @@ export default function App() {
               <UploadCloud className="w-6 h-6" />
             </div>
             <div className="text-base font-semibold" style={{ color: 'var(--text)' }}>
-              {canDropToWithMe
-                ? 'Отпустите, чтобы добавить в «Фото со мной»'
-                : activeAlbum
-                  ? `Отпустите, чтобы загрузить в альбом «${activeAlbum.name}»`
-                  : effectiveSection === 'favorites'
-                    ? 'Отпустите, чтобы загрузить в избранное'
-                    : effectiveSection === 'private'
-                      ? 'Отпустите, чтобы загрузить в скрытое'
-                      : 'Отпустите, чтобы загрузить в галерею'}
+              Отпустите, чтобы загрузить в галерею
             </div>
             <div className="text-xs" style={{ color: 'var(--muted)' }}>
-              {canDropToWithMe
-                ? 'Поддерживаются изображения (JPG, PNG, WEBP, AVIF)'
-                : 'Фото (JPG, PNG, WEBP, AVIF), папки или архивы (.zip, .7z, .rar, .tar)'}
+              Фото (JPG, PNG, WEBP, AVIF), папки или архивы (.zip, .7z, .rar, .tar)
             </div>
           </div>
         </div>

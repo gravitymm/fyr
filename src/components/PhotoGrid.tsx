@@ -293,6 +293,7 @@ const PhotoTile = memo(function PhotoTile({
         }}
         src={photo.thumbUrl}
         alt={photo.title}
+        draggable={false}
         loading="lazy"
         decoding="async"
         onLoad={() => setLoaded(true)}

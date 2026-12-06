@@ -358,6 +358,8 @@ export function PhotosWithMeView({
     e.preventDefault();
     e.stopPropagation();
     setDraggingOverUpload(false);
+    const types = Array.from(e.dataTransfer.types || []);
+    if (types.includes('text/uri-list') || types.includes('text/html')) return;
     const files = Array.from(e.dataTransfer.files || []).filter((f) => f.type.startsWith('image/'));
     onOpenSubmit(files.length > 0 ? files : undefined);
   }

@@ -14,6 +14,15 @@ export function isUploadableImageFile(file: File): boolean {
   return file.type.startsWith('image/') || IMAGE_EXT_RE.test(file.name);
 }
 
+export function isExternalOsFileDrag(dataTransfer: DataTransfer | null): boolean {
+  if (!dataTransfer) return false;
+  const types = Array.from(dataTransfer.types || []);
+  if (!types.includes('Files')) return false;
+  // Dragging an <img> or link from this page or another browser tab always includes text/uri-list or text/html
+  if (types.includes('text/uri-list') || types.includes('text/html')) return false;
+  return true;
+}
+
 interface WebkitFileSystemEntry {
   isFile: boolean;
   isDirectory: boolean;
@@ -344,6 +353,7 @@ export function UploadModal({
         {/* Dropzone */}
         <div
           onDragOver={(e) => {
+            if (!isExternalOsFileDrag(e.dataTransfer)) return;
             e.preventDefault();
             setDragging(true);
           }}
@@ -352,6 +362,7 @@ export function UploadModal({
             e.preventDefault();
             e.stopPropagation();
             setDragging(false);
+            if (!isExternalOsFileDrag(e.dataTransfer)) return;
             void extractDroppedFiles(e.dataTransfer).then((files) => addFiles(files));
           }}
           onClick={() => inputRef.current?.click()}
