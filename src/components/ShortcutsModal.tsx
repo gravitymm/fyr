@@ -58,7 +58,6 @@ export function ShortcutsModal({ open, isOwner, onClose }: ShortcutsModalProps) 
         { keys: ['←', '→', '↑', '↓'], label: 'Выбор фото курсором' },
         { keys: ['Enter'], label: 'Открыть выбранное фото' },
         { keys: ['Space'], label: 'Выделить / снять выделение с фото' },
-        { keys: ['L'], label: 'Поставить / убрать лайк' },
         ...(isOwner
           ? [
               { keys: ['F'], label: 'В избранное / убрать из избранного' },
@@ -75,7 +74,6 @@ export function ShortcutsModal({ open, isOwner, onClose }: ShortcutsModalProps) 
         { keys: ['Home', 'End'], label: 'Первое / последнее фото' },
         { keys: ['Space', 'Z'], label: 'Увеличить / сбросить масштаб' },
         { keys: ['+', '-', '0'], label: 'Приблизить / отдалить / 100%' },
-        { keys: ['L'], label: 'Поставить / убрать лайк' },
         { keys: ['I'], label: 'Панель информации и рамок' },
         { keys: ['C', 'S'], label: 'Копировать фото / Поделиться ссылкой' },
         ...(isOwner

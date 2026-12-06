@@ -1002,40 +1002,6 @@ export default function App() {
     [navigate]
   );
 
-  const applyPhotoLikePatch = useCallback((photoId: string, liked: boolean, likesCount: number) => {
-    const patch = (p: Photo): Photo => (p.id === photoId ? { ...p, likedByMe: liked, likesCount } : p);
-    for (const [k, list] of photosCacheRef.current.entries()) {
-      photosCacheRef.current.set(k, list.map(patch));
-    }
-    setPhotos((prev) => prev.map(patch));
-    setSearchActivePhotos((prev) => prev.map(patch));
-    setDirectPhoto((prev) => (prev ? patch(prev) : prev));
-    setSharedCollection((prev) => (prev ? { ...prev, photos: prev.photos.map(patch) } : prev));
-  }, []);
-
-  const handleToggleLike = useCallback(
-    (photo: Photo) => {
-      const prevLiked = photo.likedByMe;
-      const prevCount = photo.likesCount;
-      const nextLiked = !prevLiked;
-      const nextCount = Math.max(0, prevCount + (nextLiked ? 1 : -1));
-      applyPhotoLikePatch(photo.id, nextLiked, nextCount);
-      void api
-        .togglePhotoLike(photo.id, {
-          shareToken: route.shareToken || undefined,
-          shareColToken: route.shareColToken || undefined,
-        })
-        .then((res) => {
-          applyPhotoLikePatch(photo.id, res.liked, res.likesCount);
-        })
-        .catch(() => {
-          applyPhotoLikePatch(photo.id, prevLiked, prevCount);
-          pushToast('Не удалось сохранить лайк', 'error');
-        });
-    },
-    [applyPhotoLikePatch, route.shareToken, route.shareColToken, pushToast]
-  );
-
   function handleCloseLightbox() {
     if (openedPhotoInAppRef.current && window.history.length > 1) {
       openedPhotoInAppRef.current = false;
@@ -2485,7 +2451,6 @@ export default function App() {
                   onOpenPhoto={(p) => setSharedColLightboxId(p.id)}
                   onToggleSelect={handleToggleSelect}
                   onToggleFavorite={() => undefined}
-                  onToggleLike={handleToggleLike}
                   emptyTitle="Фотографий нет"
                   emptySubtitle=""
                 />
@@ -2548,7 +2513,6 @@ export default function App() {
                 onToggleSelect={handleToggleSelect}
                 onToggleSelectGroup={handleToggleSelectGroup}
                 onToggleFavorite={handleToggleFavoriteVoid}
-                onToggleLike={handleToggleLike}
                 onToast={pushToast}
               />
             ) : effectiveSection === 'albums' && !route.albumId ? (
@@ -2658,7 +2622,6 @@ export default function App() {
                   onToggleSelect={handleToggleSelect}
                   onToggleSelectGroup={handleToggleSelectGroup}
                   onToggleFavorite={handleToggleFavoriteVoid}
-                  onToggleLike={handleToggleLike}
                   emptyTitle={
                     route.section === 'favorites'
                       ? 'В избранном пока пусто'
@@ -2742,7 +2705,6 @@ export default function App() {
         onSharePhoto={handleSharePhoto}
         onRevokeShare={handleRevokeShare}
         onCopyPhoto={handleCopyPhoto}
-        onToggleLike={handleToggleLike}
         onCreateAlbum={handleCreateAlbum}
         onUpdatePhoto={handleUpdatePhoto}
         onSetAlbumCover={handleSetAlbumCover}
