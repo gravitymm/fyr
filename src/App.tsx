@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowUpRight,
   Link2Off,
   Lock,
   Moon,
@@ -2209,11 +2210,12 @@ export default function App() {
             >
               <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
                 <a
-                  href={`/share/${encodeURIComponent(route.shareColToken)}`}
+                  href="/"
                   onClick={(e) => {
                     e.preventDefault();
-                    navigate(`/share/${encodeURIComponent(route.shareColToken!)}`);
+                    navigate('/');
                   }}
+                  title="Перейти на основной сайт"
                   className="text-lg font-bold tracking-tight px-2 py-1 rounded-lg mr-2 shrink-0 select-none transition-opacity hover:opacity-80"
                   style={{ color: 'var(--text)' }}
                 >
@@ -2319,6 +2321,24 @@ export default function App() {
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
+                <a
+                  href="/"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate('/');
+                  }}
+                  title="Открыть основной сайт"
+                  className="inline-flex items-center gap-1 h-8 px-3 rounded-full border text-xs font-medium whitespace-nowrap transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--surface)',
+                    borderColor: 'var(--border)',
+                    color: 'var(--text-2)',
+                  }}
+                >
+                  <span>на сайт</span>
+                  <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+                </a>
+
                 {route.tab === 'gallery' &&
                   route.shareColToken &&
                   sharedCollection &&
