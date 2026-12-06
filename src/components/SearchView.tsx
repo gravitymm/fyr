@@ -615,13 +615,14 @@ export function SearchView({
       // Active person cluster shortcuts
       if (activeCluster) {
         if (e.code === 'KeyN') {
-          e.preventDefault();
           if (isOwner) {
+            e.preventDefault();
             setRenameDraft(activeCluster.name);
             setLinkDraft(activeCluster.link || '');
             setRenaming(true);
             setMerging(false);
-          } else {
+          } else if (!activeCluster.name?.trim() || !activeCluster.link?.trim()) {
+            e.preventDefault();
             setSuggestName(activeCluster.name || '');
             setSuggestLink(activeCluster.link || '');
             setSuggestNote('');
@@ -777,6 +778,7 @@ export function SearchView({
 
   function openSuggestModal() {
     if (!activeCluster) return;
+    if (activeCluster.name?.trim() && activeCluster.link?.trim()) return;
     setSuggestName(activeCluster.name || '');
     setSuggestLink(activeCluster.link || '');
     setSuggestNote('');
@@ -1718,11 +1720,9 @@ export function SearchView({
               </div>
 
               {!isOwner && (() => {
-                const suggestLabel = !activeCluster.name
-                  ? 'Предложить имя'
-                  : !activeCluster.link
-                    ? 'Добавить ссылку'
-                    : 'Предложить правку';
+                const canSuggest = !activeCluster.name?.trim() || !activeCluster.link?.trim();
+                const suggestLabel = !activeCluster.name?.trim() ? 'Предложить имя' : 'Добавить ссылку';
+                if (results.length === 0 && !canSuggest) return null;
                 return (
                   <div className="flex items-center gap-1.5 shrink-0">
                     {results.length > 0 && (
@@ -1734,20 +1734,22 @@ export function SearchView({
                         onStartDownload={() => onToast('Архив собирается и начинает скачиваться…')}
                       />
                     )}
-                    <button
-                      type="button"
-                      onClick={openSuggestModal}
-                      title={suggestLabel}
-                      aria-label={suggestLabel}
-                      className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer transition-colors hover:border-[var(--accent-border)] shrink-0"
-                      style={{
-                        backgroundColor: !activeCluster.name ? 'var(--accent-soft)' : 'var(--surface-2)',
-                        borderColor: !activeCluster.name ? 'var(--accent-border)' : 'var(--border)',
-                        color: !activeCluster.name ? 'var(--accent)' : 'var(--text)',
-                      }}
-                    >
-                      <PencilLine className="w-4 h-4" />
-                    </button>
+                    {canSuggest && (
+                      <button
+                        type="button"
+                        onClick={openSuggestModal}
+                        title={suggestLabel}
+                        aria-label={suggestLabel}
+                        className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer transition-colors hover:border-[var(--accent-border)] shrink-0"
+                        style={{
+                          backgroundColor: !activeCluster.name?.trim() ? 'var(--accent-soft)' : 'var(--surface-2)',
+                          borderColor: !activeCluster.name?.trim() ? 'var(--accent-border)' : 'var(--border)',
+                          color: !activeCluster.name?.trim() ? 'var(--accent)' : 'var(--text)',
+                        }}
+                      >
+                        <PencilLine className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 );
               })()}

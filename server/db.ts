@@ -3135,6 +3135,7 @@ export function createSubjectSuggestion(data: {
     .prepare('SELECT id, name, link, is_hidden FROM subject_clusters WHERE id = ?')
     .get(data.clusterId) as { id: string; name: string; link: string; is_hidden: number } | undefined;
   if (!cluster || cluster.is_hidden) return null;
+  if (cluster.name.trim() && cluster.link.trim()) return null;
 
   const suggestedName = (data.suggestedName || '').trim().slice(0, 80);
   const suggestedLink = (data.suggestedLink || '').trim().slice(0, 240);
