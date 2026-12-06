@@ -215,7 +215,7 @@ function resolveOgMeta(req: express.Request): OgMeta {
 
   // 6. Standard sections
   const sectionTitles: Record<string, string> = {
-    '/': `${siteName} — фотогалерея`,
+    '/': siteName,
     '/albums': `Альбомы — ${siteName}`,
     '/map': `Карта съёмок — ${siteName}`,
     '/search': `Поиск и люди — ${siteName}`,
@@ -226,7 +226,7 @@ function resolveOgMeta(req: express.Request): OgMeta {
   };
 
   return {
-    title: sectionTitles[cleanPath] || `${siteName} — фотогалерея`,
+    title: sectionTitles[cleanPath] || siteName,
     description: defaultDesc,
     image: resolveDefaultPreviewImage(origin),
     url: fullUrl,

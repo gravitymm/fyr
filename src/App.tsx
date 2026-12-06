@@ -551,7 +551,7 @@ export default function App() {
     else if (effectiveSection === 'private') document.title = `${about.siteName} — скрытое`;
     else if (effectiveSection === 'shares') document.title = `${about.siteName} — ссылки`;
     else if (effectiveSection === 'trash') document.title = `${about.siteName} — корзина`;
-    else document.title = `${about.siteName} — фотогалерея`;
+    else document.title = about.siteName;
   }, [about.siteName, route.tab, route.aboutSubTab, effectiveSection]);
 
   // Global keyboard controls across the entire app (works on both RU and EN layouts via e.code)
