@@ -156,6 +156,8 @@ export interface BentoCustomBlock {
 
 export type BentoTone = 'default' | 'accent' | 'photo';
 
+export type BentoTileSize = '1x1' | '2x1' | '2x2' | '4x1' | '4x2';
+
 export interface BentoLinkItem {
   id: string;
   label: string;
@@ -188,6 +190,7 @@ export interface BentoTile {
   id: string;
   type: BentoTileType;
   title: string;
+  size?: BentoTileSize;
   col: number;
   row: number;
   w: number;

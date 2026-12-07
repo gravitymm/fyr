@@ -1,87 +1,42 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
-  ArrowUpRight,
-  BarChart3,
-  Calendar,
-  Camera,
+  ArrowLeft,
+  ArrowRight,
   Check,
-  Copy,
-  FileText,
-  FolderOpen,
-  Globe,
-  GripHorizontal,
-  Heart,
-  Image as ImageIcon,
-  Images,
-  Layers,
-  Link2,
-  Mail,
-  MessageCircle,
-  PawPrint,
+  GripVertical,
+  LayoutGrid,
   Pencil,
-  Play,
   Plus,
-  RotateCcw,
-  Send,
-  Shuffle,
-  Sparkles,
   Trash2,
-  Upload,
-  User,
   X,
 } from 'lucide-react';
 import type {
   AboutProfile,
   Album,
   BentoTile,
+  BentoTileSize,
   BentoTileType,
-  BentoTone,
   EventItem,
   GalleryCounts,
   Photo,
   PhotoWithMe,
 } from '../../shared/types';
+import { CustomTileBuilderModal } from './CustomTileBuilderModal';
+import { BentoEditorDrawer } from './bento/BentoEditorDrawer';
+import { BentoTileRenderer } from './bento/BentoTileRenderer';
 import {
-  CustomTileBuilderModal,
-  CustomTileContent,
-  createDefaultCustomBlock,
-} from './CustomTileBuilderModal';
-
-type AboutNavTarget = 'overview' | 'character' | 'with-me' | 'events';
-
-interface BentoDataset {
-  photos: Photo[];
-  albums: Album[];
-  photosWithMe: PhotoWithMe[];
-  albumsCount: number;
-  peopleCount: number;
-  photosCount: number;
-  events: Array<{ id: string; title: string; location: string; dateLabel: string; isPast: boolean }>;
-  about: {
-    siteName: string;
-    displayName: string;
-    tagline: string;
-    bio: string;
-    telegramHandle?: string;
-    discordTag?: string;
-    avatarUrl: string | null;
-    refSheetUrl: string | null;
-    suitPhotos: string[];
-    palette: string[];
-    gear?: Array<{ id: string; category: string; name: string; detail: string }>;
-    fursuiter?: {
-      characterName?: string;
-      species?: string;
-      maker?: string;
-    };
-  };
-}
-
-const COLS = 12;
-const ROW_H = 110;
-const GAP = 14;
+  BENTO_CATALOG,
+  BENTO_PRESETS,
+  BENTO_SIZE_SPECS,
+  type BentoPresetId,
+  buildDataset,
+  buildPresetTiles,
+  createTileOfType,
+  getCatalogItem,
+  getTileSize,
+  normalizeBentoTiles,
+  syncTileGeometry,
+} from './bento/bentoUtils';
 
 interface AboutPageProps {
   profile: AboutProfile;
@@ -105,181 +60,7 @@ interface AboutPageProps {
   onCopySuccess: (msg: string) => void;
 }
 
-function formatEventDateShort(ev: EventItem): string {
-  const d = new Date(`${ev.startDate}T12:00:00`);
-  if (Number.isNaN(d.getTime())) return ev.startDate;
-  return new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric' }).format(d);
-}
-
-function fileToResizedDataUrl(file: File, maxDim = 320): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Не удалось прочитать файл'));
-    reader.onload = () => {
-      const img = new window.Image();
-      img.onload = () => {
-        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(String(reader.result || ''));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/webp', 0.85));
-      };
-      img.onerror = () => resolve(String(reader.result || ''));
-      img.src = String(reader.result || '');
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
-const TILE_CATALOG: Array<{
-  type: BentoTileType;
-  label: string;
-  desc: string;
-  icon: typeof User;
-  defaultW: number;
-  defaultH: number;
-}> = [
-  { type: 'custom', label: 'Своя плитка', desc: 'Конструктор: текст, фото, кнопки, теги и блоки', icon: Layers, defaultW: 6, defaultH: 3 },
-  { type: 'random', label: 'Случайный кадр', desc: 'Интерактивный кадр с перемешиванием и лайком', icon: Shuffle, defaultW: 6, defaultH: 3 },
-  { type: 'showcase', label: 'Витрина фото', desc: 'От 1 до 4 избранных кадров из галереи', icon: ImageIcon, defaultW: 6, defaultH: 3 },
-  { type: 'albums', label: 'Альбомы', desc: 'Живой список альбомов с обложками', icon: FolderOpen, defaultW: 6, defaultH: 2 },
-  { type: 'stats', label: 'Статистика', desc: 'Живые счётчики галереи с переходами', icon: BarChart3, defaultW: 6, defaultH: 2 },
-  { type: 'with-me', label: 'Фото со мной', desc: 'Последние кадры от друзей + кнопка прислать', icon: Sparkles, defaultW: 6, defaultH: 2 },
-  { type: 'character', label: 'Персонаж', desc: 'Карточка персонажа, палитра и сьют', icon: PawPrint, defaultW: 6, defaultH: 2 },
-  { type: 'events', label: 'Ивенты', desc: 'Живой список предстоящих и прошлых событий', icon: Calendar, defaultW: 4, defaultH: 2 },
-  { type: 'gear', label: 'Техника', desc: 'Камеры, объективы или любой список', icon: Camera, defaultW: 6, defaultH: 3 },
-  { type: 'links', label: 'Контакты / Ссылки', desc: 'Соцсети и внешние ссылки', icon: Link2, defaultW: 4, defaultH: 2 },
-  { type: 'text', label: 'Заметка', desc: 'Заголовок, абзац и кнопка', icon: FileText, defaultW: 4, defaultH: 2 },
-  { type: 'profile', label: 'Профиль', desc: 'Аватар, имя, описание и контакты', icon: User, defaultW: 12, defaultH: 2 },
-];
-
-function rectsOverlap(
-  a: { col: number; row: number; w: number; h: number },
-  b: { col: number; row: number; w: number; h: number }
-): boolean {
-  return (
-    a.col < b.col + b.w &&
-    a.col + a.w > b.col &&
-    a.row < b.row + b.h &&
-    a.row + a.h > b.row
-  );
-}
-
-function hasCollision(
-  tiles: BentoTile[],
-  ignoreId: string,
-  rect: { col: number; row: number; w: number; h: number }
-): boolean {
-  for (const t of tiles) {
-    if (t.id === ignoreId) continue;
-    if (rectsOverlap(rect, t)) return true;
-  }
-  return false;
-}
-
-function findFirstFreeSpot(
-  tiles: BentoTile[],
-  w: number,
-  h: number
-): { col: number; row: number } {
-  for (let row = 1; row <= 40; row++) {
-    for (let col = 1; col <= COLS - w + 1; col++) {
-      if (!hasCollision(tiles, '', { col, row, w, h })) {
-        return { col, row };
-      }
-    }
-  }
-  return { col: 1, row: 1 };
-}
-
-function buildDefaultTiles(data: BentoDataset): BentoTile[] {
-  const about = data.about;
-  const gearItems = (about.gear || []).map((g) => ({
-    id: g.id,
-    label: g.name,
-    value: g.category,
-    sub: g.detail,
-  }));
-
-  const defaultLinks = [
-    ...(about.telegramHandle
-      ? [
-          {
-            id: 'l1',
-            label: 'Telegram',
-            value: about.telegramHandle,
-            url: `https://t.me/${about.telegramHandle.replace(/^@/, '')}`,
-          },
-        ]
-      : []),
-    ...(about.discordTag
-      ? [
-          {
-            id: 'l2',
-            label: 'Discord',
-            value: about.discordTag,
-            url: '#',
-          },
-        ]
-      : []),
-  ];
-
-  return [
-    {
-      id: 'tile-profile',
-      type: 'profile',
-      title: 'Профиль',
-      col: 1,
-      row: 1,
-      w: 12,
-      h: 2,
-      tone: 'default',
-      displayName: about.displayName || 'Фыр Фыр',
-      tagline: '',
-      bio:
-        about.bio ||
-        'Снимаю город, свет, дорогу и случайные моменты. Этот сайт — моя личная галерея для публичных серий и закрытого архива.',
-      contactsTitle: 'Контакты',
-      showContacts: defaultLinks.length > 0,
-      links: defaultLinks,
-    },
-    {
-      id: 'tile-gear',
-      type: 'gear',
-      title: 'Техника',
-      col: 1,
-      row: 3,
-      w: 6,
-      h: 3,
-      tone: 'default',
-      items:
-        gearItems.length > 0
-          ? gearItems
-          : [
-              { id: 'g1', label: 'Основная камера', value: 'Камера', sub: 'Повседневная и репортажная съёмка' },
-            ],
-    },
-    {
-      id: 'tile-showcase',
-      type: 'showcase',
-      title: 'Избранные кадры',
-      col: 7,
-      row: 3,
-      w: 6,
-      h: 3,
-      tone: 'default',
-      photoIds: data.photos.slice(0, 4).map((p) => p.id),
-    },
-  ];
-}
+const GRID_GAP = 14;
 
 export function AboutPage({
   profile,
@@ -303,114 +84,46 @@ export function AboutPage({
   onCopySuccess,
 }: AboutPageProps) {
   const gridRef = useRef<HTMLDivElement>(null);
+  const [gridWidth, setGridWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? Math.min(1160, Math.max(320, window.innerWidth - 32)) : 1080
+  );
+  const isDesktop = gridWidth >= 720;
 
-  const data = useMemo<BentoDataset>(
-    () => ({
-      photos,
-      albums,
-      photosWithMe,
-      albumsCount: counts.albums,
-      peopleCount: counts.people ?? 0,
-      photosCount: counts.all || photos.length,
-      events: events.map((e) => ({
-        id: e.id,
-        title: e.title,
-        location: e.location,
-        dateLabel: formatEventDateShort(e),
-        isPast: e.isPast,
-      })),
-      about: {
-        siteName: profile.siteName,
-        displayName: profile.displayName,
-        tagline: profile.tagline,
-        bio: profile.bio,
-        telegramHandle: profile.telegramHandle,
-        discordTag: profile.discordTag,
-        avatarUrl: profile.avatarUrl,
-        refSheetUrl: profile.fursuiter.refSheetUrl,
-        suitPhotos: profile.fursuiter.suitPhotos,
-        palette: profile.fursuiter.palette || ['#1b1e25', '#5e8eff', '#f3f4f6', '#f59e0b'],
-        gear: profile.gear,
-        fursuiter: {
-          characterName: profile.fursuiter.characterName,
-          species: profile.fursuiter.species,
-          maker: profile.fursuiter.maker,
-        },
-      },
-    }),
-    [profile, photos, albums, photosWithMe, counts.albums, counts.people, counts.all, events]
+  useLayoutEffect(() => {
+    const el = gridRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = Math.floor(el.getBoundingClientRect().width);
+      if (w > 0) setGridWidth(w);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const data = useMemo(
+    () => buildDataset(profile, photos, albums, photosWithMe, counts, events),
+    [profile, photos, albums, photosWithMe, counts, events]
   );
 
-  const onToast = onCopySuccess;
-  const onNavigateAboutTab = (tab: AboutNavTarget) => {
-    if (tab === 'character') onOpenFursuitPage();
-    else if (tab === 'with-me') onOpenAboutPhotos();
-    else if (tab === 'events') onOpenAboutEvents();
-  };
-
-  const [tiles, setTiles] = useState<BentoTile[]>(() => {
-    if (Array.isArray(profile.bentoTiles) && profile.bentoTiles.length > 0) {
-      return profile.bentoTiles;
-    }
-    return buildDefaultTiles(data);
-  });
-
+  const [tiles, setTiles] = useState<BentoTile[]>(() => normalizeBentoTiles(profile.bentoTiles, data));
   const [editMode, setEditMode] = useState(false);
-  const [activeTileId, setActiveTileId] = useState<string | null>(null);
-  const [pickerTileId, setPickerTileId] = useState<string | null>(null);
+  const [editingTileId, setEditingTileId] = useState<string | null>(null);
   const [customBuilderTileId, setCustomBuilderTileId] = useState<string | null>(null);
-  const [addTargetCell, setAddTargetCell] = useState<{ col: number; row: number } | 'top' | null>(null);
-  const [isDesktop, setIsDesktop] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
-  );
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [presetsOpen, setPresetsOpen] = useState(false);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
+
   const dirtyRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
 
-  const [ghost, setGhost] = useState<{
-    tileId: string;
-    mode: 'move' | 'resize';
-    col: number;
-    row: number;
-    w: number;
-    h: number;
-    valid: boolean;
-  } | null>(null);
-
-  // Sync from backend when profile loads (unless user has unsaved local edits)
+  // Sync incoming profile tiles when not actively editing
   useEffect(() => {
-    if (editMode || activeTileId || dirtyRef.current) return;
-    if (Array.isArray(profile.bentoTiles) && profile.bentoTiles.length > 0) {
-      setTiles(profile.bentoTiles);
-    } else {
-      setTiles(buildDefaultTiles(data));
-    }
+    if (editMode || editingTileId || dirtyRef.current) return;
+    setTiles(normalizeBentoTiles(profile.bentoTiles, data));
   }, [profile.bentoTiles, profile.displayName, profile.bio, profile.avatarUrl, photos.length]);
-
-  useEffect(() => {
-    const onResize = () => setIsDesktop(window.innerWidth >= 768);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-
-  const persistTiles = (nextTiles: BentoTile[], immediate = false) => {
-    if (!isOwner) return;
-    dirtyRef.current = true;
-    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-    const run = () => {
-      void onSaveBentoTiles(nextTiles)
-        .then(() => {
-          dirtyRef.current = false;
-        })
-        .catch(() => {
-          // keep dirty so next edit retries
-        });
-    };
-    if (immediate) {
-      run();
-    } else {
-      saveTimerRef.current = window.setTimeout(run, 650);
-    }
-  };
 
   useEffect(() => {
     return () => {
@@ -418,21 +131,48 @@ export function AboutPage({
     };
   }, []);
 
-  const maxRow = useMemo(() => {
-    let m = 5;
-    for (const t of tiles) {
-      m = Math.max(m, t.row + t.h - 1);
+  useEffect(() => {
+    if (!editingTileId && !addModalOpen && !presetsOpen) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== 'Escape') return;
+      if (addModalOpen) {
+        setAddModalOpen(false);
+      } else if (editingTileId) {
+        setEditingTileId(null);
+        if (dirtyRef.current) persistTiles(tiles, true);
+      } else if (presetsOpen) {
+        setPresetsOpen(false);
+      }
     }
-    if (ghost) {
-      m = Math.max(m, ghost.row + ghost.h - 1);
-    }
-    return editMode ? m + 2 : m;
-  }, [tiles, ghost, editMode]);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [editingTileId, addModalOpen, presetsOpen, tiles]);
 
-  function updateTile(id: string, patch: Partial<BentoTile>) {
+  const persistTiles = (nextTiles: BentoTile[], immediate = false) => {
+    if (!isOwner) return;
+    const synced = syncTileGeometry(nextTiles);
+    dirtyRef.current = true;
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    const run = () => {
+      void onSaveBentoTiles(synced)
+        .then(() => {
+          dirtyRef.current = false;
+        })
+        .catch(() => {
+          // keep dirty flag so next edit retries
+        });
+    };
+    if (immediate) {
+      run();
+    } else {
+      saveTimerRef.current = window.setTimeout(run, 550);
+    }
+  };
+
+  function updateTile(id: string, patch: Partial<BentoTile>, immediate = false) {
     setTiles((prev) => {
       const next = prev.map((t) => (t.id === id ? { ...t, ...patch } : t));
-      persistTiles(next);
+      persistTiles(next, immediate);
       return next;
     });
   }
@@ -443,379 +183,141 @@ export function AboutPage({
       persistTiles(next, true);
       return next;
     });
-    if (activeTileId === id) setActiveTileId(null);
-    if (pickerTileId === id) setPickerTileId(null);
+    if (editingTileId === id) setEditingTileId(null);
+    if (customBuilderTileId === id) setCustomBuilderTileId(null);
   }
 
-  function moveTileOrder(id: string, dir: -1 | 1) {
+  function addTile(type: BentoTileType) {
+    const created = createTileOfType(type, data);
+    setTiles((prev) => {
+      const next = [...prev, created];
+      persistTiles(next, true);
+      return next;
+    });
+    setAddModalOpen(false);
+    if (type === 'custom') {
+      setCustomBuilderTileId(created.id);
+    } else {
+      setEditingTileId(created.id);
+    }
+  }
+
+  function applyPreset(presetId: BentoPresetId) {
+    const next = buildPresetTiles(presetId, data);
+    setTiles(next);
+    persistTiles(next, true);
+    setPresetsOpen(false);
+    setEditingTileId(null);
+    onCopySuccess('Шаблон раскладки применён');
+  }
+
+  function moveTileBy(id: string, delta: -1 | 1) {
     setTiles((prev) => {
       const idx = prev.findIndex((t) => t.id === id);
-      const targetIdx = idx + dir;
-      if (idx < 0 || targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const target = idx + delta;
+      if (idx < 0 || target < 0 || target >= prev.length) return prev;
       const next = [...prev];
-      const [item] = next.splice(idx, 1);
-      next.splice(targetIdx, 0, item);
+      const [moved] = next.splice(idx, 1);
+      next.splice(target, 0, moved);
       persistTiles(next, true);
       return next;
     });
   }
 
-  function addTile(type: BentoTileType, preferredCell?: { col: number; row: number }) {
-    const preset = TILE_CATALOG.find((d) => d.type === type)!;
-    let w = preset.defaultW;
-    let h = preset.defaultH;
-    let col = 1;
-    let row = 1;
-
-    if (preferredCell) {
-      // Fit neatly starting at the clicked empty cell (shrink width if near right edge)
-      const availW = Math.max(2, COLS - preferredCell.col + 1);
-      w = Math.min(w, availW);
-      if (!hasCollision(tiles, '', { col: preferredCell.col, row: preferredCell.row, w, h })) {
-        col = preferredCell.col;
-        row = preferredCell.row;
-      } else if (!hasCollision(tiles, '', { col: preferredCell.col, row: preferredCell.row, w: Math.min(w, 3), h: 1 })) {
-        w = Math.min(w, 3);
-        h = 1;
-        col = preferredCell.col;
-        row = preferredCell.row;
-      } else {
-        const spot = findFirstFreeSpot(tiles, preset.defaultW, preset.defaultH);
-        w = preset.defaultW;
-        h = preset.defaultH;
-        col = spot.col;
-        row = spot.row;
-      }
-    } else {
-      const spot = findFirstFreeSpot(tiles, w, h);
-      col = spot.col;
-      row = spot.row;
-    }
-
-    const id = `tile-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
-    const next: BentoTile = {
-      id,
-      type,
-      title: preset.label,
-      col,
-      row,
-      w,
-      h,
-      tone: 'default',
-      ...(type === 'profile'
-        ? {
-            displayName: data.about.displayName || 'Фыр Фыр',
-            tagline: '',
-            bio: data.about.bio || 'Короткое описание о себе.',
-            avatarDataUrl: data.about.avatarUrl,
-            contactsTitle: 'Контакты',
-            showContacts: true,
-            links: [
-              { id: 'l1', label: 'Telegram', value: data.about.telegramHandle || '@dverka13', url: 'https://t.me/' },
-              { id: 'l2', label: 'Discord', value: data.about.discordTag || 'fyrfyr_tag', url: '#' },
-            ],
-          }
-        : {}),
-      ...(type === 'text'
-        ? {
-            title: 'Заметка',
-            text: 'Напиши сюда любой текст — правила съёмок, пару слов о себе или статус заказов.',
-            buttonLabel: '',
-            buttonUrl: '',
-          }
-        : {}),
-      ...(type === 'gear'
-        ? {
-            title: 'Техника',
-            items: [
-              { id: 'g1', label: 'Камера', value: 'Тушка', sub: 'Основная камера' },
-              { id: 'g2', label: 'Объектив 50mm', value: 'Фикс', sub: 'Для портретов' },
-            ],
-          }
-        : {}),
-      ...(type === 'links'
-        ? {
-            title: 'Ссылки',
-            links: [
-              { id: 'l1', label: 'Telegram', value: data.about.telegramHandle || '@dverka13', url: 'https://t.me/' },
-              { id: 'l2', label: 'Discord', value: data.about.discordTag || 'fyrfyr_tag', url: '#' },
-            ],
-          }
-        : {}),
-      ...(type === 'stats'
-        ? {
-            title: 'Статистика',
-            statsItems: [
-              { id: 's1', label: 'Фото', value: String(data.photosCount), autoKey: 'photos' },
-              { id: 's2', label: 'Альбомы', value: String(data.albumsCount), autoKey: 'albums' },
-              { id: 's3', label: 'Люди', value: String(data.peopleCount), autoKey: 'people' },
-              { id: 's4', label: 'Ивенты', value: String(data.events.length), autoKey: 'events' },
-            ],
-          }
-        : {}),
-      ...(type === 'showcase'
-        ? {
-            title: 'Избранные кадры',
-            photoIds: data.photos.slice(0, 4).map((p) => p.id),
-          }
-        : {}),
-      ...(type === 'random'
-        ? {
-            title: 'Случайный кадр',
-          }
-        : {}),
-      ...(type === 'albums'
-        ? {
-            title: 'Альбомы',
-          }
-        : {}),
-      ...(type === 'with-me'
-        ? {
-            title: 'Фото со мной',
-            buttonLabel: 'Прислать фото',
-          }
-        : {}),
-      ...(type === 'character'
-        ? {
-            title: data.about.fursuiter?.characterName || 'Персонаж',
-            text: data.about.fursuiter?.species || 'Вид, мастер и референс',
-            buttonLabel: 'Открыть персонажа',
-            customImageUrl: data.about.suitPhotos[0] || data.about.refSheetUrl || data.about.avatarUrl,
-          }
-        : {}),
-      ...(type === 'events'
-        ? {
-            title: 'Ивенты',
-          }
-        : {}),
-      ...(type === 'custom'
-        ? {
-            title: 'Своя плитка',
-            customBlocks: [
-              { ...createDefaultCustomBlock('heading'), text: 'Своя плитка', size: 'md' },
-              {
-                ...createDefaultCustomBlock('text'),
-                text: 'Собери внутри любые блоки: текст, фото, кнопки, теги и параметры.',
-              },
-              { ...createDefaultCustomBlock('badges'), tags: ['Фотография', 'Сьюты'] },
-            ],
-            customBgUrl: null,
-          }
-        : {}),
-    };
-
+  function reorderTileTo(fromId: string, toId: string) {
+    if (fromId === toId) return;
     setTiles((prev) => {
-      const nextList = [...prev, next];
-      persistTiles(nextList, true);
-      return nextList;
+      const fromIdx = prev.findIndex((t) => t.id === fromId);
+      const toIdx = prev.findIndex((t) => t.id === toId);
+      if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      persistTiles(next, true);
+      return next;
     });
-    setActiveTileId(id);
-    if (type === 'custom') {
-      setCustomBuilderTileId(id);
-    }
-    setAddTargetCell(null);
   }
 
-  function startPointerMove(e: React.PointerEvent, tile: BentoTile) {
-    if (!isDesktop) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const gridEl = gridRef.current;
-    if (!gridEl) return;
+  // Fluid proportional row height: clean square-ish Bento cells on every screen width
+  const colCount = isDesktop ? 4 : 2;
+  const colWidth = Math.max(120, (gridWidth - GRID_GAP * (colCount - 1)) / colCount);
+  const rowHeight = isDesktop
+    ? Math.round(Math.max(168, Math.min(224, colWidth * 0.82)))
+    : Math.round(Math.max(148, Math.min(186, colWidth * 0.94)));
 
-    const rect = gridEl.getBoundingClientRect();
-    const colStep = (rect.width + GAP) / COLS;
-    const rowStep = ROW_H + GAP;
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const startCol = tile.col;
-    const startRow = tile.row;
-
-    let latest = { col: startCol, row: startRow, valid: true };
-    setGhost({
-      tileId: tile.id,
-      mode: 'move',
-      col: startCol,
-      row: startRow,
-      w: tile.w,
-      h: tile.h,
-      valid: true,
-    });
-
-    function onMove(ev: PointerEvent) {
-      const nextCol = Math.max(1, Math.min(COLS - tile.w + 1, Math.round(startCol + (ev.clientX - startX) / colStep)));
-      const nextRow = Math.max(1, Math.min(30, Math.round(startRow + (ev.clientY - startY) / rowStep)));
-      const valid = !hasCollision(tiles, tile.id, { col: nextCol, row: nextRow, w: tile.w, h: tile.h });
-      latest = { col: nextCol, row: nextRow, valid };
-      setGhost({
-        tileId: tile.id,
-        mode: 'move',
-        col: nextCol,
-        row: nextRow,
-        w: tile.w,
-        h: tile.h,
-        valid,
-      });
-    }
-
-    function onUp() {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      if (latest.valid) {
-        updateTile(tile.id, { col: latest.col, row: latest.row });
-      }
-      setGhost(null);
-    }
-
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  }
-
-  function startPointerResize(e: React.PointerEvent, tile: BentoTile) {
-    if (!isDesktop) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const gridEl = gridRef.current;
-    if (!gridEl) return;
-
-    const rect = gridEl.getBoundingClientRect();
-    const colStep = (rect.width + GAP) / COLS;
-    const rowStep = ROW_H + GAP;
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const startW = tile.w;
-    const startH = tile.h;
-
-    setGhost({
-      tileId: tile.id,
-      mode: 'resize',
-      col: tile.col,
-      row: tile.row,
-      w: startW,
-      h: startH,
-      valid: true,
-    });
-
-    function onMove(ev: PointerEvent) {
-      const nextW = Math.max(2, Math.min(COLS - tile.col + 1, Math.round(startW + (ev.clientX - startX) / colStep)));
-      const nextH = Math.max(1, Math.min(6, Math.round(startH + (ev.clientY - startY) / rowStep)));
-      const valid = !hasCollision(tiles, tile.id, { col: tile.col, row: tile.row, w: nextW, h: nextH });
-      setGhost({
-        tileId: tile.id,
-        mode: 'resize',
-        col: tile.col,
-        row: tile.row,
-        w: nextW,
-        h: nextH,
-        valid,
-      });
-      if (valid) {
-        updateTile(tile.id, { w: nextW, h: nextH });
-      }
-    }
-
-    function onUp() {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      setGhost(null);
-    }
-
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  }
-
-  function cycleTone(tile: BentoTile) {
-    const order: BentoTone[] = ['default', 'accent', 'photo'];
-    const next = order[(order.indexOf(tile.tone) + 1) % order.length];
-    updateTile(tile.id, { tone: next });
-  }
-
-  const pickerTile = tiles.find((t) => t.id === pickerTileId) || null;
-  const customBuilderTile = tiles.find((t) => t.id === customBuilderTileId) || null;
+  const editingTile = editingTileId ? tiles.find((t) => t.id === editingTileId) || null : null;
+  const customBuilderTile = customBuilderTileId ? tiles.find((t) => t.id === customBuilderTileId) || null : null;
 
   return (
     <div
-      className="w-full min-h-[calc(100vh-3.5rem)] px-4 md:px-8 py-5 pb-20 md:pb-16 animate-fade"
+      className="w-full max-w-[1180px] mx-auto px-4 md:px-7 py-5 md:py-6 pb-20 md:pb-16"
       onClick={() => {
-        setAddTargetCell(null);
-        if (!editMode && activeTileId) setActiveTileId(null);
+        if (presetsOpen) setPresetsOpen(false);
       }}
     >
-      {/* Clean Top Toolbar */}
+      {/* Clean Owner Toolbar */}
       {isOwner && (
-        <div className="relative flex items-center justify-end gap-2 mb-3.5 flex-wrap">
+        <div className="flex items-center justify-end gap-2 mb-4 flex-wrap">
           {editMode && (
             <span className="hidden md:inline text-xs mr-auto" style={{ color: 'var(--muted)' }}>
-              Кликни пустую ячейку «+» или кнопку «Добавить» · тяни за ручку для переноса · тяни угол для размера
-            </span>
-          )}
-          {editMode && (
-            <span className="md:hidden text-xs mr-auto" style={{ color: 'var(--muted)' }}>
-              Меняй порядок стрелками и правь текст прямо в карточках
+              Перетаскивай плитки для смены порядка · выбирай размер в один клик · жми на карандаш для настроек
             </span>
           )}
 
           {editMode && (
             <>
-              <div className="relative" onClick={(e) => e.stopPropagation()}>
-                <button
-                  type="button"
-                  onClick={() => setAddTargetCell((cur) => (cur === 'top' ? null : 'top'))}
-                  className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-xs font-medium border cursor-pointer hover:border-[var(--accent-border)]"
-                  style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)', color: 'var(--text)' }}
-                >
-                  <Plus className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                  <span>Добавить плитку</span>
-                </button>
-
-                {addTargetCell === 'top' && (
-                  <div
-                    className="absolute right-0 mt-2 w-72 rounded-2xl border p-1.5 shadow-2xl z-50 animate-fade"
-                    style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
-                  >
-                    {TILE_CATALOG.map((item) => {
-                      const Icon = item.icon;
-                      return (
-                        <button
-                          key={item.type}
-                          type="button"
-                          onClick={() => addTile(item.type)}
-                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left cursor-pointer hover:bg-[var(--surface-hover)]"
-                        >
-                          <div
-                            className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
-                            style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-                          >
-                            <Icon className="w-3.5 h-3.5" />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="text-xs font-medium">{item.label}</div>
-                            <div className="text-[10px] truncate" style={{ color: 'var(--muted)' }}>
-                              {item.desc}
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  const def = buildDefaultTiles(data);
-                  setTiles(def);
-                  persistTiles(def, true);
-                  onToast('Сетка сброшена по умолчанию');
+                  setPresetsOpen(false);
+                  setAddModalOpen(true);
                 }}
-                title="Сбросить сетку"
-                className="w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
-                style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--muted)' }}
+                className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-xs font-medium border cursor-pointer hover:border-[var(--accent-border)] transition-colors"
+                style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)', color: 'var(--text)' }}
               >
-                <RotateCcw className="w-3.5 h-3.5" />
+                <Plus className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                <span>Добавить плитку</span>
               </button>
+
+              <div className="relative" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  onClick={() => setPresetsOpen((v) => !v)}
+                  className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-xs font-medium border cursor-pointer hover:border-[var(--accent-border)] transition-colors"
+                  style={{
+                    backgroundColor: presetsOpen ? 'var(--accent-soft)' : 'var(--surface)',
+                    borderColor: presetsOpen ? 'var(--accent-border)' : 'var(--border)',
+                    color: presetsOpen ? 'var(--accent)' : 'var(--text-2)',
+                  }}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>Шаблоны</span>
+                </button>
+
+                {presetsOpen && (
+                  <div
+                    className="animate-fade-in absolute right-0 mt-2 w-64 rounded-2xl border p-1.5 shadow-2xl z-40 space-y-1"
+                    style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+                  >
+                    {BENTO_PRESETS.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => applyPreset(p.id)}
+                        className="w-full text-left px-3 py-2 rounded-xl transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
+                      >
+                        <div className="text-xs font-semibold" style={{ color: 'var(--text)' }}>
+                          {p.label}
+                        </div>
+                        <div className="text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>
+                          {p.desc}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </>
           )}
 
@@ -823,10 +325,10 @@ export function AboutPage({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              setAddTargetCell(null);
+              setPresetsOpen(false);
               if (editMode) {
-                setActiveTileId(null);
                 setEditMode(false);
+                setEditingTileId(null);
                 if (dirtyRef.current) persistTiles(tiles, true);
               } else {
                 setEditMode(true);
@@ -845,111 +347,87 @@ export function AboutPage({
         </div>
       )}
 
-      {/* TRUE 2D 12-Column Fixed-Row-Height Bento Canvas (Desktop) + Adaptive Stack (Mobile) */}
+      {/* 4-Column Desktop / 2-Column Mobile Dense Bento Grid */}
       <div
         ref={gridRef}
-        className="relative grid grid-cols-1 md:grid-cols-12"
+        className="grid"
         style={{
-          gap: `${GAP}px`,
-          gridAutoRows: isDesktop ? `${ROW_H}px` : 'auto',
+          gridTemplateColumns: `repeat(${colCount}, minmax(0, 1fr))`,
+          gridAutoRows: isDesktop ? `${rowHeight}px` : `minmax(${rowHeight}px, auto)`,
+          gridAutoFlow: 'dense',
+          gap: `${GRID_GAP}px`,
         }}
       >
-        {/* Interactive empty grid cells in edit mode: click any empty cell to add a tile right there! */}
-        {isOwner && editMode && isDesktop &&
-          Array.from({ length: maxRow * COLS }).map((_, i) => {
-            const r = Math.floor(i / COLS) + 1;
-            const c = (i % COLS) + 1;
-            const occupied = hasCollision(tiles, '', { col: c, row: r, w: 1, h: 1 });
-            if (occupied) return null;
-            return (
-              <button
-                key={`cell-${r}-${c}`}
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setAddTargetCell({ col: c, row: r });
-                }}
-                title={`Добавить плитку в ячейку (${c}, ${r})`}
-                style={{
-                  gridColumn: `${c} / span 1`,
-                  gridRow: `${r} / span 1`,
-                  borderColor: 'var(--border)',
-                }}
-                className="group/cell rounded-2xl border border-dashed opacity-45 hover:opacity-100 hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <Plus className="w-4 h-4 opacity-0 group-hover/cell:opacity-100" style={{ color: 'var(--accent)' }} />
-              </button>
-            );
-          })}
-
-        {/* Live Move/Resize Drop Ghost */}
-        {ghost && isDesktop && (
-          <div
-            style={{
-              gridColumn: `${ghost.col} / span ${ghost.w}`,
-              gridRow: `${ghost.row} / span ${ghost.h}`,
-              backgroundColor: ghost.valid ? 'var(--accent-soft)' : 'var(--danger-soft)',
-              borderColor: ghost.valid ? 'var(--accent)' : 'var(--danger)',
-            }}
-            className="pointer-events-none z-40 rounded-[20px] border-2 border-dashed flex items-center justify-center"
-          >
-            <span
-              className="px-2.5 py-1 rounded-full text-xs font-mono font-semibold shadow-lg"
-              style={{
-                backgroundColor: ghost.valid ? 'var(--accent)' : 'var(--danger)',
-                color: '#fff',
-              }}
-            >
-              {ghost.valid ? `${ghost.w}×${ghost.h}` : 'Занято'}
-            </span>
-          </div>
-        )}
-
-        {/* Tiles */}
         {tiles.map((tile, idx) => {
-          const tileEditing = isOwner && (editMode || activeTileId === tile.id);
-          const isBeingMoved = ghost?.tileId === tile.id && ghost.mode === 'move';
-          const isFullBleedShowcase = tile.type === 'showcase' || tile.type === 'random';
-          const isCompactH = isDesktop && tile.h === 1;
+          const size = getTileSize(tile);
+          const spec = BENTO_SIZE_SPECS[size];
+          const catalogItem = getCatalogItem(tile.type);
+          const colSpan = isDesktop ? spec.desktopCols : spec.mobileCols;
+          const rowSpan = isDesktop ? spec.desktopRows : spec.mobileRows;
+          const isFullBleed = tile.type === 'showcase' || tile.type === 'random' || (tile.type === 'character' && size === '1x1');
+          const isBeingDragged = draggingId === tile.id;
+          const isDropTarget = dragOverId === tile.id && draggingId !== null && draggingId !== tile.id;
+          const isEditingThis = editingTileId === tile.id;
 
-          const toneStyle =
+          const tileBgStyle =
             tile.tone === 'accent'
               ? {
                   backgroundColor: 'var(--accent-soft)',
-                  borderColor: tileEditing ? 'var(--accent)' : 'var(--accent-border)',
+                  borderColor: isDropTarget || isEditingThis ? 'var(--accent)' : 'var(--accent-border)',
                 }
               : {
                   backgroundColor: 'var(--surface)',
-                  borderColor: tileEditing ? 'var(--border-strong)' : 'var(--border)',
+                  borderColor: isDropTarget || isEditingThis ? 'var(--accent)' : 'var(--border)',
                 };
 
           return (
             <article
               key={tile.id}
-              onClick={(e) => e.stopPropagation()}
-              className={`group relative rounded-[20px] border flex flex-col justify-start overflow-hidden h-full ${
-                isFullBleedShowcase
-                  ? isDesktop
-                    ? 'p-0'
-                    : 'p-0 min-h-[260px]'
-                  : isCompactH
-                    ? 'p-3.5'
-                    : tile.type === 'gear' && isDesktop && (tile.h <= 2 || tile.w <= 3)
-                      ? 'p-4'
-                      : 'p-5'
-              } ${isBeingMoved ? 'opacity-35' : ''}`}
+              draggable={isOwner && editMode}
+              onDragStart={(e) => {
+                if (!isOwner || !editMode) return;
+                setDraggingId(tile.id);
+                e.dataTransfer.effectAllowed = 'move';
+                try {
+                  e.dataTransfer.setData('text/plain', tile.id);
+                } catch {
+                  // ignore
+                }
+              }}
+              onDragOver={(e) => {
+                if (!isOwner || !editMode || !draggingId || draggingId === tile.id) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                if (dragOverId !== tile.id) setDragOverId(tile.id);
+              }}
+              onDragLeave={() => {
+                if (dragOverId === tile.id) setDragOverId(null);
+              }}
+              onDrop={(e) => {
+                if (!isOwner || !editMode || !draggingId) return;
+                e.preventDefault();
+                reorderTileTo(draggingId, tile.id);
+                setDraggingId(null);
+                setDragOverId(null);
+              }}
+              onDragEnd={() => {
+                setDraggingId(null);
+                setDragOverId(null);
+              }}
+              className={`group relative rounded-[22px] border overflow-hidden transition-[opacity,border-color,box-shadow] duration-150 ${
+                isFullBleed ? 'p-0' : size === '1x1' ? 'p-3.5' : 'p-4 sm:p-5'
+              } ${isBeingDragged ? 'opacity-40' : 'opacity-100'} ${
+                isOwner && editMode ? 'cursor-grab active:cursor-grabbing' : ''
+              }`}
               style={{
-                ...toneStyle,
-                ...(isDesktop
-                  ? {
-                      gridColumn: `${tile.col} / span ${tile.w}`,
-                      gridRow: `${tile.row} / span ${tile.h}`,
-                    }
-                  : {}),
-                zIndex: tileEditing ? 20 : 10,
+                ...tileBgStyle,
+                gridColumn: `span ${colSpan} / span ${colSpan}`,
+                gridRow: `span ${rowSpan} / span ${rowSpan}`,
+                height: !isDesktop && isFullBleed ? `${rowSpan * rowHeight + (rowSpan - 1) * GRID_GAP}px` : undefined,
+                boxShadow: isDropTarget ? '0 0 0 2px var(--accent)' : undefined,
               }}
             >
-              {/* Custom tile background image */}
+              {/* Custom tile background photo */}
               {tile.type === 'custom' && tile.customBgUrl && (
                 <>
                   <img
@@ -957,35 +435,40 @@ export function AboutPage({
                     alt=""
                     className="pointer-events-none absolute inset-0 w-full h-full object-cover"
                   />
-                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/55 to-black/40" />
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/55 to-black/35" />
                 </>
               )}
 
-              {/* Photo backdrop tone */}
+              {/* Optional Photo Backdrop Tone */}
               {tile.tone === 'photo' &&
                 !(tile.type === 'custom' && tile.customBgUrl) &&
-                !isFullBleedShowcase &&
+                !isFullBleed &&
                 data.photos[idx % Math.max(1, data.photos.length)] && (
-                <>
-                  <img
-                    src={data.photos[idx % data.photos.length].mediumUrl}
-                    alt=""
-                    className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-35"
-                  />
-                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/45 to-black/25" />
-                </>
-              )}
+                  <>
+                    <img
+                      src={data.photos[idx % data.photos.length].mediumUrl}
+                      alt=""
+                      className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-35"
+                    />
+                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/45 to-black/25" />
+                  </>
+                )}
 
-              {/* Subtle corner pencil in normal view */}
-              {isOwner && !tileEditing && (
+              {/* Quick subtle corner edit button in view mode (owner only) */}
+              {isOwner && !editMode && (
                 <button
                   type="button"
-                  onClick={() => setActiveTileId(tile.id)}
-                  title="Изменить плитку"
-                  className="absolute top-2.5 right-2.5 z-20 w-7 h-7 rounded-full border flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer backdrop-blur-md"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (tile.type === 'custom') setCustomBuilderTileId(tile.id);
+                    else setEditingTileId(tile.id);
+                  }}
+                  title="Настроить плитку"
+                  aria-label="Настроить плитку"
+                  className="absolute top-2.5 right-2.5 z-20 w-7 h-7 rounded-full border flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer backdrop-blur-md"
                   style={{
                     backgroundColor: 'rgba(20, 22, 27, 0.72)',
-                    borderColor: 'var(--border-strong)',
+                    borderColor: 'rgba(255,255,255,0.18)',
                     color: '#fff',
                   }}
                 >
@@ -993,1825 +476,241 @@ export function AboutPage({
                 </button>
               )}
 
-              {/* Compact edit controls on top-right */}
-              {tileEditing && (
+              {/* Edit Mode Floating Controls Bar */}
+              {isOwner && editMode && (
                 <div
-                  className="absolute top-2 right-2 z-30 flex items-center gap-1 px-1.5 py-0.5 rounded-full border backdrop-blur-xl shadow-lg"
-                  style={{
-                    backgroundColor: 'var(--surface)',
-                    borderColor: 'var(--border-strong)',
-                  }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute top-2 inset-x-2 z-30 flex items-center justify-between gap-1 pointer-events-none"
                 >
-                  {isDesktop ? (
+                  {/* Left: drag indicator + prev/next order buttons */}
+                  <div
+                    className="pointer-events-auto inline-flex items-center gap-0.5 px-1 py-0.5 rounded-full border backdrop-blur-xl shadow-lg"
+                    style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+                  >
+                    <span className="w-5 h-6 flex items-center justify-center" style={{ color: 'var(--muted)' }}>
+                      <GripVertical className="w-3.5 h-3.5" />
+                    </span>
                     <button
                       type="button"
-                      onPointerDown={(e) => startPointerMove(e, tile)}
-                      title="Перетащи в любое место сетки"
-                      className="inline-flex items-center gap-1 px-1.5 h-6 rounded-full cursor-grab active:cursor-grabbing hover:bg-[var(--surface-hover)]"
+                      disabled={idx === 0}
+                      onClick={() => moveTileBy(tile.id, -1)}
+                      title="Передвинуть раньше"
+                      aria-label="Передвинуть раньше"
+                      className="w-6 h-6 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-30 hover:bg-[var(--surface-hover)]"
                       style={{ color: 'var(--text-2)' }}
                     >
-                      <GripHorizontal className="w-3.5 h-3.5" />
-                      <span className="text-[10px] font-mono">
-                        {tile.w}×{tile.h}
-                      </span>
+                      <ArrowLeft className="w-3 h-3" />
                     </button>
-                  ) : (
-                    <div className="flex items-center gap-0.5">
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() => moveTileOrder(tile.id, -1)}
-                        title="Выше"
-                        aria-label="Переместить выше"
-                        className="w-6 h-6 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-30 hover:bg-[var(--surface-hover)]"
-                        style={{ color: 'var(--text-2)' }}
-                      >
-                        <ArrowUp className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === tiles.length - 1}
-                        onClick={() => moveTileOrder(tile.id, 1)}
-                        title="Ниже"
-                        aria-label="Переместить ниже"
-                        className="w-6 h-6 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-30 hover:bg-[var(--surface-hover)]"
-                        style={{ color: 'var(--text-2)' }}
-                      >
-                        <ArrowDown className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  )}
-
-                  {tile.type === 'showcase' && (
                     <button
                       type="button"
-                      onClick={() => setPickerTileId(tile.id)}
-                      className="inline-flex items-center gap-1 px-2 h-6 rounded-full text-[11px] font-medium cursor-pointer"
-                      style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                      disabled={idx === tiles.length - 1}
+                      onClick={() => moveTileBy(tile.id, 1)}
+                      title="Передвинуть позже"
+                      aria-label="Передвинуть позже"
+                      className="w-6 h-6 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-30 hover:bg-[var(--surface-hover)]"
+                      style={{ color: 'var(--text-2)' }}
                     >
-                      <Images className="w-3 h-3" />
-                      <span>Фото</span>
+                      <ArrowRight className="w-3 h-3" />
                     </button>
-                  )}
+                  </div>
 
-                  {tile.type === 'custom' && (
-                    <button
-                      type="button"
-                      onClick={() => setCustomBuilderTileId(tile.id)}
-                      className="inline-flex items-center gap-1 px-2.5 h-6 rounded-full text-[11px] font-medium cursor-pointer"
-                      style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-                    >
-                      <Layers className="w-3 h-3" />
-                      <span>Блоки</span>
-                    </button>
-                  )}
-
-                  {!isFullBleedShowcase && (
-                    <button
-                      type="button"
-                      onClick={() => cycleTone(tile)}
-                      title={`Фон: ${tile.tone === 'default' ? 'обычный' : tile.tone === 'accent' ? 'акцент' : 'фото'}`}
-                      className="w-6 h-6 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
-                    >
-                      <span
-                        className="w-3 h-3 rounded-full border"
-                        style={{
-                          backgroundColor:
-                            tile.tone === 'accent'
-                              ? 'var(--accent)'
-                              : tile.tone === 'photo'
-                                ? '#f59e0b'
-                                : 'var(--surface-2)',
-                          borderColor: 'var(--border-strong)',
-                        }}
-                      />
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => removeTile(tile.id)}
-                    title="Удалить плитку"
-                    className="w-6 h-6 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--danger-soft)]"
-                    style={{ color: 'var(--danger)' }}
+                  {/* Right: 1-click size pills + edit + delete */}
+                  <div
+                    className="pointer-events-auto inline-flex items-center gap-0.5 px-1 py-0.5 rounded-full border backdrop-blur-xl shadow-lg"
+                    style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                    <div className="hidden sm:inline-flex items-center gap-0.5 mr-0.5">
+                      {catalogItem.allowedSizes.map((sz: BentoTileSize) => {
+                        const active = size === sz;
+                        return (
+                          <button
+                            key={sz}
+                            type="button"
+                            onClick={() => updateTile(tile.id, { size: sz }, true)}
+                            className="px-1.5 h-6 rounded-full text-[10px] font-mono font-medium cursor-pointer transition-colors"
+                            style={
+                              active
+                                ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }
+                                : { color: 'var(--muted)' }
+                            }
+                          >
+                            {BENTO_SIZE_SPECS[sz].label}
+                          </button>
+                        );
+                      })}
+                    </div>
 
-                  {!editMode && (
                     <button
                       type="button"
-                      onClick={() => setActiveTileId(null)}
-                      title="Готово"
-                      className="w-6 h-6 rounded-full flex items-center justify-center cursor-pointer"
-                      style={{ backgroundColor: 'var(--accent)', color: '#fff' }}
+                      onClick={() => {
+                        if (tile.type === 'custom') setCustomBuilderTileId(tile.id);
+                        else setEditingTileId(tile.id);
+                      }}
+                      title="Настроить содержимое"
+                      aria-label="Настроить плитку"
+                      className="w-6 h-6 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
+                      style={{ color: 'var(--text)' }}
                     >
-                      <Check className="w-3.5 h-3.5" />
+                      <Pencil className="w-3 h-3" />
                     </button>
-                  )}
+
+                    <button
+                      type="button"
+                      onClick={() => removeTile(tile.id)}
+                      title="Удалить плитку"
+                      aria-label="Удалить плитку"
+                      className="w-6 h-6 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--danger-soft)]"
+                      style={{ color: 'var(--danger)' }}
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
                 </div>
               )}
 
-              {/* Bottom-Right Free 2D Resize Handle */}
-              {tileEditing && isDesktop && (
-                <div
-                  onPointerDown={(e) => startPointerResize(e, tile)}
-                  title="Тяни угол для любого размера"
-                  className="absolute bottom-1.5 right-1.5 z-30 w-6 h-6 rounded-lg flex items-end justify-end p-1 cursor-nwse-resize opacity-85 hover:opacity-100"
-                  style={{
-                    color: ghost?.tileId === tile.id ? 'var(--accent)' : 'var(--text-2)',
-                    backgroundColor: isFullBleedShowcase ? 'rgba(0,0,0,0.5)' : 'transparent',
-                  }}
-                >
-                  <svg width="11" height="11" viewBox="0 0 11 11" fill="none">
-                    <path d="M10 1L1 10M10 5.5L5.5 10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-                  </svg>
-                </div>
-              )}
-
-              {/* Tile Body: top-aligned (justify-start), zero scroll in view mode (adaptive compact!) */}
-              <div
-                className={`relative z-10 flex-1 flex flex-col justify-start min-h-0 ${
-                  tileEditing ? 'overflow-y-auto no-scrollbar' : 'overflow-hidden'
-                } ${tileEditing && !isFullBleedShowcase ? 'pt-6' : ''} ${
-                  tile.tone === 'photo' ? 'text-white' : ''
-                }`}
-              >
-                <TileContent
+              {/* Clean Tile Content (identical in view & edit mode — never distorted by inline forms!) */}
+              <div className={`w-full h-full ${isOwner && editMode ? 'pointer-events-none select-none' : ''}`}>
+                <BentoTileRenderer
                   tile={tile}
                   data={data}
                   isOwner={isOwner}
-                  isDesktop={isDesktop}
-                  editing={tileEditing}
-                  onUpdate={(patch) => updateTile(tile.id, patch)}
-                  onUploadAvatar={onUploadAvatar}
-                  onDeleteAvatar={onDeleteAvatar}
-                  onToggleFavorite={onToggleFavorite}
-                  onNavigateAboutTab={onNavigateAboutTab}
-                  onOpenSubmitWithMe={onOpenSubmitWithMe}
+                  interactive={!editMode}
                   onOpenPhotoById={onOpenPhotoById}
                   onOpenAlbumById={onOpenAlbumById}
                   onNavigatePath={onNavigatePath}
-                  onOpenCustomBuilder={() => setCustomBuilderTileId(tile.id)}
-                  onToast={onToast}
+                  onOpenFursuitPage={onOpenFursuitPage}
+                  onOpenAboutPhotos={onOpenAboutPhotos}
+                  onOpenAboutEvents={onOpenAboutEvents}
+                  onOpenSubmitWithMe={onOpenSubmitWithMe}
+                  onToggleFavorite={onToggleFavorite}
+                  onCopySuccess={onCopySuccess}
                 />
               </div>
             </article>
           );
         })}
+
+        {/* Empty state for owner if all tiles removed */}
+        {tiles.length === 0 && isOwner && (
+          <button
+            type="button"
+            onClick={() => setAddModalOpen(true)}
+            className="col-span-full rounded-3xl border-2 border-dashed py-14 flex flex-col items-center justify-center gap-2 cursor-pointer hover:border-[var(--accent)]"
+            style={{ borderColor: 'var(--border-strong)', color: 'var(--muted)' }}
+          >
+            <Plus className="w-6 h-6" style={{ color: 'var(--accent)' }} />
+            <span className="text-sm font-medium" style={{ color: 'var(--text)' }}>
+              Добавить первую плитку
+            </span>
+          </button>
+        )}
       </div>
 
-      {/* Cell-targeted Add Tile Modal when clicking an empty "+" cell on the grid */}
-      {addTargetCell && addTargetCell !== 'top' && (
+      {/* Add Tile Catalog Modal */}
+      {addModalOpen && isOwner && (
         <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setAddTargetCell(null)}
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Добавить плитку"
+          onClick={() => setAddModalOpen(false)}
         >
           <div
-            className="w-full max-w-md rounded-3xl border p-5 space-y-3 shadow-2xl animate-fade"
-            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
             onClick={(e) => e.stopPropagation()}
+            className="animate-fade-in w-full sm:max-w-xl max-h-[85vh] rounded-t-3xl sm:rounded-2xl border shadow-2xl flex flex-col overflow-hidden pb-safe"
+            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
           >
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-semibold">
-                Добавить плитку в ячейку ({addTargetCell.col}, {addTargetCell.row})
-              </span>
+            <div
+              className="px-5 py-4 border-b flex items-center justify-between gap-2 shrink-0"
+              style={{ borderColor: 'var(--border)' }}
+            >
+              <h2 className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                Добавить плитку
+              </h2>
               <button
                 type="button"
-                onClick={() => setAddTargetCell(null)}
-                className="w-7 h-7 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
+                onClick={() => setAddModalOpen(false)}
+                aria-label="Закрыть"
+                className="w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer"
+                style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              {TILE_CATALOG.map((item) => {
+
+            <div className="p-4 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {BENTO_CATALOG.map((item) => {
                 const Icon = item.icon;
                 return (
                   <button
                     key={item.type}
                     type="button"
-                    onClick={() => addTile(item.type, addTargetCell)}
-                    className="p-3 rounded-2xl border text-left flex items-start gap-2.5 cursor-pointer hover:border-[var(--accent-border)]"
+                    onClick={() => addTile(item.type)}
+                    className="rounded-xl border p-3 flex items-start gap-3 text-left cursor-pointer transition-colors hover:border-[var(--accent-border)] hover:bg-[var(--surface-hover)]"
                     style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
                   >
-                    <div
-                      className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                    <span
+                      className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
                       style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
                     >
                       <Icon className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold">{item.label}</div>
-                      <div className="text-[10px] leading-snug mt-0.5" style={{ color: 'var(--muted)' }}>
-                        {item.desc}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Showcase Photo Picker Modal */}
-      {pickerTile && (
-        <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setPickerTileId(null)}
-        >
-          <div
-            className="w-full max-w-2xl max-h-[82vh] rounded-3xl border p-5 flex flex-col gap-4 shadow-2xl animate-fade"
-            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-3">
-              <input
-                type="text"
-                value={pickerTile.title}
-                onChange={(e) => updateTile(pickerTile.id, { title: e.target.value })}
-                placeholder="Подпись витрины (можно оставить пустой)"
-                className="flex-1 px-3 py-1.5 rounded-xl border text-xs font-medium"
-                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
-              />
-              <button
-                type="button"
-                onClick={() => setPickerTileId(null)}
-                className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)] shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="text-xs" style={{ color: 'var(--muted)' }}>
-              Выбери от 1 до 4 фото для витрины ({(pickerTile.photoIds || []).length} / 4):
-            </div>
-
-            <div className="overflow-y-auto grid grid-cols-3 sm:grid-cols-5 auto-rows-max gap-2 pr-1">
-              {data.photos.slice(0, 35).map((p) => {
-                const selected = (pickerTile.photoIds || []).includes(p.id);
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => {
-                      const cur = pickerTile.photoIds || [];
-                      if (selected) updateTile(pickerTile.id, { photoIds: cur.filter((x) => x !== p.id) });
-                      else if (cur.length < 4) updateTile(pickerTile.id, { photoIds: [...cur, p.id] });
-                    }}
-                    className="relative w-full aspect-square rounded-xl overflow-hidden border-2 cursor-pointer block"
-                    style={{
-                      borderColor: selected ? 'var(--accent)' : 'transparent',
-                      backgroundColor: 'var(--surface-2)',
-                    }}
-                  >
-                    <img src={p.thumbUrl} alt="" className="w-full h-full object-cover block" />
-                    {selected && (
-                      <span
-                        className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full flex items-center justify-center text-white shadow"
-                        style={{ backgroundColor: 'var(--accent)' }}
-                      >
-                        <Check className="w-3 h-3 stroke-[3]" />
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex justify-end pt-2 border-t" style={{ borderColor: 'var(--border)' }}>
-              <button
-                type="button"
-                onClick={() => setPickerTileId(null)}
-                className="px-4 py-1.5 rounded-full text-xs font-medium cursor-pointer"
-                style={{ backgroundColor: 'var(--accent)', color: '#fff' }}
-              >
-                Готово
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Custom Modular Tile Block Builder Modal */}
-      <CustomTileBuilderModal
-        tile={customBuilderTile}
-        photos={data.photos}
-        onChange={(patch) => {
-          if (customBuilderTile) updateTile(customBuilderTile.id, patch);
-        }}
-        onClose={() => setCustomBuilderTileId(null)}
-      />
-    </div>
-  );
-}
-
-function TileContent({
-  tile,
-  data,
-  isOwner,
-  isDesktop,
-  editing,
-  onUpdate,
-  onUploadAvatar,
-  onDeleteAvatar,
-  onToggleFavorite,
-  onNavigateAboutTab,
-  onOpenSubmitWithMe,
-  onOpenPhotoById,
-  onOpenAlbumById,
-  onNavigatePath,
-  onOpenCustomBuilder,
-  onToast,
-}: {
-  tile: BentoTile;
-  data: BentoDataset;
-  isOwner: boolean;
-  isDesktop: boolean;
-  editing: boolean;
-  onUpdate: (patch: Partial<BentoTile>) => void;
-  onUploadAvatar: (file: File) => Promise<void>;
-  onDeleteAvatar: () => Promise<void>;
-  onToggleFavorite: (photo: Photo) => Promise<void>;
-  onNavigateAboutTab: (tab: AboutNavTarget) => void;
-  onOpenSubmitWithMe: () => void;
-  onOpenPhotoById: (id: string) => void;
-  onOpenAlbumById: (id: string) => void;
-  onNavigatePath: (path: string) => void;
-  onOpenCustomBuilder: () => void;
-  onToast: (msg: string) => void;
-}) {
-  const avatarInputRef = useRef<HTMLInputElement>(null);
-  const charImgInputRef = useRef<HTMLInputElement>(null);
-  const [randomIdx, setRandomIdx] = useState(() =>
-    data.photos.length > 0 ? Math.floor(Math.random() * data.photos.length) : 0
-  );
-
-  const isPhotoTone = tile.tone === 'photo';
-  const mutedColor = isPhotoTone ? 'rgba(255,255,255,0.72)' : 'var(--muted)';
-  const text2Color = isPhotoTone ? 'rgba(255,255,255,0.88)' : 'var(--text-2)';
-  const compact = isDesktop && tile.h === 1;
-  const narrow = isDesktop && tile.w <= 4;
-
-  const fieldStyle = {
-    backgroundColor: isPhotoTone ? 'rgba(0,0,0,0.3)' : 'var(--surface-2)',
-    borderColor: 'var(--border)',
-    color: isPhotoTone ? '#fff' : 'var(--text)',
-  };
-
-  // 0. CUSTOM MODULAR TILE (mini page-builder inside a single Bento tile!)
-  if (tile.type === 'custom') {
-    return (
-      <div className="w-full h-full flex flex-col justify-between gap-2.5">
-        <CustomTileContent
-          tile={tile}
-          photos={data.photos}
-          interactive={!editing}
-          onOpenPhotoById={onOpenPhotoById}
-          onNavigatePath={onNavigatePath}
-        />
-        {editing && (
-          <div className="pt-1 flex items-center justify-start">
-            <button
-              type="button"
-              onClick={onOpenCustomBuilder}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer shadow-sm"
-              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span>Настроить блоки ({(tile.customBlocks || []).length})</span>
-            </button>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  // 1. PROFILE + CONTACTS (100% editable: avatar, name, optional tagline, bio, contacts title/toggle, links + URLs!)
-  if (tile.type === 'profile') {
-    const isWide = tile.w >= 8;
-    const showContacts = tile.showContacts !== false;
-    const avatarSrc = tile.avatarDataUrl !== undefined ? tile.avatarDataUrl : data.about.avatarUrl;
-    const visibleLinks = compact ? (tile.links || []).slice(0, 2) : tile.links || [];
-
-    return (
-      <div className={`flex flex-col ${isWide ? 'md:flex-row md:items-start md:justify-between' : ''} gap-4 w-full`}>
-        <input
-          ref={avatarInputRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            e.target.value = '';
-            if (f) {
-              void onUploadAvatar(f).then(() => onUpdate({ avatarDataUrl: undefined }));
-            }
-          }}
-        />
-
-        <div className="flex items-start gap-4 min-w-0 flex-1">
-          {/* Editable Avatar */}
-          <div className="relative shrink-0">
-            <div
-              onClick={() => editing && avatarInputRef.current?.click()}
-              title={editing ? 'Нажми, чтобы сменить аватар' : undefined}
-              className={`${compact ? 'w-14 h-14 rounded-2xl' : 'w-24 h-24 rounded-[20px]'} overflow-hidden flex items-center justify-center relative ${
-                editing ? 'cursor-pointer ring-2 ring-dashed ring-[var(--accent-border)]' : ''
-              }`}
-              style={{ backgroundColor: 'var(--surface-2)' }}
-            >
-              {avatarSrc ? (
-                <img src={avatarSrc} alt="" className="w-full h-full object-cover" />
-              ) : (
-                <User className={compact ? 'w-6 h-6 opacity-40' : 'w-9 h-9 opacity-35'} />
-              )}
-              {editing && (
-                <div className="absolute inset-0 bg-black/50 flex items-center justify-center text-white opacity-80 hover:opacity-100">
-                  <Upload className="w-4 h-4" />
-                </div>
-              )}
-            </div>
-            {editing && avatarSrc && (
-              <button
-                type="button"
-                onClick={() => {
-                  void onDeleteAvatar().then(() => onUpdate({ avatarDataUrl: null }));
-                }}
-                title="Убрать аватар"
-                className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            )}
-          </div>
-
-          <div className="min-w-0 flex-1 space-y-1">
-            {editing ? (
-              <div className="space-y-1.5">
-                <input
-                  type="text"
-                  value={tile.displayName || ''}
-                  onChange={(e) => onUpdate({ displayName: e.target.value })}
-                  placeholder="Имя"
-                  className="w-full px-2.5 py-1 rounded-lg border text-sm font-bold"
-                  style={fieldStyle}
-                />
-                <input
-                  type="text"
-                  value={tile.tagline || ''}
-                  onChange={(e) => onUpdate({ tagline: e.target.value })}
-                  placeholder="Подзаголовок (пусто = скрыт)"
-                  className="w-full px-2.5 py-1 rounded-lg border text-xs"
-                  style={fieldStyle}
-                />
-                <textarea
-                  rows={2}
-                  value={tile.bio || ''}
-                  onChange={(e) => onUpdate({ bio: e.target.value })}
-                  placeholder="Описание о себе"
-                  className="w-full px-2.5 py-1 rounded-lg border text-xs leading-relaxed resize-none"
-                  style={fieldStyle}
-                />
-                <button
-                  type="button"
-                  onClick={() => onUpdate({ showContacts: !showContacts })}
-                  className="text-[11px] cursor-pointer"
-                  style={{ color: 'var(--accent)' }}
-                >
-                  {showContacts ? 'Скрыть блок контактов' : '+ Показать блок контактов'}
-                </button>
-              </div>
-            ) : (
-              <>
-                <h1 className={`${compact ? 'text-base' : 'text-2xl'} font-bold tracking-tight truncate`}>
-                  {tile.displayName || data.about.displayName}
-                </h1>
-                {!compact && tile.tagline && tile.tagline.trim() !== '' && (
-                  <div className="text-xs font-medium truncate" style={{ color: 'var(--accent)' }}>
-                    {tile.tagline}
-                  </div>
-                )}
-                <p
-                  className={`${
-                    compact
-                      ? 'text-xs line-clamp-1'
-                      : isDesktop
-                        ? 'text-[13.5px] line-clamp-3'
-                        : 'text-[13.5px]'
-                  } leading-relaxed max-w-2xl`}
-                  style={{ color: text2Color }}
-                >
-                  {tile.bio}
-                </p>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Right Contacts (fully editable heading, labels, values, URLs!) */}
-        {showContacts && (
-          <div
-            className={`${isWide ? 'md:w-80 lg:w-96 shrink-0 md:border-l md:pl-6' : 'pt-3 border-t'} space-y-1.5`}
-            style={{ borderColor: 'var(--border)' }}
-          >
-            <div className="flex items-center justify-between gap-2">
-              {editing ? (
-                <input
-                  type="text"
-                  value={tile.contactsTitle ?? 'Контакты'}
-                  onChange={(e) => onUpdate({ contactsTitle: e.target.value })}
-                  placeholder="Заголовок контактов"
-                  className="w-36 px-2 py-0.5 rounded border text-[11px] font-semibold uppercase"
-                  style={fieldStyle}
-                />
-              ) : (
-                !compact && (
-                  <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: mutedColor }}>
-                    {tile.contactsTitle ?? 'Контакты'}
-                  </span>
-                )
-              )}
-              {editing && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdate({
-                      links: [
-                        ...(tile.links || []),
-                        { id: `l-${Date.now()}`, label: 'Соцсеть', value: '@ник', url: 'https://' },
-                      ],
-                    })
-                  }
-                  className="text-[11px] inline-flex items-center gap-0.5 cursor-pointer"
-                  style={{ color: 'var(--accent)' }}
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>добавить</span>
-                </button>
-              )}
-            </div>
-
-            <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
-              {(editing ? tile.links || [] : visibleLinks).map((link, i) =>
-                editing ? (
-                  <div key={link.id} className="flex items-start gap-1 min-w-0">
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <input
-                        type="text"
-                        value={link.label}
-                        placeholder="Подпись"
-                        onChange={(e) => {
-                          const next = [...(tile.links || [])];
-                          next[i] = { ...link, label: e.target.value };
-                          onUpdate({ links: next });
-                        }}
-                        className="w-full px-1.5 py-0.5 rounded border text-[10px]"
-                        style={fieldStyle}
-                      />
-                      <input
-                        type="text"
-                        value={link.value}
-                        placeholder="Ник"
-                        onChange={(e) => {
-                          const next = [...(tile.links || [])];
-                          next[i] = { ...link, value: e.target.value };
-                          onUpdate({ links: next });
-                        }}
-                        className="w-full px-1.5 py-0.5 rounded border text-xs font-medium"
-                        style={fieldStyle}
-                      />
-                      <input
-                        type="text"
-                        value={link.url}
-                        placeholder="URL"
-                        onChange={(e) => {
-                          const next = [...(tile.links || [])];
-                          next[i] = { ...link, url: e.target.value };
-                          onUpdate({ links: next });
-                        }}
-                        className="w-full px-1.5 py-0.5 rounded border text-[10px] font-mono"
-                        style={fieldStyle}
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onUpdate({ links: (tile.links || []).filter((x) => x.id !== link.id) })}
-                      className="w-5 h-5 flex items-center justify-center shrink-0 cursor-pointer"
-                      style={{ color: 'var(--danger)' }}
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
-                ) : (
-                  <a
-                    key={link.id}
-                    href={link.url || '#'}
-                    target={link.url?.startsWith('http') ? '_blank' : undefined}
-                    rel="noreferrer"
-                    onClick={(e) => {
-                      if (!link.url || link.url === '#') {
-                        e.preventDefault();
-                        onToast(`Скопировано: ${link.value}`);
-                      }
-                    }}
-                    className="group/link flex items-center justify-between gap-1.5 py-1 px-2 -mx-2 rounded-xl transition-colors hover:bg-[var(--surface-hover)] min-w-0"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-[10px] truncate" style={{ color: mutedColor }}>
-                        {link.label}
-                      </div>
-                      <div className="text-xs font-medium truncate">{link.value}</div>
-                    </div>
-                    <ArrowUpRight className="w-3.5 h-3.5 shrink-0 opacity-0 group-hover/link:opacity-70 transition-opacity" />
-                  </a>
-                )
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  // 2. FULL-BLEED PHOTO SHOWCASE (adaptive layout when compact!)
-  if (tile.type === 'showcase') {
-    const picks = (
-      tile.photoIds && tile.photoIds.length > 0
-        ? tile.photoIds.map((id) => data.photos.find((p) => p.id === id)).filter(Boolean)
-        : data.photos.slice(0, 4)
-    ) as Photo[];
-
-    const maxVisible = compact ? (tile.w <= 4 ? 1 : tile.w <= 8 ? 2 : 4) : 4;
-    const shown = picks.slice(0, maxVisible);
-    const count = shown.length;
-    const gridClass =
-      count <= 1
-        ? 'grid-cols-1 grid-rows-1'
-        : count === 2
-          ? 'grid-cols-2 grid-rows-1'
-          : count === 3
-            ? 'grid-cols-3 grid-rows-1'
-            : compact
-              ? 'grid-cols-4 grid-rows-1'
-              : 'grid-cols-2 grid-rows-2';
-
-    return (
-      <div className="relative w-full h-full">
-        {tile.title && (
-          <div className="pointer-events-none absolute top-3 left-3 z-10 px-3 py-1 rounded-full bg-black/55 backdrop-blur-md text-xs font-medium text-white">
-            {tile.title}
-          </div>
-        )}
-        <div className={`grid ${gridClass} gap-1 w-full h-full`}>
-          {shown.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => !editing && onOpenPhotoById(p.id)}
-              className="relative overflow-hidden w-full h-full cursor-pointer group/pic"
-              style={{ backgroundColor: 'var(--surface-2)' }}
-            >
-              <img
-                src={p.thumbUrl}
-                alt={p.title}
-                className="w-full h-full object-cover block transition-transform duration-300 group-hover/pic:scale-105"
-              />
-            </button>
-          ))}
-        </div>
-      </div>
-    );
-  }
-
-  // 3. GEAR / LIST (top-aligned + fits 4 items cleanly in 2x3 / 3x2 + compact truncation!)
-  if (tile.type === 'gear') {
-    const allItems = tile.items || [];
-    const denseGear = isDesktop && (tile.h === 2 || tile.w <= 3);
-    const veryNarrow = isDesktop && tile.w <= 2;
-    const maxItems = compact ? 1 : tile.h === 2 ? 4 : allItems.length;
-    const shownItems = editing ? allItems : allItems.slice(0, maxItems);
-    const hiddenCount = !editing ? Math.max(0, allItems.length - shownItems.length) : 0;
-
-    return (
-      <div className={`${denseGear ? 'space-y-1.5' : 'space-y-2'} w-full`}>
-        {editing ? (
-          <input
-            type="text"
-            value={tile.title}
-            onChange={(e) => onUpdate({ title: e.target.value })}
-            className="w-full px-2.5 py-1 rounded-lg border text-sm font-semibold"
-            style={fieldStyle}
-          />
-        ) : (
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold truncate">{tile.title}</h2>
-            {hiddenCount > 0 && (
-              <span className="text-[11px] font-mono shrink-0" style={{ color: mutedColor }}>
-                +{hiddenCount}
-              </span>
-            )}
-          </div>
-        )}
-
-        <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
-          {shownItems.map((it, i) => (
-            <div
-              key={it.id}
-              className={`${
-                compact ? 'py-1' : denseGear ? 'py-1.5' : 'py-2'
-              } first:pt-0 last:pb-0 flex items-center justify-between gap-2`}
-              style={{ borderColor: 'var(--border)' }}
-            >
-              {editing ? (
-                <div className="flex items-start gap-1.5 w-full min-w-0">
-                  <div className="flex-1 min-w-0 space-y-1">
-                    <input
-                      type="text"
-                      value={it.label}
-                      placeholder="Название"
-                      onChange={(e) => {
-                        const next = [...allItems];
-                        next[i] = { ...it, label: e.target.value };
-                        onUpdate({ items: next });
-                      }}
-                      className="w-full px-2 py-1 rounded border text-xs font-medium"
-                      style={fieldStyle}
-                    />
-                    <input
-                      type="text"
-                      value={it.sub || ''}
-                      placeholder="Описание"
-                      onChange={(e) => {
-                        const next = [...allItems];
-                        next[i] = { ...it, sub: e.target.value };
-                        onUpdate({ items: next });
-                      }}
-                      className="w-full px-2 py-0.5 rounded border text-[11px]"
-                      style={fieldStyle}
-                    />
-                  </div>
-                  <input
-                    type="text"
-                    value={it.value}
-                    placeholder="Тип"
-                    onChange={(e) => {
-                      const next = [...allItems];
-                      next[i] = { ...it, value: e.target.value };
-                      onUpdate({ items: next });
-                    }}
-                    className="w-24 shrink-0 px-2 py-1 rounded border text-[11px] font-mono"
-                    style={fieldStyle}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => onUpdate({ items: allItems.filter((x) => x.id !== it.id) })}
-                    className="w-6 h-6 flex items-center justify-center shrink-0 cursor-pointer mt-0.5"
-                    style={{ color: 'var(--danger)' }}
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <div className="min-w-0 flex-1">
-                    <div
-                      className={`${
-                        compact ? 'text-xs' : denseGear ? 'text-[12.5px] leading-tight' : 'text-[13px]'
-                      } font-medium truncate`}
-                    >
-                      {it.label}
-                    </div>
-                    {!compact && it.sub && (
-                      <div
-                        className={`${
-                          denseGear ? 'text-[11px] leading-tight mt-0.5' : 'text-xs mt-0.5'
-                        } truncate`}
-                        style={{ color: mutedColor }}
-                      >
-                        {it.sub}
-                      </div>
-                    )}
-                  </div>
-                  {!veryNarrow && it.value && (
-                    <span
-                      className={`${
-                        denseGear ? 'text-[10px] max-w-[68px]' : 'text-[11px]'
-                      } font-mono shrink-0 truncate`}
-                      style={{ color: mutedColor }}
-                    >
-                      {it.value}
                     </span>
-                  )}
-                </>
-              )}
-            </div>
-          ))}
-        </div>
-
-        {editing && (
-          <button
-            type="button"
-            onClick={() =>
-              onUpdate({
-                items: [
-                  ...allItems,
-                  { id: `g-${Date.now()}`, label: 'Новый предмет', value: 'Оптика', sub: '' },
-                ],
-              })
-            }
-            className="text-xs inline-flex items-center gap-1 cursor-pointer pt-1"
-            style={{ color: 'var(--accent)' }}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Добавить пункт</span>
-          </button>
-        )}
-      </div>
-    );
-  }
-
-  // 4. TEXT NOTE (with optional editable button/link + compact line-clamp!)
-  if (tile.type === 'text') {
-    return (
-      <div className="space-y-2 w-full">
-        {editing ? (
-          <div className="space-y-1.5">
-            <input
-              type="text"
-              value={tile.title}
-              placeholder="Заголовок"
-              onChange={(e) => onUpdate({ title: e.target.value })}
-              className="w-full px-2.5 py-1 rounded-lg border text-sm font-semibold"
-              style={fieldStyle}
-            />
-            <textarea
-              rows={3}
-              value={tile.text || ''}
-              placeholder="Текст"
-              onChange={(e) => onUpdate({ text: e.target.value })}
-              className="w-full px-2.5 py-1.5 rounded-lg border text-xs leading-relaxed resize-none"
-              style={fieldStyle}
-            />
-            <div className="grid grid-cols-2 gap-1.5">
-              <input
-                type="text"
-                value={tile.buttonLabel || ''}
-                placeholder="Кнопка (необяз.)"
-                onChange={(e) => onUpdate({ buttonLabel: e.target.value })}
-                className="px-2 py-1 rounded border text-[11px]"
-                style={fieldStyle}
-              />
-              <input
-                type="text"
-                value={tile.buttonUrl || ''}
-                placeholder="Ссылка URL"
-                onChange={(e) => onUpdate({ buttonUrl: e.target.value })}
-                className="px-2 py-1 rounded border text-[11px] font-mono"
-                style={fieldStyle}
-              />
-            </div>
-          </div>
-        ) : (
-          <>
-            {tile.title && <h2 className="text-sm font-semibold truncate pr-6">{tile.title}</h2>}
-            <p
-              className={`${compact ? 'text-xs line-clamp-2' : tile.h === 2 ? 'text-[13px] line-clamp-5' : 'text-[13.5px]'} leading-relaxed whitespace-pre-line`}
-              style={{ color: text2Color }}
-            >
-              {tile.text}
-            </p>
-            {!compact && tile.buttonLabel && (
-              <a
-                href={tile.buttonUrl || '#'}
-                target={tile.buttonUrl?.startsWith('http') ? '_blank' : undefined}
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 text-xs font-medium pt-1"
-                style={{ color: 'var(--accent)' }}
-              >
-                <span>{tile.buttonLabel}</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </a>
-            )}
-          </>
-        )}
-      </div>
-    );
-  }
-
-  // 5. LINKS (compact crisp 2x2 grid of horizontal mini-tiles with service icons, titles & copy/open)
-  if (tile.type === 'links') {
-    const allLinks = tile.links || [];
-    const colsClass =
-      allLinks.length <= 1 || tile.w <= 2
-        ? 'grid-cols-1'
-        : tile.w >= 8 && allLinks.length > 4
-          ? 'grid-cols-2 sm:grid-cols-3'
-          : 'grid-cols-2';
-    const shownLinks = allLinks;
-
-    const resolveLinkVisual = (label: string, value: string, url: string) => {
-      const hay = `${label} ${value} ${url}`.toLowerCase();
-      if (hay.includes('telegram') || hay.includes('t.me') || hay.includes('тг')) {
-        return { Icon: Send, bg: 'rgba(56, 189, 248, 0.14)', color: '#38bdf8' };
-      }
-      if (hay.includes('discord') || hay.includes('дискорд')) {
-        return { Icon: MessageCircle, bg: 'rgba(129, 140, 248, 0.16)', color: '#818cf8' };
-      }
-      if (hay.includes('mail') || hay.includes('почт') || hay.includes('mailto:')) {
-        return { Icon: Mail, bg: 'rgba(251, 191, 36, 0.15)', color: '#f59e0b' };
-      }
-      if (hay.includes('youtube') || hay.includes('youtu.be') || hay.includes('twitch')) {
-        return { Icon: Play, bg: 'rgba(244, 63, 94, 0.15)', color: '#f43f5e' };
-      }
-      if (hay.includes('фото') || hay.includes('instagram') || hay.includes('камер') || hay.includes('канал')) {
-        return { Icon: Camera, bg: 'rgba(168, 85, 247, 0.15)', color: '#a855f7' };
-      }
-      if (hay.includes('http://') || hay.includes('https://') || hay.includes('.ru') || hay.includes('.com')) {
-        return { Icon: Globe, bg: 'var(--accent-soft)', color: 'var(--accent)' };
-      }
-      return { Icon: Link2, bg: 'var(--accent-soft)', color: 'var(--accent)' };
-    };
-
-    const resolveHref = (rawUrl: string, rawVal: string): string | null => {
-      const u = (rawUrl || '').trim();
-      if (u && u !== '#' && u !== 'https://') {
-        if (/^(https?:\/\/|mailto:)/i.test(u)) return u;
-        if (u.startsWith('@') && u.length > 1) return `https://t.me/${u.slice(1)}`;
-        if (/^t\.me\//i.test(u)) return `https://${u}`;
-        if (/^[a-z0-9.-]+\.[a-z]{2,}/i.test(u)) return `https://${u}`;
-      }
-      const v = (rawVal || '').trim();
-      if (/^t\.me\//i.test(v)) return `https://${v}`;
-      if (/^https?:\/\//i.test(v)) return v;
-      return null;
-    };
-
-    const isAccentTone = tile.tone === 'accent';
-
-    return (
-      <div className="flex flex-col h-full w-full gap-2.5">
-        {editing ? (
-          <input
-            type="text"
-            value={tile.title}
-            onChange={(e) => onUpdate({ title: e.target.value })}
-            className="w-full px-2.5 py-1 rounded-lg border text-sm font-semibold shrink-0"
-            style={fieldStyle}
-          />
-        ) : (
-          tile.title && <h2 className="text-sm font-semibold truncate pr-6 shrink-0">{tile.title}</h2>
-        )}
-
-        {editing ? (
-          <div className="space-y-1.5 w-full overflow-y-auto pr-0.5">
-            {shownLinks.map((link, i) => (
-              <div
-                key={link.id}
-                className="flex items-center gap-1.5 p-1.5 rounded-xl border w-full min-w-0"
-                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-              >
-                <input
-                  type="text"
-                  value={link.label}
-                  placeholder="Название"
-                  onChange={(e) => {
-                    const next = [...allLinks];
-                    next[i] = { ...link, label: e.target.value };
-                    onUpdate({ links: next });
-                  }}
-                  className="w-24 shrink-0 px-2 py-1 rounded-lg border text-xs font-medium"
-                  style={fieldStyle}
-                />
-                <input
-                  type="text"
-                  value={link.value}
-                  placeholder="Ник / подпись"
-                  onChange={(e) => {
-                    const next = [...allLinks];
-                    next[i] = { ...link, value: e.target.value };
-                    onUpdate({ links: next });
-                  }}
-                  className="flex-1 min-w-0 px-2 py-1 rounded-lg border text-xs"
-                  style={fieldStyle}
-                />
-                <input
-                  type="text"
-                  value={link.url}
-                  placeholder="URL"
-                  onChange={(e) => {
-                    const next = [...allLinks];
-                    next[i] = { ...link, url: e.target.value };
-                    onUpdate({ links: next });
-                  }}
-                  className="w-24 shrink-0 px-2 py-1 rounded-lg border text-[10px] font-mono"
-                  style={fieldStyle}
-                />
-                <button
-                  type="button"
-                  onClick={() => onUpdate({ links: allLinks.filter((x) => x.id !== link.id) })}
-                  className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 cursor-pointer hover:bg-rose-500/15"
-                  style={{ color: 'var(--danger)' }}
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div
-            className={`grid ${colsClass} ${
-              !compact && shownLinks.length <= 4 ? 'auto-rows-fr' : 'content-start'
-            } gap-2 flex-1 min-h-0 overflow-y-auto no-scrollbar`}
-          >
-            {shownLinks.map((link) => {
-              const href = resolveHref(link.url, link.value);
-              const { Icon, bg, color } = resolveLinkVisual(link.label, link.value, link.url);
-              const handleCopy = () => {
-                const text = link.value || link.label;
-                if (navigator.clipboard?.writeText) {
-                  void navigator.clipboard.writeText(text).catch(() => undefined);
-                }
-                onToast(`Скопировано: ${text}`);
-              };
-
-              const cardStyle: React.CSSProperties = isAccentTone
-                ? {
-                    backgroundColor: 'rgba(255,255,255,0.12)',
-                    borderColor: 'rgba(255,255,255,0.2)',
-                    color: '#ffffff',
-                  }
-                : {
-                    backgroundColor: 'var(--surface-2)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--text)',
-                  };
-
-              const innerContent = (
-                <>
-                  <span
-                    className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
-                    style={
-                      isAccentTone
-                        ? { backgroundColor: 'rgba(255,255,255,0.18)', color: '#fff' }
-                        : { backgroundColor: bg, color }
-                    }
-                  >
-                    <Icon className="w-3.5 h-3.5" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-semibold truncate leading-tight">
-                      {link.label || link.value}
-                    </div>
-                    {link.value && link.label && (
-                      <div
-                        className="text-[11px] truncate leading-tight mt-0.5"
-                        style={{ color: isAccentTone ? 'rgba(255,255,255,0.75)' : 'var(--muted)' }}
-                      >
-                        {link.value}
-                      </div>
-                    )}
-                  </div>
-                  {href ? (
-                    <ArrowUpRight
-                      className="w-3.5 h-3.5 shrink-0 opacity-45 group-hover/lt:opacity-100 group-hover/lt:translate-x-0.5 group-hover/lt:-translate-y-0.5 transition-all"
-                      style={{ color: isAccentTone ? '#fff' : 'var(--muted)' }}
-                    />
-                  ) : (
-                    <Copy
-                      className="w-3.5 h-3.5 shrink-0 opacity-45 group-hover/lt:opacity-100 transition-opacity"
-                      style={{ color: isAccentTone ? '#fff' : 'var(--muted)' }}
-                    />
-                  )}
-                </>
-              );
-
-              if (href) {
-                return (
-                  <a
-                    key={link.id}
-                    href={href}
-                    target={href.startsWith('http') ? '_blank' : undefined}
-                    rel="noreferrer"
-                    className="group/lt px-2.5 py-2 rounded-xl border flex items-center gap-2.5 min-w-0 transition-colors duration-150 hover:border-[var(--accent-border)] hover:bg-[var(--surface-hover)]"
-                    style={cardStyle}
-                  >
-                    {innerContent}
-                  </a>
-                );
-              }
-
-              return (
-                <button
-                  key={link.id}
-                  type="button"
-                  onClick={handleCopy}
-                  className="group/lt px-2.5 py-2 rounded-xl border flex items-center gap-2.5 min-w-0 text-left cursor-pointer transition-colors duration-150 hover:border-[var(--accent-border)] hover:bg-[var(--surface-hover)]"
-                  style={cardStyle}
-                >
-                  {innerContent}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {editing && (
-          <button
-            type="button"
-            onClick={() =>
-              onUpdate({
-                links: [
-                  ...allLinks,
-                  { id: `l-${Date.now()}`, label: 'Telegram', value: '@handle', url: '' },
-                ],
-              })
-            }
-            className="text-xs inline-flex items-center gap-1 cursor-pointer shrink-0"
-            style={{ color: 'var(--accent)' }}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Добавить ссылку</span>
-          </button>
-        )}
-      </div>
-    );
-  }
-
-  // 6. STATS (LIVE backend counts + clickable navigation + 100% editable!)
-  if (tile.type === 'stats') {
-    const resolveAutoVal = (key?: 'photos' | 'albums' | 'people' | 'events') => {
-      if (key === 'photos') return String(data.photosCount);
-      if (key === 'albums') return String(data.albumsCount);
-      if (key === 'people') return String(data.peopleCount);
-      if (key === 'events') return String(data.events.length);
-      return null;
-    };
-
-    const resolveAutoRoute = (key?: 'photos' | 'albums' | 'people' | 'events'): string | null => {
-      if (key === 'photos') return '/photos';
-      if (key === 'albums') return '/albums';
-      if (key === 'people') return '/search';
-      if (key === 'events') return '/about/events';
-      return null;
-    };
-
-    const statItems =
-      tile.statsItems && tile.statsItems.length > 0
-        ? tile.statsItems
-        : [
-            { id: 's1', label: 'Фото', value: String(data.photosCount), autoKey: 'photos' as const },
-            { id: 's2', label: 'Альбомы', value: String(data.albumsCount), autoKey: 'albums' as const },
-            { id: 's3', label: 'Люди', value: String(data.peopleCount), autoKey: 'people' as const },
-            { id: 's4', label: 'Ивенты', value: String(data.events.length), autoKey: 'events' as const },
-          ];
-
-    const shownStats = editing ? statItems : compact ? statItems.slice(0, narrow ? 2 : 4) : statItems;
-    const colsClass =
-      compact && !narrow
-        ? 'grid-cols-4'
-        : isDesktop && tile.w >= 8
-          ? 'grid-cols-4'
-          : isDesktop && tile.w <= 2
-            ? 'grid-cols-1'
-            : 'grid-cols-2';
-
-    return (
-      <div className="space-y-3 w-full">
-        {editing ? (
-          <input
-            type="text"
-            value={tile.title}
-            onChange={(e) => onUpdate({ title: e.target.value })}
-            className="w-full px-2.5 py-1 rounded-lg border text-sm font-semibold"
-            style={fieldStyle}
-          />
-        ) : (
-          <h2 className="text-sm font-semibold truncate pr-6">{tile.title}</h2>
-        )}
-
-        {editing ? (
-          <div className="space-y-1.5">
-            {statItems.map((st, i) => (
-              <div key={st.id} className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  value={resolveAutoVal(st.autoKey) ?? st.value}
-                  placeholder="Значение"
-                  onChange={(e) => {
-                    const next = [...statItems];
-                    next[i] = { ...st, value: e.target.value, autoKey: undefined };
-                    onUpdate({ statsItems: next });
-                  }}
-                  className="w-20 px-2 py-1 rounded border text-xs font-mono font-bold"
-                  style={fieldStyle}
-                />
-                <input
-                  type="text"
-                  value={st.label}
-                  placeholder="Подпись"
-                  onChange={(e) => {
-                    const next = [...statItems];
-                    next[i] = { ...st, label: e.target.value };
-                    onUpdate({ statsItems: next });
-                  }}
-                  className="flex-1 min-w-0 px-2 py-1 rounded border text-xs"
-                  style={fieldStyle}
-                />
-                <button
-                  type="button"
-                  onClick={() => onUpdate({ statsItems: statItems.filter((x) => x.id !== st.id) })}
-                  className="w-5 h-5 flex items-center justify-center shrink-0 cursor-pointer"
-                  style={{ color: 'var(--danger)' }}
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
-            <button
-              type="button"
-              onClick={() =>
-                onUpdate({
-                  statsItems: [...statItems, { id: `st-${Date.now()}`, label: 'Показатель', value: '10' }],
-                })
-              }
-              className="text-xs inline-flex items-center gap-1 cursor-pointer pt-1"
-              style={{ color: 'var(--accent)' }}
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Добавить показатель</span>
-            </button>
-          </div>
-        ) : (
-          <div className={`grid gap-2.5 ${colsClass}`}>
-            {shownStats.map((st) => {
-              const displayVal = resolveAutoVal(st.autoKey) ?? st.value;
-              const targetRoute = resolveAutoRoute(st.autoKey);
-              if (targetRoute) {
-                return (
-                  <button
-                    key={st.id}
-                    type="button"
-                    onClick={() => onNavigatePath(targetRoute)}
-                    className="group/stat min-w-0 text-left px-2.5 py-1.5 -mx-2.5 -my-1.5 rounded-xl transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
-                  >
-                    <div className={`${compact ? 'text-lg' : 'text-2xl'} font-bold font-mono tabular-nums truncate group-hover/stat:text-[var(--accent)] transition-colors`}>
-                      {displayVal}
-                    </div>
-                    <div className={`${compact ? 'text-[10px]' : 'text-xs'} truncate flex items-center gap-1`} style={{ color: mutedColor }}>
-                      <span className="truncate">{st.label}</span>
-                      <ArrowUpRight className="w-3 h-3 opacity-0 group-hover/stat:opacity-100 transition-opacity shrink-0" />
-                    </div>
-                  </button>
-                );
-              }
-              return (
-                <div key={st.id} className="min-w-0">
-                  <div className={`${compact ? 'text-lg' : 'text-2xl'} font-bold font-mono tabular-nums truncate`}>
-                    {displayVal}
-                  </div>
-                  <div className={`${compact ? 'text-[10px]' : 'text-xs'} truncate`} style={{ color: mutedColor }}>
-                    {st.label}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  // 7. RANDOM SPOTLIGHT PHOTO (interactive shuffle + live owner favorite + EXIF + click to open!)
-  if (tile.type === 'random') {
-    const safeIdx = data.photos.length > 0 ? randomIdx % data.photos.length : 0;
-    const photo = data.photos[safeIdx] || null;
-    const exif = photo
-      ? [photo.focalLength, photo.aperture, photo.iso ? `ISO ${photo.iso}` : null].filter(Boolean).join(' · ')
-      : '';
-
-    const handleShuffle = (e: React.MouseEvent) => {
-      e.stopPropagation();
-      if (data.photos.length <= 1) return;
-      let next = Math.floor(Math.random() * data.photos.length);
-      if (next === safeIdx) next = (safeIdx + 1) % data.photos.length;
-      setRandomIdx(next);
-    };
-
-    return (
-      <div className="relative w-full h-full min-h-[220px]">
-        {photo ? (
-          <>
-            <img
-              src={photo.mediumUrl}
-              alt={photo.title}
-              onClick={() => !editing && onOpenPhotoById(photo.id)}
-              className="w-full h-full object-cover block cursor-pointer transition-transform duration-500 hover:scale-[1.03]"
-            />
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-black/35" />
-
-            {/* Top bar: title + interactive shuffle & favorite buttons */}
-            <div className="absolute top-3 left-3 right-3 z-10 flex items-center justify-between gap-2">
-              {editing ? (
-                <input
-                  type="text"
-                  value={tile.title}
-                  onChange={(e) => onUpdate({ title: e.target.value })}
-                  className="px-2.5 py-1 rounded-full bg-black/70 border border-white/20 text-xs text-white max-w-[160px]"
-                />
-              ) : (
-                <span className="px-3 py-1 rounded-full bg-black/55 backdrop-blur-md text-xs font-medium text-white truncate">
-                  {tile.title || 'Случайный кадр'}
-                </span>
-              )}
-
-              {!editing && (
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {isOwner && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void onToggleFavorite(photo);
-                      }}
-                      title={photo.isFavorite ? 'Убрать из избранного' : 'В избранное'}
-                      aria-label="Избранное"
-                      className="w-8 h-8 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 flex items-center justify-center cursor-pointer transition-transform active:scale-90"
-                      style={{ color: photo.isFavorite ? '#f43f5e' : '#ffffff' }}
-                    >
-                      <Heart className="w-4 h-4" fill={photo.isFavorite ? 'currentColor' : 'none'} />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={handleShuffle}
-                    title="Другой случайный кадр"
-                    aria-label="Следующий случайный кадр"
-                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 text-xs font-medium text-white cursor-pointer transition-transform active:scale-95"
-                  >
-                    <Shuffle className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">ещё</span>
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Bottom info & click-through */}
-            <button
-              type="button"
-              onClick={() => !editing && onOpenPhotoById(photo.id)}
-              className="absolute bottom-3 left-3 right-3 z-10 flex items-end justify-between gap-2 text-left cursor-pointer"
-            >
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-white truncate drop-shadow">{photo.title}</div>
-                {(exif || photo.place) && (
-                  <div className="text-[10px] font-mono text-white/75 truncate">
-                    {[photo.place, exif].filter(Boolean).join(' · ')}
-                  </div>
-                )}
-              </div>
-              <span className="w-7 h-7 rounded-full bg-white/15 backdrop-blur-md text-white flex items-center justify-center shrink-0">
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </span>
-            </button>
-          </>
-        ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 text-xs p-6" style={{ color: mutedColor }}>
-            <Shuffle className="w-5 h-5 opacity-50" />
-            <span>Нет фото в галерее</span>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  // 8. LIVE ALBUMS TILE (interactive clickable real albums from backend!)
-  if (tile.type === 'albums') {
-    const shownAlbums = data.albums.slice(0, compact ? 2 : tile.h >= 3 ? 6 : 4);
-    return (
-      <div className="space-y-3 w-full">
-        <div className="flex items-center justify-between gap-2 pr-6">
-          {editing ? (
-            <input
-              type="text"
-              value={tile.title}
-              onChange={(e) => onUpdate({ title: e.target.value })}
-              className="w-full px-2.5 py-1 rounded-lg border text-sm font-semibold"
-              style={fieldStyle}
-            />
-          ) : (
-            <h2 className="text-sm font-semibold truncate">{tile.title || 'Альбомы'}</h2>
-          )}
-          {!editing && (
-            <button
-              type="button"
-              onClick={() => onNavigatePath('/albums')}
-              className="text-xs cursor-pointer shrink-0"
-              style={{ color: 'var(--accent)' }}
-            >
-              все
-            </button>
-          )}
-        </div>
-
-        {shownAlbums.length === 0 ? (
-          <div className="text-xs py-3" style={{ color: mutedColor }}>
-            Альбомов пока нет
-          </div>
-        ) : (
-          <div className={`grid gap-2.5 ${compact ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-2'}`}>
-            {shownAlbums.map((alb) => (
-              <button
-                key={alb.id}
-                type="button"
-                onClick={() => !editing && onOpenAlbumById(alb.id)}
-                className="group/alb flex items-center gap-2.5 p-1.5 -m-1 rounded-xl text-left transition-colors hover:bg-[var(--surface-hover)] cursor-pointer min-w-0"
-              >
-                <div
-                  className="w-11 h-11 rounded-xl overflow-hidden border shrink-0 flex items-center justify-center"
-                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-                >
-                  {alb.coverUrl ? (
-                    <img
-                      src={alb.coverUrl}
-                      alt={alb.name}
-                      className="w-full h-full object-cover transition-transform duration-300 group-hover/alb:scale-105"
-                    />
-                  ) : (
-                    <FolderOpen className="w-4 h-4 opacity-50" style={{ color: mutedColor }} />
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-medium truncate group-hover/alb:text-[var(--accent)] transition-colors">
-                    {alb.name}
-                  </div>
-                  <div className="text-[11px] font-mono tabular-nums" style={{ color: mutedColor }}>
-                    {alb.photoCount} фото
-                  </div>
-                </div>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  // 9. LIVE PHOTOS-WITH-ME TILE (live mosaic + interactive "Прислать фото" CTA!)
-  if (tile.type === 'with-me') {
-    const recent = data.photosWithMe.slice(0, compact ? 3 : 4);
-    return (
-      <div className="space-y-3 w-full">
-        <div className="flex items-center justify-between gap-2 pr-6">
-          {editing ? (
-            <input
-              type="text"
-              value={tile.title}
-              onChange={(e) => onUpdate({ title: e.target.value })}
-              className="w-full px-2.5 py-1 rounded-lg border text-sm font-semibold"
-              style={fieldStyle}
-            />
-          ) : (
-            <h2 className="text-sm font-semibold truncate">{tile.title || 'Фото со мной'}</h2>
-          )}
-          {!editing && (
-            <button
-              type="button"
-              onClick={() => onNavigateAboutTab('with-me')}
-              className="text-xs cursor-pointer shrink-0"
-              style={{ color: 'var(--accent)' }}
-            >
-              все ({data.photosWithMe.length})
-            </button>
-          )}
-        </div>
-
-        {recent.length > 0 ? (
-          <div className="grid grid-cols-4 gap-1.5">
-            {recent.map((wm) => (
-              <button
-                key={wm.id}
-                type="button"
-                onClick={() => !editing && onNavigateAboutTab('with-me')}
-                className="aspect-square rounded-xl overflow-hidden border cursor-pointer group/wm"
-                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-              >
-                <img
-                  src={wm.thumbUrl}
-                  alt={wm.caption || wm.photographer || ''}
-                  className="w-full h-full object-cover transition-transform duration-300 group-hover/wm:scale-105"
-                />
-              </button>
-            ))}
-          </div>
-        ) : (
-          <p className="text-xs leading-relaxed" style={{ color: mutedColor }}>
-            Снимал меня на ивенте или прогулке? Закинь кадры — после проверки они появятся в галерее.
-          </p>
-        )}
-
-        {editing ? (
-          <input
-            type="text"
-            value={tile.buttonLabel ?? 'Прислать фото со мной'}
-            placeholder="Текст кнопки"
-            onChange={(e) => onUpdate({ buttonLabel: e.target.value })}
-            className="w-full px-2.5 py-1 rounded-lg border text-xs"
-            style={fieldStyle}
-          />
-        ) : (
-          <button
-            type="button"
-            onClick={onOpenSubmitWithMe}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-opacity hover:opacity-90"
-            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>{tile.buttonLabel || 'Прислать фото со мной'}</span>
-          </button>
-        )}
-      </div>
-    );
-  }
-
-  // 10. CHARACTER (live palette chips + editable title, desc, button, preview photo!)
-  if (tile.type === 'character') {
-    const cover =
-      tile.customImageUrl !== undefined
-        ? tile.customImageUrl
-        : data.about.suitPhotos[0] || data.about.refSheetUrl || data.about.avatarUrl;
-    const palette = data.about.palette || [];
-
-    return (
-      <div className="flex items-start justify-between gap-4 w-full">
-        <input
-          ref={charImgInputRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            e.target.value = '';
-            if (f) {
-              void fileToResizedDataUrl(f).then((url) => onUpdate({ customImageUrl: url }));
-            }
-          }}
-        />
-        <div className="space-y-2 min-w-0 flex-1">
-          {editing ? (
-            <div className="space-y-1.5">
-              <input
-                type="text"
-                value={tile.title}
-                placeholder="Имя персонажа"
-                onChange={(e) => onUpdate({ title: e.target.value })}
-                className="w-full px-2.5 py-1 rounded-lg border text-sm font-bold"
-                style={fieldStyle}
-              />
-              <textarea
-                rows={2}
-                value={tile.text || ''}
-                placeholder="Описание"
-                onChange={(e) => onUpdate({ text: e.target.value })}
-                className="w-full px-2.5 py-1 rounded-lg border text-xs resize-none"
-                style={fieldStyle}
-              />
-              <input
-                type="text"
-                value={tile.buttonLabel ?? 'Открыть персонажа'}
-                placeholder="Текст ссылки"
-                onChange={(e) => onUpdate({ buttonLabel: e.target.value })}
-                className="w-full px-2.5 py-1 rounded-lg border text-xs"
-                style={fieldStyle}
-              />
-            </div>
-          ) : (
-            <>
-              <div>
-                <h2 className={`${compact ? 'text-sm' : 'text-base'} font-bold truncate`}>
-                  {tile.title || data.about.fursuiter?.characterName || 'Персонаж'}
-                </h2>
-                <p className={`${compact ? 'text-[11px] line-clamp-1' : 'text-xs line-clamp-2'} leading-relaxed mt-0.5`} style={{ color: mutedColor }}>
-                  {tile.text || data.about.fursuiter?.species || 'Референс, палитра и фото сьюта'}
-                </p>
-              </div>
-              {!compact && palette.length > 0 && (
-                <div className="flex items-center flex-wrap gap-1.5">
-                  {palette.slice(0, 6).map((hex, i) => (
-                    <button
-                      key={`${hex}-${i}`}
-                      type="button"
-                      title={`Скопировать ${hex}`}
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(hex).catch(() => undefined);
-                        onToast(`Цвет ${hex} скопирован`);
-                      }}
-                      className="w-5 h-5 rounded-full border cursor-pointer transition-transform hover:scale-110"
-                      style={{ backgroundColor: hex, borderColor: 'var(--border-strong)' }}
-                    />
-                  ))}
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={() => onNavigateAboutTab('character')}
-                className="inline-flex items-center gap-1 text-xs font-medium cursor-pointer"
-                style={{ color: 'var(--accent)' }}
-              >
-                <span className="truncate">{tile.buttonLabel || 'Открыть персонажа'}</span>
-                <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
-              </button>
-            </>
-          )}
-        </div>
-        {(cover || editing) && !narrow && (
-          <div
-            onClick={() => editing && charImgInputRef.current?.click()}
-            className={`${compact ? 'w-14 h-16 rounded-xl' : 'w-20 h-24 rounded-2xl'} overflow-hidden shrink-0 relative flex items-center justify-center ${
-              editing ? 'cursor-pointer ring-2 ring-dashed ring-[var(--accent-border)]' : ''
-            }`}
-            style={{ backgroundColor: 'var(--surface-2)' }}
-          >
-            {cover ? <img src={cover} alt="" className="w-full h-full object-cover" /> : <PawPrint className="w-5 h-5 opacity-40" />}
-            {editing && (
-              <div className="absolute inset-0 bg-black/50 flex items-center justify-center text-white">
-                <Upload className="w-4 h-4" />
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  // 11. EVENTS (LIVE synced with /api/events + upcoming badge + optional custom items!)
-  const hasCustomEvents = Boolean(tile.eventItems && tile.eventItems.length > 0);
-  const evList: Array<{ id: string; title: string; location: string; dateLabel: string; isPast?: boolean }> =
-    hasCustomEvents
-      ? tile.eventItems!
-      : data.events.slice(0, 5).map((e) => ({
-          id: e.id,
-          title: e.title,
-          location: e.location,
-          dateLabel: e.dateLabel,
-          isPast: e.isPast,
-        }));
-  const shownEv = editing ? evList : evList.slice(0, compact ? 1 : tile.h === 2 ? 3 : evList.length);
-
-  return (
-    <div className="space-y-2 w-full">
-      <div className="flex items-center justify-between gap-2 pr-6">
-        {editing ? (
-          <input
-            type="text"
-            value={tile.title}
-            onChange={(e) => onUpdate({ title: e.target.value })}
-            className="w-full px-2.5 py-1 rounded-lg border text-sm font-semibold"
-            style={fieldStyle}
-          />
-        ) : (
-          <h2 className="text-sm font-semibold truncate">{tile.title || 'Ивенты'}</h2>
-        )}
-        {!editing && (
-          <button
-            type="button"
-            onClick={() => onNavigateAboutTab('events')}
-            className="text-xs cursor-pointer shrink-0"
-            style={{ color: 'var(--accent)' }}
-          >
-            все
-          </button>
-        )}
-      </div>
-
-      {shownEv.length === 0 && !editing ? (
-        <div className="text-xs py-2" style={{ color: mutedColor }}>
-          Предстоящих событий пока нет
-        </div>
-      ) : (
-        <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
-          {shownEv.map((ev, i) => (
-            <div
-              key={ev.id}
-              onClick={() => !editing && onNavigateAboutTab('events')}
-              className={`${compact ? 'py-1' : 'py-1.5'} first:pt-0 last:pb-0 flex items-center justify-between gap-2 ${
-                !editing ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''
-              }`}
-              style={{ borderColor: 'var(--border)' }}
-            >
-              {editing ? (
-                <div className="flex items-center gap-1 w-full min-w-0">
-                  <input
-                    type="text"
-                    value={ev.title}
-                    placeholder="Название"
-                    onChange={(e) => {
-                      const next = evList.map((x) => ({ id: x.id, title: x.title, location: x.location, dateLabel: x.dateLabel }));
-                      next[i] = { ...next[i], title: e.target.value };
-                      onUpdate({ eventItems: next });
-                    }}
-                    className="flex-1 min-w-0 px-1.5 py-0.5 rounded border text-xs font-medium"
-                    style={fieldStyle}
-                  />
-                  <input
-                    type="text"
-                    value={ev.location}
-                    placeholder="Город"
-                    onChange={(e) => {
-                      const next = evList.map((x) => ({ id: x.id, title: x.title, location: x.location, dateLabel: x.dateLabel }));
-                      next[i] = { ...next[i], location: e.target.value };
-                      onUpdate({ eventItems: next });
-                    }}
-                    className="w-20 shrink-0 px-1.5 py-0.5 rounded border text-[11px]"
-                    style={fieldStyle}
-                  />
-                  <input
-                    type="text"
-                    value={ev.dateLabel}
-                    placeholder="Дата"
-                    onChange={(e) => {
-                      const next = evList.map((x) => ({ id: x.id, title: x.title, location: x.location, dateLabel: x.dateLabel }));
-                      next[i] = { ...next[i], dateLabel: e.target.value };
-                      onUpdate({ eventItems: next });
-                    }}
-                    className="w-16 shrink-0 px-1.5 py-0.5 rounded border text-[10px] font-mono"
-                    style={fieldStyle}
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdate({
-                        eventItems: evList
-                          .filter((x) => x.id !== ev.id)
-                          .map((x) => ({ id: x.id, title: x.title, location: x.location, dateLabel: x.dateLabel })),
-                      })
-                    }
-                    className="w-5 h-5 flex items-center justify-center shrink-0 cursor-pointer"
-                    style={{ color: 'var(--danger)' }}
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-medium truncate">{ev.title}</span>
-                      {ev.isPast === false && (
-                        <span
-                          className="px-1.5 py-0.2 rounded-full text-[9px] font-semibold shrink-0"
-                          style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-                        >
-                          скоро
+                    <span className="min-w-0">
+                      <span className="flex items-center gap-1.5">
+                        <span className="text-xs font-semibold" style={{ color: 'var(--text)' }}>
+                          {item.label}
                         </span>
-                      )}
-                    </div>
-                    {!compact && ev.location && (
-                      <div className="text-[11px] truncate" style={{ color: mutedColor }}>
-                        {ev.location}
-                      </div>
-                    )}
-                  </div>
-                  <span className="text-[11px] font-mono shrink-0" style={{ color: mutedColor }}>
-                    {ev.dateLabel}
-                  </span>
-                </>
-              )}
+                        <span
+                          className="text-[10px] font-mono px-1.5 py-0.2 rounded"
+                          style={{ backgroundColor: 'var(--surface)', color: 'var(--muted)' }}
+                        >
+                          {BENTO_SIZE_SPECS[item.defaultSize].label}
+                        </span>
+                      </span>
+                      <span className="block text-[11px] mt-0.5 leading-snug" style={{ color: 'var(--muted)' }}>
+                        {item.desc}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
             </div>
-          ))}
+          </div>
         </div>
       )}
 
-      {editing && (
-        <div className="flex items-center justify-between gap-2 pt-0.5">
-          <button
-            type="button"
-            onClick={() =>
-              onUpdate({
-                eventItems: [
-                  ...evList.map((x) => ({ id: x.id, title: x.title, location: x.location, dateLabel: x.dateLabel })),
-                  { id: `ev-${Date.now()}`, title: 'Новое событие', location: 'Москва', dateLabel: '2026' },
-                ],
-              })
-            }
-            className="text-xs inline-flex items-center gap-1 cursor-pointer"
-            style={{ color: 'var(--accent)' }}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Добавить</span>
-          </button>
-          {hasCustomEvents && (
-            <button
-              type="button"
-              onClick={() => onUpdate({ eventItems: [] })}
-              className="text-[11px] cursor-pointer hover:underline"
-              style={{ color: mutedColor }}
-            >
-              Синхронизировать с разделом «Ивенты»
-            </button>
-          )}
-        </div>
+      {/* Right Slide Editor Drawer */}
+      {editingTile && isOwner && (
+        <BentoEditorDrawer
+          tile={editingTile}
+          data={data}
+          onUpdate={(patch) => updateTile(editingTile.id, patch)}
+          onDelete={() => removeTile(editingTile.id)}
+          onClose={() => {
+            setEditingTileId(null);
+            if (dirtyRef.current) persistTiles(tiles, true);
+          }}
+          onOpenCustomBuilder={() => {
+            setEditingTileId(null);
+            setCustomBuilderTileId(editingTile.id);
+          }}
+          onUploadAvatar={onUploadAvatar}
+          onDeleteAvatar={onDeleteAvatar}
+          onToast={onCopySuccess}
+        />
+      )}
+
+      {/* Custom Modular Tile Builder Modal */}
+      {customBuilderTile && isOwner && (
+        <CustomTileBuilderModal
+          tile={customBuilderTile}
+          photos={data.photos}
+          onChange={(patch) => updateTile(customBuilderTile.id, patch)}
+          onClose={() => {
+            setCustomBuilderTileId(null);
+            if (dirtyRef.current) persistTiles(tiles, true);
+          }}
+        />
       )}
     </div>
   );
