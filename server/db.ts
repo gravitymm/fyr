@@ -17,6 +17,8 @@ import type {
   ShareSummary,
   SubjectCategory,
   SubjectCluster,
+  SubjectReport,
+  SubjectReportKind,
   SubjectSuggestion,
 } from '../shared/types.js';
 
@@ -244,6 +246,20 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_subject_suggestions_status ON subject_suggestions(status, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_subject_suggestions_cluster ON subject_suggestions(cluster_id, status);
+
+  CREATE TABLE IF NOT EXISTS subject_reports (
+    id TEXT PRIMARY KEY,
+    cluster_id TEXT NOT NULL REFERENCES subject_clusters(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    target_cluster_id TEXT REFERENCES subject_clusters(id) ON DELETE SET NULL,
+    photo_ids_json TEXT NOT NULL DEFAULT '[]',
+    note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_subject_reports_status ON subject_reports(status, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_subject_reports_cluster ON subject_reports(cluster_id, status);
 
   CREATE TABLE IF NOT EXISTS photo_likes (
     photo_id TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
@@ -2243,6 +2259,7 @@ export function reclusterUnnamedSubjects(threshold = DEFAULT_SUBJECT_THRESHOLD):
          OR c.cover_locked = 1
          OR c.category != 'person'
          OR c.id IN (SELECT DISTINCT cluster_id FROM subject_suggestions WHERE status = 'pending')
+         OR c.id IN (SELECT DISTINCT cluster_id FROM subject_reports WHERE status = 'pending')
          OR (SELECT COUNT(*) FROM subject_detections d WHERE d.cluster_id = c.id) >= 2
     `)
     .all() as unknown as Array<{ id: string }>;
@@ -2258,6 +2275,7 @@ export function reclusterUnnamedSubjects(threshold = DEFAULT_SUBJECT_THRESHOLD):
         AND c.cover_locked = 0
         AND c.category = 'person'
         AND c.id NOT IN (SELECT DISTINCT cluster_id FROM subject_suggestions WHERE status = 'pending')
+        AND c.id NOT IN (SELECT DISTINCT cluster_id FROM subject_reports WHERE status = 'pending')
         AND (SELECT COUNT(*) FROM subject_detections d WHERE d.cluster_id = c.id) <= 1
     `)
     .all() as unknown as Array<{ id: string }>;
@@ -3081,11 +3099,15 @@ export function mergeMultipleSubjectClusters(clusterIds: string[]): string | nul
 
   const moveDetStmt = db.prepare('UPDATE subject_detections SET cluster_id = ? WHERE cluster_id = ?');
   const moveSugStmt = db.prepare('UPDATE subject_suggestions SET cluster_id = ? WHERE cluster_id = ?');
+  const moveRepStmt = db.prepare('UPDATE subject_reports SET cluster_id = ? WHERE cluster_id = ?');
+  const moveRepTargetStmt = db.prepare('UPDATE subject_reports SET target_cluster_id = ? WHERE target_cluster_id = ?');
   const delStmt = db.prepare('DELETE FROM subject_clusters WHERE id = ?');
 
   for (const drop of absorbed) {
     moveDetStmt.run(keep.id, drop.id);
     moveSugStmt.run(keep.id, drop.id);
+    moveRepStmt.run(keep.id, drop.id);
+    moveRepTargetStmt.run(keep.id, drop.id);
     if (!finalName && drop.name) finalName = drop.name;
     if (!finalLink && drop.link) finalLink = drop.link;
     if (finalCategory === 'person' && drop.category !== 'person') finalCategory = drop.category;
@@ -3095,6 +3117,7 @@ export function mergeMultipleSubjectClusters(clusterIds: string[]): string | nul
     }
     delStmt.run(drop.id);
   }
+  db.prepare('UPDATE subject_reports SET target_cluster_id = NULL WHERE cluster_id = target_cluster_id').run();
 
   if (
     finalName !== keep.name ||
@@ -3267,6 +3290,187 @@ export function rejectSubjectSuggestion(id: string): boolean {
   const res = db
     .prepare("UPDATE subject_suggestions SET status = 'rejected' WHERE id = ? AND status = 'pending'")
     .run(id);
+  return Number(res.changes) > 0;
+}
+
+// ---- Guest Error Reports for Subject Detection & Merging (Moderation Queue) ----
+function normalizeReportKind(raw: unknown): SubjectReportKind | null {
+  if (raw === 'wrong_merge' || raw === 'duplicate_group' || raw === 'bad_detection') return raw;
+  return null;
+}
+
+export function createSubjectReport(data: {
+  clusterId: string;
+  kind: SubjectReportKind;
+  targetClusterId?: string | null;
+  photoIds?: string[];
+  note?: string;
+}): SubjectReport | null {
+  const kind = normalizeReportKind(data.kind);
+  if (!kind) return null;
+
+  const cluster = db
+    .prepare('SELECT id, is_hidden FROM subject_clusters WHERE id = ?')
+    .get(data.clusterId) as { id: string; is_hidden: number } | undefined;
+  if (!cluster || cluster.is_hidden) return null;
+
+  let targetClusterId: string | null = null;
+  if (kind === 'duplicate_group' && data.targetClusterId && data.targetClusterId !== cluster.id) {
+    const target = db
+      .prepare('SELECT id, is_hidden FROM subject_clusters WHERE id = ?')
+      .get(data.targetClusterId) as { id: string; is_hidden: number } | undefined;
+    if (target && !target.is_hidden) {
+      targetClusterId = target.id;
+    }
+  }
+
+  const validPhotoIds: string[] = [];
+  if (Array.isArray(data.photoIds) && data.photoIds.length > 0) {
+    const unique = Array.from(new Set(data.photoIds.filter((x) => typeof x === 'string' && x.trim()))).slice(0, 30);
+    const checkStmt = db.prepare('SELECT 1 FROM subject_detections WHERE cluster_id = ? AND photo_id = ? LIMIT 1');
+    for (const pid of unique) {
+      if (checkStmt.get(cluster.id, pid)) validPhotoIds.push(pid);
+    }
+  }
+
+  const note = (data.note || '').trim().slice(0, 400);
+  const id = `sr_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  const now = new Date().toISOString();
+
+  db.prepare(`
+    INSERT INTO subject_reports (id, cluster_id, kind, target_cluster_id, photo_ids_json, note, status, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)
+  `).run(id, cluster.id, kind, targetClusterId, JSON.stringify(validPhotoIds), note, now);
+
+  const details = getSubjectReportDetails(id);
+  return details ? details.report : null;
+}
+
+function getClusterCoverInfo(clusterId: string): { id: string; cropFilename: string } | null {
+  const cl = db
+    .prepare('SELECT cover_detection_id FROM subject_clusters WHERE id = ?')
+    .get(clusterId) as { cover_detection_id: string | null } | undefined;
+  if (cl?.cover_detection_id) {
+    const det = db
+      .prepare('SELECT id, crop_filename FROM subject_detections WHERE id = ?')
+      .get(cl.cover_detection_id) as { id: string; crop_filename: string } | undefined;
+    if (det) return { id: det.id, cropFilename: det.crop_filename };
+  }
+  const fallback = db
+    .prepare('SELECT id, crop_filename FROM subject_detections WHERE cluster_id = ? LIMIT 1')
+    .get(clusterId) as { id: string; crop_filename: string } | undefined;
+  return fallback ? { id: fallback.id, cropFilename: fallback.crop_filename } : null;
+}
+
+export function getSubjectReportDetails(
+  id: string
+): { report: SubjectReport; coverCropFilename: string | null } | null {
+  const row = db
+    .prepare(`
+      SELECT
+        r.id,
+        r.cluster_id,
+        r.kind,
+        r.target_cluster_id,
+        r.photo_ids_json,
+        r.note,
+        r.status,
+        r.created_at,
+        c.name AS cluster_name,
+        t.name AS target_cluster_name
+      FROM subject_reports r
+      INNER JOIN subject_clusters c ON c.id = r.cluster_id
+      LEFT JOIN subject_clusters t ON t.id = r.target_cluster_id
+      WHERE r.id = ?
+    `)
+    .get(id) as
+    | {
+        id: string;
+        cluster_id: string;
+        kind: SubjectReportKind;
+        target_cluster_id: string | null;
+        photo_ids_json: string;
+        note: string;
+        status: 'pending' | 'resolved' | 'dismissed';
+        created_at: string;
+        cluster_name: string;
+        target_cluster_name: string | null;
+      }
+    | undefined;
+  if (!row) return null;
+
+  const cover = getClusterCoverInfo(row.cluster_id);
+  const targetCover = row.target_cluster_id ? getClusterCoverInfo(row.target_cluster_id) : null;
+  const cntRow = db
+    .prepare('SELECT COUNT(DISTINCT photo_id) AS cnt FROM subject_detections WHERE cluster_id = ?')
+    .get(row.cluster_id) as { cnt: number };
+
+  let photoIds: string[] = [];
+  try {
+    const parsed = JSON.parse(row.photo_ids_json || '[]');
+    if (Array.isArray(parsed)) photoIds = parsed.filter((x): x is string => typeof x === 'string');
+  } catch {
+    photoIds = [];
+  }
+
+  const photoThumbs: Array<{ id: string; thumbUrl: string; title: string }> = [];
+  if (photoIds.length > 0) {
+    const pStmt = db.prepare('SELECT id, title FROM photos WHERE id = ? AND deleted_at IS NULL');
+    for (const pid of photoIds.slice(0, 12)) {
+      const p = pStmt.get(pid) as { id: string; title: string } | undefined;
+      if (p) {
+        photoThumbs.push({
+          id: p.id,
+          thumbUrl: `/api/media/thumb/${p.id}`,
+          title: p.title || '',
+        });
+      }
+    }
+  }
+
+  return {
+    report: {
+      id: row.id,
+      clusterId: row.cluster_id,
+      clusterName: row.cluster_name || '',
+      clusterCoverUrl: cover ? `/api/media/crops/${cover.id}` : '',
+      clusterPhotoCount: cntRow.cnt || 0,
+      kind: row.kind,
+      targetClusterId: row.target_cluster_id || null,
+      targetClusterName: row.target_cluster_name || '',
+      targetClusterCoverUrl: targetCover ? `/api/media/crops/${targetCover.id}` : '',
+      photoIds,
+      photoThumbs,
+      note: row.note || '',
+      status: row.status,
+      createdAt: row.created_at,
+    },
+    coverCropFilename: cover?.cropFilename || null,
+  };
+}
+
+export function listPendingSubjectReports(): SubjectReport[] {
+  const rows = db
+    .prepare(`
+      SELECT id
+      FROM subject_reports
+      WHERE status = 'pending'
+      ORDER BY created_at DESC
+    `)
+    .all() as unknown as Array<{ id: string }>;
+
+  const out: SubjectReport[] = [];
+  for (const r of rows) {
+    const details = getSubjectReportDetails(r.id);
+    if (details) out.push(details.report);
+  }
+  return out;
+}
+
+export function resolveSubjectReport(id: string, status: 'resolved' | 'dismissed'): boolean {
+  const res = db
+    .prepare("UPDATE subject_reports SET status = ? WHERE id = ? AND status = 'pending'")
+    .run(status, id);
   return Number(res.changes) > 0;
 }
 

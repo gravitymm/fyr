@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowUpRight,
   Camera,
   Check,
   ChevronLeft,
   ChevronRight,
+  Columns2,
   Cpu,
   Eye,
   EyeOff,
+  Flag,
   GitMerge,
   ImagePlus,
   Layers,
@@ -46,8 +49,46 @@ import type {
   SearchResultItem,
   SubjectCategory,
   SubjectCluster,
+  SubjectReport,
+  SubjectReportKind,
   SubjectSuggestion,
 } from '../../shared/types';
+
+const REPORT_KIND_META: Record<SubjectReportKind, { label: string; short: string; desc: string }> = {
+  wrong_merge: {
+    label: 'Лишние фото / разные люди в группе',
+    short: 'Смешение / лишние фото',
+    desc: 'В эту группу попали фото другого человека или персонажа',
+  },
+  duplicate_group: {
+    label: 'Дубликат (этот человек есть в другой группе)',
+    short: 'Дубликат группы',
+    desc: 'Один и тот же персонаж разбит на две разные группы',
+  },
+  bad_detection: {
+    label: 'Ошибка обнаружения / не персонаж',
+    short: 'Ошибка обнаружения',
+    desc: 'Нейросеть приняла фон, предмет или случайный объект за лицо',
+  },
+};
+
+function getOrderedNavClusters(
+  allSubjects: SubjectCluster[],
+  current: SubjectCluster | null,
+  isOwner: boolean,
+  showSingletons: boolean
+): SubjectCluster[] {
+  if (!current) return [];
+  const cat: SubjectCategory = current.category || 'person';
+  if (cat !== 'person') {
+    return allSubjects.filter((s) => s.category === cat);
+  }
+  const allInCat = allSubjects.filter((s) => (s.category || 'person') === 'person');
+  const primary = allInCat.filter((s) => s.photoCount >= 2 || Boolean(s.name) || s.isHidden);
+  const base = (isOwner && showSingletons) || primary.length === 0 ? allInCat : primary;
+  if (base.some((s) => s.id === current.id)) return base;
+  return allInCat;
+}
 
 const SUBJECT_CATEGORY_LABELS: Record<SubjectCategory, { short: string; section: string; to: string }> = {
   person: { short: 'Люди', section: 'люди', to: 'в люди' },
@@ -194,6 +235,15 @@ export function SearchView({
   const [linkDraft, setLinkDraft] = useState('');
   const [merging, setMerging] = useState(false);
   const [mergeCandidates, setMergeCandidates] = useState<Array<SubjectCluster & { similarity?: number }>>([]);
+  const [loadingSimilar, setLoadingSimilar] = useState(false);
+  const [mergeTab, setMergeTab] = useState<'similar' | 'all'>('similar');
+  const [mergeSearch, setMergeSearch] = useState('');
+  const [mergeCategoryFilter, setMergeCategoryFilter] = useState<'all' | SubjectCategory>('all');
+  const [compareCandidateId, setCompareCandidateId] = useState<string | null>(null);
+  const [previewDetectionsMap, setPreviewDetectionsMap] = useState<
+    Record<string, Array<PhotoSubjectDetection & { photoTitle: string; photoThumbUrl: string }>>
+  >({});
+  const [loadingPreviewIds, setLoadingPreviewIds] = useState<Set<string>>(new Set());
   const [selectedMergeIds, setSelectedMergeIds] = useState<Set<string>>(new Set());
   const [batchMergeMode, setBatchMergeMode] = useState(false);
   const [selectedPeopleMergeIds, setSelectedPeopleMergeIds] = useState<Set<string>>(new Set());
@@ -217,6 +267,16 @@ export function SearchView({
   const [suggestNote, setSuggestNote] = useState('');
   const [submittingSuggest, setSubmittingSuggest] = useState(false);
 
+  // Guest detection/merge error reports + owner report queue
+  const [pendingReports, setPendingReports] = useState<SubjectReport[]>([]);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [reportKind, setReportKind] = useState<SubjectReportKind>('wrong_merge');
+  const [reportTargetClusterId, setReportTargetClusterId] = useState<string>('');
+  const [reportTargetSearch, setReportTargetSearch] = useState('');
+  const [reportPhotoIds, setReportPhotoIds] = useState<Set<string>>(new Set());
+  const [reportNote, setReportNote] = useState('');
+  const [submittingReport, setSubmittingReport] = useState(false);
+
   // Owner custom ONNX models modal
   const [modelsModalOpen, setModelsModalOpen] = useState(false);
   const [modelsStatus, setModelsStatus] = useState<CustomModelsStatus | null>(null);
@@ -227,16 +287,18 @@ export function SearchView({
 
   const loadSubjectsAndStatus = useCallback(async () => {
     try {
-      const [st, subs, fac, suggs] = await Promise.all([
+      const [st, subs, fac, suggs, reps] = await Promise.all([
         api.getSearchStatus(),
         api.getSubjects({ hidePrivate, includeHidden: isOwner && showHiddenSubjects }),
         api.getSearchFacets(hidePrivate),
         isOwner ? api.getSubjectSuggestions().catch(() => [] as SubjectSuggestion[]) : Promise.resolve([] as SubjectSuggestion[]),
+        isOwner ? api.getSubjectReports().catch(() => [] as SubjectReport[]) : Promise.resolve([] as SubjectReport[]),
       ]);
       setStatus(st);
       setSubjects(subs);
       setFacets(fac);
       setPendingSuggestions(suggs);
+      setPendingReports(reps);
       setActiveCluster((prev) => (prev ? subs.find((s) => s.id === prev.id) || prev : null));
     } catch {
       // ignore transient errors
@@ -244,6 +306,52 @@ export function SearchView({
       setLoadingSubjects(false);
     }
   }, [hidePrivate, isOwner, showHiddenSubjects]);
+
+  const ensurePreviewDetections = useCallback(
+    (clusterId: string) => {
+      if (!clusterId) return;
+      if (previewDetectionsMap[clusterId]) return;
+      setLoadingPreviewIds((prev) => {
+        if (prev.has(clusterId)) return prev;
+        const next = new Set(prev);
+        next.add(clusterId);
+        return next;
+      });
+      void api
+        .getSubjectDetections(clusterId, hidePrivate)
+        .then((list) => {
+          setPreviewDetectionsMap((prev) => ({ ...prev, [clusterId]: list }));
+        })
+        .catch(() => {
+          setPreviewDetectionsMap((prev) => ({ ...prev, [clusterId]: [] }));
+        })
+        .finally(() => {
+          setLoadingPreviewIds((prev) => {
+            if (!prev.has(clusterId)) return prev;
+            const next = new Set(prev);
+            next.delete(clusterId);
+            return next;
+          });
+        });
+    },
+    [hidePrivate, previewDetectionsMap]
+  );
+
+  const navClusterList = useMemo(
+    () => getOrderedNavClusters(subjects, activeCluster, isOwner, showSingletons),
+    [subjects, activeCluster, isOwner, showSingletons]
+  );
+
+  const activeClusterNavIndex = useMemo(
+    () => (activeCluster ? navClusterList.findIndex((s) => s.id === activeCluster.id) : -1),
+    [navClusterList, activeCluster]
+  );
+
+  const prevNavCluster = activeClusterNavIndex > 0 ? navClusterList[activeClusterNavIndex - 1] : null;
+  const nextNavCluster =
+    activeClusterNavIndex >= 0 && activeClusterNavIndex + 1 < navClusterList.length
+      ? navClusterList[activeClusterNavIndex + 1]
+      : null;
 
   useEffect(() => {
     void loadSubjectsAndStatus();
@@ -546,10 +654,47 @@ export function SearchView({
     return () => window.removeEventListener('fyr:focus-search', onFocusSearch);
   }, []);
 
+  const openMergeModalForActive = useCallback(() => {
+    if (!activeCluster) return;
+    setMerging(true);
+    setSelectedMergeIds(new Set());
+    setMergeTab('similar');
+    setMergeSearch('');
+    setMergeCategoryFilter('all');
+    setDetachMode(false);
+    setDeleteCropMode(false);
+    const others = subjects.filter((s) => s.id !== activeCluster.id);
+    setMergeCandidates(others);
+    setCompareCandidateId(others[0]?.id || null);
+    ensurePreviewDetections(activeCluster.id);
+    if (others[0]) ensurePreviewDetections(others[0].id);
+    setLoadingSimilar(true);
+    api
+      .getSimilarSubjects(activeCluster.id, {
+        hidePrivate,
+        includeHidden: isOwner && showHiddenSubjects,
+      })
+      .then((ranked) => {
+        setMergeCandidates(ranked);
+        if (ranked[0]) {
+          setCompareCandidateId((cur) => cur || ranked[0].id);
+          ensurePreviewDetections(ranked[0].id);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => setLoadingSimilar(false));
+  }, [activeCluster, subjects, hidePrivate, isOwner, showHiddenSubjects, ensurePreviewDetections]);
+
   // Keyboard shortcuts for Search home & Person cluster views
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
+        if (reportModalOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          setReportModalOpen(false);
+          return;
+        }
         if (suggestModalOpen) {
           e.preventDefault();
           e.stopPropagation();
@@ -610,6 +755,25 @@ export function SearchView({
       }
 
       if (isEditableTarget(e.target) || hasOpenModalDialog()) return;
+
+      // Prev / Next person cluster shortcuts: [ / ] or Alt+ArrowLeft / Alt+ArrowRight
+      if (activeCluster && !e.ctrlKey && !e.metaKey) {
+        if ((e.code === 'BracketLeft' && !e.altKey) || (e.altKey && e.key === 'ArrowLeft')) {
+          if (prevNavCluster) {
+            e.preventDefault();
+            void openCluster(prevNavCluster, false);
+          }
+          return;
+        }
+        if ((e.code === 'BracketRight' && !e.altKey) || (e.altKey && e.key === 'ArrowRight')) {
+          if (nextNavCluster) {
+            e.preventDefault();
+            void openCluster(nextNavCluster, false);
+          }
+          return;
+        }
+      }
+
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
       // Active person cluster shortcuts
@@ -638,22 +802,11 @@ export function SearchView({
           setDetachMode(false);
         } else if (e.code === 'KeyM') {
           e.preventDefault();
-          setMerging((prev) => {
-            const next = !prev;
-            setSelectedMergeIds(new Set());
-            setDetachMode(false);
-            if (next) {
-              setMergeCandidates(subjects.filter((s) => s.id !== activeCluster.id));
-              api
-                .getSimilarSubjects(activeCluster.id, {
-                  hidePrivate,
-                  includeHidden: isOwner && showHiddenSubjects,
-                })
-                .then((ranked) => setMergeCandidates(ranked))
-                .catch(() => undefined);
-            }
-            return next;
-          });
+          if (merging) {
+            setMerging(false);
+          } else {
+            openMergeModalForActive();
+          }
         } else if (e.code === 'KeyD' && clusterViewMode === 'photos') {
           e.preventDefault();
           setDetachMode((v) => !v);
@@ -744,9 +897,14 @@ export function SearchView({
     similarSourcePhoto,
     queryImagePreview,
     suggestModalOpen,
+    reportModalOpen,
     modelsModalOpen,
     renaming,
     merging,
+    prevNavCluster,
+    nextNavCluster,
+    openCluster,
+    openMergeModalForActive,
     quickCategoryMode,
     batchMergeMode,
     selectedPeopleMergeIds,
@@ -836,6 +994,78 @@ export function SearchView({
       onToast('Заявка отклонена');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Ошибка отклонения', 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  function openReportModal() {
+    if (!activeCluster) return;
+    setReportKind('wrong_merge');
+    setReportTargetClusterId('');
+    setReportTargetSearch('');
+    setReportPhotoIds(new Set());
+    setReportNote('');
+    setReportModalOpen(true);
+  }
+
+  async function handleSubmitReport(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeCluster || submittingReport) return;
+    setSubmittingReport(true);
+    try {
+      await api.reportSubject(activeCluster.id, {
+        kind: reportKind,
+        targetClusterId: reportKind === 'duplicate_group' && reportTargetClusterId ? reportTargetClusterId : null,
+        photoIds: reportKind !== 'duplicate_group' ? Array.from(reportPhotoIds) : [],
+        note: reportNote.trim(),
+      });
+      setReportModalOpen(false);
+      onToast('Репорт отправлен владельцу');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Не удалось отправить репорт', 'error');
+    } finally {
+      setSubmittingReport(false);
+    }
+  }
+
+  async function handleResolveReport(
+    rep: SubjectReport,
+    action: 'resolve' | 'dismiss' | 'merge' | 'detach' | 'hide' | 'delete'
+  ) {
+    if (busyAction) return;
+    setBusyAction(true);
+    try {
+      const res = await api.resolveSubjectReport(rep.id, action);
+      clusterViewCache.delete(rep.clusterId);
+      if (rep.targetClusterId) clusterViewCache.delete(rep.targetClusterId);
+      if (res.targetId) clusterViewCache.delete(res.targetId);
+      setPendingReports((prev) => prev.filter((r) => r.id !== rep.id));
+      await loadSubjectsAndStatus();
+      if (activeCluster && (activeCluster.id === rep.clusterId || activeCluster.id === rep.targetClusterId)) {
+        if (action === 'delete' || action === 'hide') {
+          handleResetAll();
+        } else if (action === 'detach') {
+          const detachedSet = new Set(rep.photoIds);
+          setResults((prev) => prev.filter((item) => !detachedSet.has(item.photo.id)));
+        } else if (action === 'merge') {
+          const updated = await api.getSubjects({ hidePrivate, includeHidden: isOwner && showHiddenSubjects });
+          setSubjects(updated);
+          const surviving = res.targetId ? updated.find((s) => s.id === res.targetId) : null;
+          if (surviving) await openCluster(surviving, true);
+        }
+      }
+      const msgMap: Record<typeof action, string> = {
+        resolve: 'Репорт отмечен как решённый',
+        dismiss: 'Репорт отклонён',
+        merge: 'Группы объединены, репорт закрыт',
+        detach: 'Отмеченные фото откреплены, репорт закрыт',
+        hide: 'Группа скрыта, репорт закрыт',
+        delete: 'Рамки группы удалены, репорт закрыт',
+      };
+      onToast(msgMap[action]);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Ошибка обработки репорта', 'error');
     } finally {
       setBusyAction(false);
     }
@@ -1022,9 +1252,16 @@ export function SearchView({
   async function handleMergeSelectedFromDropdown() {
     if (!activeCluster || busyAction || selectedMergeIds.size === 0) return;
     const allIds = [activeCluster.id, ...Array.from(selectedMergeIds)];
+    const allIdSet = new Set(allIds);
+    const allById = new Map<string, SubjectCluster>();
+    for (const s of subjects) allById.set(s.id, s);
+    for (const s of mergeCandidates) if (!allById.has(s.id)) allById.set(s.id, s);
+
     const chosen = [
       { ...activeCluster, photoCount: activeCluster.photoCount || results.length },
-      ...mergeCandidates.filter((s) => selectedMergeIds.has(s.id)),
+      ...Array.from(selectedMergeIds)
+        .map((id) => allById.get(id))
+        .filter((s): s is SubjectCluster => Boolean(s)),
     ].sort((a, b) => {
       if (b.photoCount !== a.photoCount) return b.photoCount - a.photoCount;
       if (Boolean(b.name) !== Boolean(a.name)) return b.name ? 1 : -1;
@@ -1033,27 +1270,63 @@ export function SearchView({
     const largest = chosen[0];
     const ok = await confirm({
       title: `Объединить ${allIds.length} группы в одну?`,
-      description: `Все выбранные группы вольются в самую большую — «${largest.name || 'без имени'}» (${largest.photoCount} фото).`,
+      description: `Все выбранные группы вольются в самую большую — «${largest.name || 'без имени'}» (${largest.photoCount} фото). После объединения откроется следующая группа.`,
       confirmLabel: `Объединить (${allIds.length})`,
       danger: false,
     });
     if (!ok) return;
+
+    // Determine the NEXT group after the current one (excluding all merged groups) BEFORE merging
+    const navBefore = getOrderedNavClusters(subjects, activeCluster, isOwner, showSingletons);
+    const curIdx = navBefore.findIndex((s) => s.id === activeCluster.id);
+    let nextClusterIdToOpen: string | null = null;
+    if (curIdx >= 0) {
+      for (let i = curIdx + 1; i < navBefore.length; i += 1) {
+        if (!allIdSet.has(navBefore[i].id)) {
+          nextClusterIdToOpen = navBefore[i].id;
+          break;
+        }
+      }
+      if (!nextClusterIdToOpen) {
+        for (let i = curIdx - 1; i >= 0; i -= 1) {
+          if (!allIdSet.has(navBefore[i].id)) {
+            nextClusterIdToOpen = navBefore[i].id;
+            break;
+          }
+        }
+      }
+    }
+
     setBusyAction(true);
     try {
       const res = await api.mergeManySubjects(allIds);
       for (const cid of allIds) clusterViewCache.delete(cid);
+      if (res.targetId) clusterViewCache.delete(res.targetId);
+      setPreviewDetectionsMap((prev) => {
+        const next = { ...prev };
+        for (const cid of allIds) delete next[cid];
+        if (res.targetId) delete next[res.targetId];
+        return next;
+      });
       setMerging(false);
       setSelectedMergeIds(new Set());
+      setCompareCandidateId(null);
       const updatedSubjects = await api.getSubjects({
         hidePrivate,
         includeHidden: isOwner && showHiddenSubjects,
       });
       setSubjects(updatedSubjects);
-      const survivingId = res.targetId || largest.id;
-      const surviving = updatedSubjects.find((s) => s.id === survivingId) || largest;
-      await openCluster(surviving, true);
-      if (clusterViewMode === 'frames') {
-        void loadClusterDetections(surviving.id);
+
+      const nextTarget = nextClusterIdToOpen
+        ? updatedSubjects.find((s) => s.id === nextClusterIdToOpen) || null
+        : null;
+      if (nextTarget) {
+        await openCluster(nextTarget, false);
+        if (clusterViewMode === 'frames') {
+          void loadClusterDetections(nextTarget.id);
+        }
+      } else {
+        handleResetAll();
       }
       onToast(`Объединено групп: ${allIds.length}`);
     } catch (err) {
@@ -1587,11 +1860,14 @@ export function SearchView({
         </div>
       )}
 
-      {/* Active Subject Cluster Header + Owner Controls / Guest Suggest Button */}
+      {/* Active Subject Cluster Header + Owner Controls / Guest Suggest & Report Buttons */}
       {activeCluster && (() => {
         const profileHref = normalizeProfileLink(activeCluster.link || '');
         const activeSuggestions = isOwner
           ? pendingSuggestions.filter((s) => s.clusterId === activeCluster.id)
+          : [];
+        const activeReports = isOwner
+          ? pendingReports.filter((r) => r.clusterId === activeCluster.id || r.targetClusterId === activeCluster.id)
           : [];
         return (
           <div className="space-y-3">
@@ -1599,16 +1875,63 @@ export function SearchView({
               className="rounded-2xl border p-2.5 sm:p-3.5 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3"
               style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--accent-border)' }}
             >
-              <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+              <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
                 <button
                   type="button"
                   onClick={handleResetAll}
+                  title="Назад ко всем группам"
                   aria-label="Назад ко всем персонажам"
-                  className="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
+                  className="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--surface-hover)] transition-colors"
                   style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
                 >
                   <ArrowLeft className="w-4 h-4" />
                 </button>
+
+                {navClusterList.length > 1 && activeClusterNavIndex >= 0 && (
+                  <div
+                    className="inline-flex items-center rounded-xl border shrink-0 overflow-hidden"
+                    style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+                    role="group"
+                    aria-label="Переход между группами"
+                  >
+                    <button
+                      type="button"
+                      disabled={!prevNavCluster || busyAction}
+                      onClick={() => prevNavCluster && void openCluster(prevNavCluster, false)}
+                      title={
+                        prevNavCluster
+                          ? `Предыдущая группа: ${prevNavCluster.name || 'без имени'} ([)`
+                          : 'Первая группа'
+                      }
+                      aria-label="Предыдущая группа"
+                      className="w-7 h-8 flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-default hover:bg-[var(--surface-hover)] transition-colors"
+                      style={{ color: 'var(--text)' }}
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <span
+                      className="hidden sm:inline-block px-1.5 text-[11px] font-mono tabular-nums select-none"
+                      style={{ color: 'var(--muted)' }}
+                    >
+                      {activeClusterNavIndex + 1}/{navClusterList.length}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={!nextNavCluster || busyAction}
+                      onClick={() => nextNavCluster && void openCluster(nextNavCluster, false)}
+                      title={
+                        nextNavCluster
+                          ? `Следующая группа: ${nextNavCluster.name || 'без имени'} (])`
+                          : 'Последняя группа'
+                      }
+                      aria-label="Следующая группа"
+                      className="w-7 h-8 flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-default hover:bg-[var(--surface-hover)] transition-colors"
+                      style={{ color: 'var(--text)' }}
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
 
                 {activeCluster.coverCropUrl &&
                   (isOwner ? (
@@ -1722,7 +2045,6 @@ export function SearchView({
               {!isOwner && (() => {
                 const canSuggest = !activeCluster.name?.trim() || !activeCluster.link?.trim();
                 const suggestLabel = !activeCluster.name?.trim() ? 'Предложить имя' : 'Добавить ссылку';
-                if (results.length === 0 && !canSuggest) return null;
                 return (
                   <div className="flex items-center gap-1.5 shrink-0">
                     {results.length > 0 && (
@@ -1750,6 +2072,20 @@ export function SearchView({
                         <PencilLine className="w-4 h-4" />
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={openReportModal}
+                      title="Сообщить об ошибке распознавания или объединения"
+                      aria-label="Сообщить об ошибке"
+                      className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer transition-colors hover:border-[var(--private-border)] hover:text-[var(--private-text)] shrink-0"
+                      style={{
+                        backgroundColor: 'var(--surface-2)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--muted)',
+                      }}
+                    >
+                      <Flag className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 );
               })()}
@@ -1846,126 +2182,26 @@ export function SearchView({
                     <Pencil className="w-3.5 h-3.5" />
                   </button>
 
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !merging;
-                    setMerging(next);
-                    setSelectedMergeIds(new Set());
-                    setDetachMode(false);
-                    if (next && activeCluster) {
-                      setMergeCandidates(subjects.filter((s) => s.id !== activeCluster.id));
-                      api
-                        .getSimilarSubjects(activeCluster.id, {
-                          hidePrivate,
-                          includeHidden: isOwner && showHiddenSubjects,
-                        })
-                        .then((ranked) => setMergeCandidates(ranked))
-                        .catch(() => undefined);
-                    }
-                  }}
-                  title="Объединить с одной или несколькими группами"
-                  aria-label="Объединить"
-                  className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
-                  style={{
-                    backgroundColor: merging ? 'var(--accent-soft)' : 'var(--surface-2)',
-                    borderColor: merging ? 'var(--accent-border)' : 'var(--border)',
-                    color: merging ? 'var(--accent)' : 'var(--text-secondary)',
-                  }}
-                >
-                  <GitMerge className="w-3.5 h-3.5" />
-                </button>
-
-                {merging && (
-                  <div
-                    className="absolute right-0 mt-2 w-72 rounded-2xl border shadow-2xl z-30 flex flex-col overflow-hidden"
-                    style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
-                  >
-                    <div
-                      className="px-3 py-2 text-[11px] font-medium border-b flex items-center justify-between gap-2"
-                      style={{ color: 'var(--muted)', borderColor: 'var(--border)' }}
-                    >
-                      <span>Выберите группы (→ в большую)</span>
-                      {selectedMergeIds.size > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setSelectedMergeIds(new Set())}
-                          className="text-[11px] underline cursor-pointer"
-                          style={{ color: 'var(--text-2)' }}
-                        >
-                          Сбросить
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="max-h-64 overflow-y-auto p-1.5 space-y-1">
-                      {mergeCandidates.map((s) => {
-                        const checked = selectedMergeIds.has(s.id);
-                        return (
-                          <button
-                            key={s.id}
-                            type="button"
-                            onClick={() => toggleDropdownMergeId(s.id)}
-                            className="w-full flex items-center gap-2 p-1.5 rounded-xl text-left text-xs cursor-pointer transition-colors border"
-                            style={{
-                              color: 'var(--text)',
-                              backgroundColor: checked ? 'var(--accent-soft)' : 'transparent',
-                              borderColor: checked ? 'var(--accent-border)' : 'transparent',
-                            }}
-                          >
-                            <span
-                              className="w-4 h-4 rounded-md border flex items-center justify-center shrink-0"
-                              style={
-                                checked
-                                  ? {
-                                      backgroundColor: 'var(--accent)',
-                                      borderColor: 'var(--accent)',
-                                      color: '#fff',
-                                    }
-                                  : { borderColor: 'var(--border-strong)' }
-                              }
-                            >
-                              {checked && <Check className="w-3 h-3 stroke-[3]" />}
-                            </span>
-                            <img src={s.coverCropUrl} alt="" className="w-7 h-7 rounded-lg object-cover shrink-0" />
-                            <span className="truncate flex-1">{s.name || 'Без имени'}</span>
-                            {typeof s.similarity === 'number' && s.similarity > 0.2 && (
-                              <span
-                                className="text-[10px] font-mono px-1.5 py-0.5 rounded-md"
-                                style={{ backgroundColor: 'var(--surface-2)', color: 'var(--accent)' }}
-                              >
-                                {Math.round(s.similarity * 100)}%
-                              </span>
-                            )}
-                            <span className="text-[11px] font-mono shrink-0" style={{ color: 'var(--muted)' }}>
-                              {s.photoCount}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div
-                      className="p-2 border-t flex items-center justify-between gap-2"
-                      style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
-                    >
-                      <span className="text-[11px] pl-1" style={{ color: 'var(--muted)' }}>
-                        Выбрано: {selectedMergeIds.size}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={busyAction || selectedMergeIds.size === 0}
-                        onClick={() => void handleMergeSelectedFromDropdown()}
-                        className="px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer disabled:opacity-40"
-                        style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                      >
-                        Объединить{selectedMergeIds.size > 0 ? ` (${selectedMergeIds.size + 1})` : ''}
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (merging) {
+                    setMerging(false);
+                  } else {
+                    openMergeModalForActive();
+                  }
+                }}
+                title="Сравнить и объединить с другими группами (M)"
+                aria-label="Сравнить и объединить"
+                className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
+                style={{
+                  backgroundColor: merging ? 'var(--accent-soft)' : 'var(--surface-2)',
+                  borderColor: merging ? 'var(--accent-border)' : 'var(--border)',
+                  color: merging ? 'var(--accent)' : 'var(--text-secondary)',
+                }}
+              >
+                <GitMerge className="w-3.5 h-3.5" />
+              </button>
 
               {clusterViewMode === 'photos' && (
                 <>
@@ -2121,6 +2357,129 @@ export function SearchView({
                       </div>
                     );
                   })}
+                </div>
+              </div>
+            )}
+
+            {isOwner && activeReports.length > 0 && (
+              <div
+                className="rounded-2xl border p-3.5 space-y-2.5"
+                style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--private-border)' }}
+              >
+                <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--text)' }}>
+                  <AlertTriangle className="w-3.5 h-3.5" style={{ color: 'var(--private-text)' }} />
+                  <span>Репорты об ошибках по этой группе</span>
+                  <span
+                    className="px-2 py-0.5 rounded-full text-[11px] font-mono"
+                    style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
+                  >
+                    {activeReports.length}
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {activeReports.map((rep) => (
+                    <div
+                      key={rep.id}
+                      className="rounded-xl border p-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs"
+                      style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+                    >
+                      <div className="min-w-0 space-y-1.5 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className="px-2 py-0.5 rounded-full text-[11px] font-medium"
+                            style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
+                          >
+                            {REPORT_KIND_META[rep.kind].short}
+                          </span>
+                          {rep.targetClusterId && (
+                            <span className="inline-flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--text-2)' }}>
+                              <span>Дубликат с:</span>
+                              {rep.targetClusterCoverUrl && (
+                                <img src={rep.targetClusterCoverUrl} alt="" className="w-5 h-5 rounded-md object-cover" />
+                              )}
+                              <strong style={{ color: 'var(--text)' }}>{rep.targetClusterName || 'без имени'}</strong>
+                            </span>
+                          )}
+                        </div>
+                        {rep.photoThumbs.length > 0 && (
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {rep.photoThumbs.map((pt) => (
+                              <img
+                                key={pt.id}
+                                src={pt.thumbUrl}
+                                alt={pt.title}
+                                className="w-9 h-9 rounded-lg object-cover border"
+                                style={{ borderColor: 'var(--border)' }}
+                              />
+                            ))}
+                          </div>
+                        )}
+                        {rep.note && (
+                          <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                            {rep.note}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                        {rep.kind === 'duplicate_group' && rep.targetClusterId && (
+                          <button
+                            type="button"
+                            disabled={busyAction}
+                            onClick={() => void handleResolveReport(rep, 'merge')}
+                            className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold cursor-pointer"
+                            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                          >
+                            <GitMerge className="w-3.5 h-3.5" />
+                            <span>Объединить</span>
+                          </button>
+                        )}
+                        {rep.photoIds.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={busyAction}
+                            onClick={() => void handleResolveReport(rep, 'detach')}
+                            className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold cursor-pointer"
+                            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                          >
+                            <Scissors className="w-3.5 h-3.5" />
+                            <span>Открепить ({rep.photoIds.length})</span>
+                          </button>
+                        )}
+                        {rep.kind === 'bad_detection' && (
+                          <button
+                            type="button"
+                            disabled={busyAction}
+                            onClick={() => void handleResolveReport(rep, 'hide')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border cursor-pointer"
+                            style={{ borderColor: 'var(--border-strong)', color: 'var(--text)' }}
+                          >
+                            <EyeOff className="w-3.5 h-3.5" />
+                            <span>Скрыть</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busyAction}
+                          onClick={() => void handleResolveReport(rep, 'resolve')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs cursor-pointer"
+                          style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Решено</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyAction}
+                          onClick={() => void handleResolveReport(rep, 'dismiss')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs cursor-pointer"
+                          style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>Отклонить</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
@@ -2390,6 +2749,176 @@ export function SearchView({
                             type="button"
                             disabled={busyAction}
                             onClick={() => void handleRejectSuggestion(sug)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs cursor-pointer"
+                            style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>Отклонить</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* Owner Moderation Queue: Guest Recognition / Merge Reports */}
+            {isOwner && pendingReports.length > 0 && (
+              <section
+                className="rounded-2xl border p-4 space-y-3"
+                style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--private-border)' }}
+              >
+                <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--text)' }}>
+                  <AlertTriangle className="w-3.5 h-3.5" style={{ color: 'var(--private-text)' }} />
+                  <span>Репорты об ошибках распознавания и объединения</span>
+                  <span
+                    className="px-2 py-0.5 rounded-full text-[11px] font-mono"
+                    style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
+                  >
+                    {pendingReports.length}
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {pendingReports.map((rep) => {
+                    const targetCluster = subjects.find((s) => s.id === rep.clusterId);
+                    return (
+                      <div
+                        key={rep.id}
+                        className="rounded-xl border p-3 flex flex-wrap items-center justify-between gap-3"
+                        style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+                      >
+                        <div className="flex items-start gap-3 min-w-0 flex-1">
+                          {rep.clusterCoverUrl && (
+                            <button
+                              type="button"
+                              onClick={() => targetCluster && void openCluster(targetCluster)}
+                              className="w-11 h-11 rounded-xl overflow-hidden border shrink-0 cursor-pointer"
+                              style={{ borderColor: 'var(--border)' }}
+                              title="Открыть группу"
+                            >
+                              <img src={rep.clusterCoverUrl} alt="" className="w-full h-full object-cover block" />
+                            </button>
+                          )}
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                              <button
+                                type="button"
+                                onClick={() => targetCluster && void openCluster(targetCluster)}
+                                className="font-semibold hover:underline cursor-pointer"
+                                style={{ color: 'var(--text)' }}
+                              >
+                                {rep.clusterName || 'без имени'}
+                              </button>
+                              <span
+                                className="px-2 py-0.5 rounded-full text-[11px] font-medium"
+                                style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
+                              >
+                                {REPORT_KIND_META[rep.kind].short}
+                              </span>
+                              <span className="text-[11px] font-mono" style={{ color: 'var(--muted)' }}>
+                                {rep.clusterPhotoCount} фото
+                              </span>
+                            </div>
+
+                            {rep.targetClusterId && (
+                              <div className="flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--text-2)' }}>
+                                <span>Похожая группа:</span>
+                                {rep.targetClusterCoverUrl && (
+                                  <img
+                                    src={rep.targetClusterCoverUrl}
+                                    alt=""
+                                    className="w-5 h-5 rounded-md object-cover border"
+                                    style={{ borderColor: 'var(--border)' }}
+                                  />
+                                )}
+                                <strong style={{ color: 'var(--text)' }}>{rep.targetClusterName || 'без имени'}</strong>
+                              </div>
+                            )}
+
+                            {rep.photoThumbs.length > 0 && (
+                              <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                                {rep.photoThumbs.map((pt) => (
+                                  <img
+                                    key={pt.id}
+                                    src={pt.thumbUrl}
+                                    alt={pt.title}
+                                    className="w-9 h-9 rounded-lg object-cover border"
+                                    style={{ borderColor: 'var(--border)' }}
+                                  />
+                                ))}
+                              </div>
+                            )}
+
+                            {rep.note && (
+                              <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                                {rep.note}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                          {targetCluster && (
+                            <button
+                              type="button"
+                              onClick={() => void openCluster(targetCluster)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs border cursor-pointer hover:bg-[var(--surface-hover)]"
+                              style={{ borderColor: 'var(--border-strong)', color: 'var(--text)' }}
+                            >
+                              <span>Открыть</span>
+                            </button>
+                          )}
+                          {rep.kind === 'duplicate_group' && rep.targetClusterId && (
+                            <button
+                              type="button"
+                              disabled={busyAction}
+                              onClick={() => void handleResolveReport(rep, 'merge')}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+                              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                            >
+                              <GitMerge className="w-3.5 h-3.5" />
+                              <span>Объединить</span>
+                            </button>
+                          )}
+                          {rep.photoIds.length > 0 && (
+                            <button
+                              type="button"
+                              disabled={busyAction}
+                              onClick={() => void handleResolveReport(rep, 'detach')}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+                              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                            >
+                              <Scissors className="w-3.5 h-3.5" />
+                              <span>Открепить ({rep.photoIds.length})</span>
+                            </button>
+                          )}
+                          {rep.kind === 'bad_detection' && (
+                            <button
+                              type="button"
+                              disabled={busyAction}
+                              onClick={() => void handleResolveReport(rep, 'hide')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs border cursor-pointer"
+                              style={{ borderColor: 'var(--border-strong)', color: 'var(--text)' }}
+                            >
+                              <EyeOff className="w-3.5 h-3.5" />
+                              <span>Скрыть</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={busyAction}
+                            onClick={() => void handleResolveReport(rep, 'resolve')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs cursor-pointer"
+                            style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Решено</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyAction}
+                            onClick={() => void handleResolveReport(rep, 'dismiss')}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs cursor-pointer"
                             style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
                           >
@@ -3167,6 +3696,698 @@ export function SearchView({
           </form>
         </div>
       )}
+
+      {/* Guest Modal: Report Face Detection / Merge Error */}
+      {reportModalOpen && activeCluster && !isOwner && (() => {
+        const searchLower = reportTargetSearch.trim().toLowerCase();
+        const otherGroups = subjects.filter((s) => {
+          if (s.id === activeCluster.id) return false;
+          if (!searchLower) return true;
+          return (
+            (s.name || 'без имени').toLowerCase().includes(searchLower) ||
+            (s.link || '').toLowerCase().includes(searchLower)
+          );
+        });
+        const selectedTarget = reportTargetClusterId
+          ? subjects.find((s) => s.id === reportTargetClusterId) || null
+          : null;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-sm"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Сообщить об ошибке распознавания"
+            onClick={() => !submittingReport && setReportModalOpen(false)}
+          >
+            <form
+              onSubmit={(e) => void handleSubmitReport(e)}
+              onClick={(e) => e.stopPropagation()}
+              className="animate-fade-in w-full sm:max-w-lg max-h-[90vh] flex flex-col rounded-t-3xl sm:rounded-2xl border shadow-2xl overflow-hidden pb-safe"
+              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+            >
+              <div
+                className="px-5 py-4 border-b flex items-center justify-between gap-2 shrink-0"
+                style={{ borderColor: 'var(--border)' }}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {activeCluster.coverCropUrl && (
+                    <img
+                      src={activeCluster.coverCropUrl}
+                      alt=""
+                      className="w-9 h-9 rounded-xl object-cover border shrink-0"
+                      style={{ borderColor: 'var(--border)' }}
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-semibold truncate" style={{ color: 'var(--text)' }}>
+                      Сообщить об ошибке
+                    </h2>
+                    <p className="text-[11px] truncate" style={{ color: 'var(--muted)' }}>
+                      Группа: {activeCluster.name || 'без имени'} · {results.length} фото
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={submittingReport}
+                  onClick={() => setReportModalOpen(false)}
+                  aria-label="Закрыть"
+                  className="w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer shrink-0"
+                  style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 overflow-y-auto">
+                <div className="space-y-2">
+                  <div className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    Что именно не так?
+                  </div>
+                  {(['wrong_merge', 'duplicate_group', 'bad_detection'] as SubjectReportKind[]).map((k) => {
+                    const active = reportKind === k;
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => setReportKind(k)}
+                        className="w-full text-left rounded-xl border p-3 transition-colors cursor-pointer flex items-start gap-2.5"
+                        style={{
+                          backgroundColor: active ? 'var(--accent-soft)' : 'var(--surface-2)',
+                          borderColor: active ? 'var(--accent-border)' : 'var(--border)',
+                        }}
+                      >
+                        <span
+                          className="mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0"
+                          style={{
+                            borderColor: active ? 'var(--accent)' : 'var(--border-strong)',
+                          }}
+                        >
+                          {active && (
+                            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--accent)' }} />
+                          )}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-xs font-semibold" style={{ color: 'var(--text)' }}>
+                            {REPORT_KIND_META[k].label}
+                          </span>
+                          <span className="block text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>
+                            {REPORT_KIND_META[k].desc}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {reportKind !== 'duplicate_group' && results.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span style={{ color: 'var(--text-secondary)' }}>
+                        Отметьте проблемные фото (необязательно)
+                      </span>
+                      {reportPhotoIds.size > 0 && (
+                        <span className="font-mono text-[11px]" style={{ color: 'var(--accent)' }}>
+                          Выбрано: {reportPhotoIds.size}
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-5 sm:grid-cols-6 gap-1.5 max-h-40 overflow-y-auto p-1 rounded-xl border" style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}>
+                      {results.slice(0, 60).map(({ photo }) => {
+                        const picked = reportPhotoIds.has(photo.id);
+                        return (
+                          <button
+                            key={photo.id}
+                            type="button"
+                            onClick={() => {
+                              setReportPhotoIds((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(photo.id)) next.delete(photo.id);
+                                else next.add(photo.id);
+                                return next;
+                              });
+                            }}
+                            className="relative aspect-square rounded-lg overflow-hidden border-2 cursor-pointer"
+                            style={{
+                              borderColor: picked ? 'var(--accent)' : 'transparent',
+                            }}
+                          >
+                            <img src={photo.thumbUrl} alt="" loading="lazy" className="w-full h-full object-cover block" />
+                            {picked && (
+                              <span
+                                className="absolute top-1 right-1 w-4 h-4 rounded-full flex items-center justify-center"
+                                style={{ backgroundColor: 'var(--accent)', color: '#fff' }}
+                              >
+                                <Check className="w-2.5 h-2.5 stroke-[3]" />
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {reportKind === 'duplicate_group' && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span style={{ color: 'var(--text-secondary)' }}>
+                        Выберите дублирующую группу (необязательно)
+                      </span>
+                      {selectedTarget && (
+                        <button
+                          type="button"
+                          onClick={() => setReportTargetClusterId('')}
+                          className="text-[11px] underline cursor-pointer"
+                          style={{ color: 'var(--muted)' }}
+                        >
+                          Сбросить
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      value={reportTargetSearch}
+                      onChange={(e) => setReportTargetSearch(e.target.value)}
+                      placeholder="Поиск группы по имени…"
+                      className="w-full px-3 py-1.5 rounded-xl border text-xs focus:outline-none"
+                      style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
+                    />
+                    <div
+                      className="max-h-40 overflow-y-auto rounded-xl border p-1.5 space-y-1"
+                      style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+                    >
+                      {otherGroups.slice(0, 60).map((s) => {
+                        const picked = reportTargetClusterId === s.id;
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() => setReportTargetClusterId(picked ? '' : s.id)}
+                            className="w-full flex items-center gap-2 p-1.5 rounded-lg text-left text-xs cursor-pointer border"
+                            style={{
+                              backgroundColor: picked ? 'var(--accent-soft)' : 'transparent',
+                              borderColor: picked ? 'var(--accent-border)' : 'transparent',
+                              color: 'var(--text)',
+                            }}
+                          >
+                            <img src={s.coverCropUrl} alt="" className="w-7 h-7 rounded-lg object-cover shrink-0" />
+                            <span className="truncate flex-1">{s.name || 'без имени'}</span>
+                            <span className="text-[11px] font-mono shrink-0" style={{ color: 'var(--muted)' }}>
+                              {s.photoCount}
+                            </span>
+                          </button>
+                        );
+                      })}
+                      {otherGroups.length === 0 && (
+                        <div className="text-center py-4 text-[11px]" style={{ color: 'var(--muted)' }}>
+                          Групп не найдено
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <label className="block space-y-1">
+                  <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    Комментарий (необязательно)
+                  </span>
+                  <textarea
+                    rows={2}
+                    disabled={submittingReport}
+                    value={reportNote}
+                    onChange={(e) => setReportNote(e.target.value)}
+                    placeholder="Опишите проблему, если нужно уточнить детали"
+                    className="w-full px-3 py-2 rounded-xl border text-xs focus:outline-none resize-none"
+                    style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
+                  />
+                </label>
+              </div>
+
+              <div
+                className="px-5 py-3.5 border-t flex items-center justify-end gap-2 shrink-0"
+                style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
+              >
+                <button
+                  type="button"
+                  disabled={submittingReport}
+                  onClick={() => setReportModalOpen(false)}
+                  className="px-4 py-2 rounded-xl text-xs cursor-pointer"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Отмена
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingReport}
+                  className="px-4 py-2 rounded-full text-xs font-semibold cursor-pointer disabled:opacity-45"
+                  style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                >
+                  {submittingReport ? 'Отправляю...' : 'Отправить репорт'}
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
+
+      {/* Owner Modal: Compare & Merge Groups (Similar + All Groups + Side-by-side Crop Comparison) */}
+      {merging && isOwner && activeCluster && (() => {
+        const simMap = new Map<string, number>();
+        for (const c of mergeCandidates) {
+          if (typeof c.similarity === 'number') simMap.set(c.id, c.similarity);
+        }
+        const searchLower = mergeSearch.trim().toLowerCase();
+        // When user types a search query, search across ALL groups so any group can be found immediately
+        const baseList: Array<SubjectCluster & { similarity?: number }> =
+          mergeTab === 'similar' && !searchLower
+            ? mergeCandidates
+            : subjects
+                .filter((s) => s.id !== activeCluster.id)
+                .map((s) => ({ ...s, similarity: simMap.get(s.id) }));
+
+        const filteredList = baseList.filter((s) => {
+          if (mergeCategoryFilter !== 'all' && (s.category || 'person') !== mergeCategoryFilter) return false;
+          if (!searchLower) return true;
+          return (
+            (s.name || 'без имени').toLowerCase().includes(searchLower) ||
+            (s.link || '').toLowerCase().includes(searchLower)
+          );
+        });
+
+        const allKnownById = new Map<string, SubjectCluster & { similarity?: number }>();
+        for (const s of subjects) allKnownById.set(s.id, { ...s, similarity: simMap.get(s.id) });
+        for (const s of mergeCandidates) allKnownById.set(s.id, s);
+
+        const compareCandidate =
+          (compareCandidateId ? allKnownById.get(compareCandidateId) : null) || filteredList[0] || null;
+        const activeCrops = previewDetectionsMap[activeCluster.id] || [];
+        const compareCrops = compareCandidate ? previewDetectionsMap[compareCandidate.id] || [] : [];
+        const loadingActiveCrops = loadingPreviewIds.has(activeCluster.id);
+        const loadingCompareCrops = compareCandidate ? loadingPreviewIds.has(compareCandidate.id) : false;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-sm"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Сравнение и объединение групп"
+            onClick={() => !busyAction && setMerging(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="animate-fade-in w-full sm:max-w-4xl max-h-[92vh] rounded-t-3xl sm:rounded-2xl border shadow-2xl flex flex-col overflow-hidden pb-safe"
+              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+            >
+              {/* Modal Header */}
+              <div
+                className="px-4 sm:px-5 py-3.5 border-b flex items-center justify-between gap-3 shrink-0"
+                style={{ borderColor: 'var(--border)' }}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Columns2 className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
+                  <h2 className="text-sm font-semibold truncate" style={{ color: 'var(--text)' }}>
+                    Сравнение и объединение групп
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={() => setMerging(false)}
+                  aria-label="Закрыть"
+                  className="w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer shrink-0"
+                  style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Side-by-Side Comparison Deck */}
+              <div
+                className="p-3 sm:p-4 border-b grid grid-cols-1 md:grid-cols-2 gap-3 shrink-0"
+                style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg)' }}
+              >
+                {/* Left: Active Group */}
+                <div
+                  className="rounded-xl border p-3 space-y-2.5"
+                  style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--accent-border)' }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[10px] uppercase tracking-wider font-semibold" style={{ color: 'var(--accent)' }}>
+                        Текущая группа
+                      </div>
+                      <div className="text-xs font-semibold truncate" style={{ color: 'var(--text)' }}>
+                        {activeCluster.name || 'Без имени'}
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-mono shrink-0" style={{ color: 'var(--muted)' }}>
+                      {activeCluster.photoCount || results.length} фото
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-6 gap-1.5">
+                    {activeCrops.length > 0 ? (
+                      activeCrops.slice(0, 6).map((det) => (
+                        <div
+                          key={det.id}
+                          className="aspect-square rounded-lg overflow-hidden border"
+                          style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-2)' }}
+                        >
+                          <img src={det.cropUrl} alt="" className="w-full h-full object-cover block" />
+                        </div>
+                      ))
+                    ) : loadingActiveCrops ? (
+                      <div className="col-span-6 h-14 flex items-center justify-center">
+                        <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--muted)' }} />
+                      </div>
+                    ) : (
+                      <div
+                        className="aspect-square rounded-lg overflow-hidden border"
+                        style={{ borderColor: 'var(--border)' }}
+                      >
+                        <img src={activeCluster.coverCropUrl} alt="" className="w-full h-full object-cover block" />
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Right: Inspected Candidate Group */}
+                <div
+                  className="rounded-xl border p-3 space-y-2.5"
+                  style={{
+                    backgroundColor: 'var(--surface)',
+                    borderColor:
+                      compareCandidate && selectedMergeIds.has(compareCandidate.id)
+                        ? 'var(--accent)'
+                        : 'var(--border)',
+                  }}
+                >
+                  {compareCandidate ? (
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] uppercase tracking-wider font-semibold" style={{ color: 'var(--muted)' }}>
+                              Сравнение
+                            </span>
+                            {typeof compareCandidate.similarity === 'number' && compareCandidate.similarity > 0.15 && (
+                              <span
+                                className="text-[10px] font-mono px-1.5 py-0.2 rounded"
+                                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                              >
+                                {Math.round(compareCandidate.similarity * 100)}%
+                              </span>
+                            )}
+                            <span className="text-[10px] font-mono" style={{ color: 'var(--muted)' }}>
+                              {compareCandidate.photoCount} фото
+                            </span>
+                          </div>
+                          <div className="text-xs font-semibold truncate" style={{ color: 'var(--text)' }}>
+                            {compareCandidate.name || 'Без имени'}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => toggleDropdownMergeId(compareCandidate.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium border cursor-pointer shrink-0 transition-colors"
+                          style={
+                            selectedMergeIds.has(compareCandidate.id)
+                              ? {
+                                  backgroundColor: 'var(--accent)',
+                                  borderColor: 'var(--accent)',
+                                  color: 'var(--accent-fg)',
+                                }
+                              : {
+                                  backgroundColor: 'var(--surface-2)',
+                                  borderColor: 'var(--border-strong)',
+                                  color: 'var(--text)',
+                                }
+                          }
+                        >
+                          {selectedMergeIds.has(compareCandidate.id) && <Check className="w-3 h-3 stroke-[3]" />}
+                          <span>{selectedMergeIds.has(compareCandidate.id) ? 'Выбрано' : 'Выбрать'}</span>
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-6 gap-1.5">
+                        {compareCrops.length > 0 ? (
+                          compareCrops.slice(0, 6).map((det) => (
+                            <div
+                              key={det.id}
+                              className="aspect-square rounded-lg overflow-hidden border"
+                              style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-2)' }}
+                            >
+                              <img src={det.cropUrl} alt="" className="w-full h-full object-cover block" />
+                            </div>
+                          ))
+                        ) : loadingCompareCrops ? (
+                          <div className="col-span-6 h-14 flex items-center justify-center">
+                            <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--muted)' }} />
+                          </div>
+                        ) : (
+                          <div
+                            className="aspect-square rounded-lg overflow-hidden border"
+                            style={{ borderColor: 'var(--border)' }}
+                          >
+                            <img src={compareCandidate.coverCropUrl} alt="" className="w-full h-full object-cover block" />
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="h-full min-h-[84px] flex items-center justify-center text-xs" style={{ color: 'var(--muted)' }}>
+                      Выберите группу из списка ниже для сравнения
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Filter & Search Bar */}
+              <div
+                className="px-4 py-2.5 border-b flex flex-wrap items-center gap-2 shrink-0"
+                style={{ borderColor: 'var(--border)' }}
+              >
+                <div
+                  className="inline-flex p-0.5 rounded-full border text-xs shrink-0"
+                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setMergeTab('similar')}
+                    className="px-3 py-1 rounded-full cursor-pointer transition-colors"
+                    style={
+                      mergeTab === 'similar'
+                        ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
+                        : { color: 'var(--text-secondary)' }
+                    }
+                  >
+                    Похожие{loadingSimilar ? '…' : ` (${mergeCandidates.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMergeTab('all')}
+                    className="px-3 py-1 rounded-full cursor-pointer transition-colors"
+                    style={
+                      mergeTab === 'all'
+                        ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
+                        : { color: 'var(--text-secondary)' }
+                    }
+                  >
+                    Все группы ({Math.max(0, subjects.length - 1)})
+                  </button>
+                </div>
+
+                <div
+                  className="inline-flex p-0.5 rounded-full border text-[11px] shrink-0"
+                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+                >
+                  {(
+                    [
+                      { id: 'all', label: 'Все' },
+                      { id: 'person', label: 'Люди' },
+                      { id: 'animal', label: 'Животные' },
+                      { id: 'other', label: 'Другое' },
+                    ] as const
+                  ).map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setMergeCategoryFilter(c.id)}
+                      className="px-2.5 py-1 rounded-full cursor-pointer transition-colors"
+                      style={
+                        mergeCategoryFilter === c.id
+                          ? { backgroundColor: 'var(--surface)', color: 'var(--text)', fontWeight: 500 }
+                          : { color: 'var(--muted)' }
+                      }
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="relative flex-1 min-w-[160px]">
+                  <Search
+                    className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    style={{ color: 'var(--muted)' }}
+                  />
+                  <input
+                    type="text"
+                    value={mergeSearch}
+                    onChange={(e) => setMergeSearch(e.target.value)}
+                    placeholder="Поиск среди всех групп…"
+                    className="w-full pl-8 pr-7 py-1.5 rounded-xl border text-xs focus:outline-none"
+                    style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
+                  />
+                  {mergeSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setMergeSearch('')}
+                      aria-label="Очистить поиск"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+                      style={{ color: 'var(--muted)' }}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Candidate Grid / List */}
+              <div className="flex-1 overflow-y-auto p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 content-start">
+                {filteredList.map((s) => {
+                  const checked = selectedMergeIds.has(s.id);
+                  const inspecting = compareCandidate?.id === s.id;
+                  const cat = s.category || 'person';
+                  return (
+                    <div
+                      key={s.id}
+                      onClick={() => {
+                        setCompareCandidateId(s.id);
+                        ensurePreviewDetections(s.id);
+                      }}
+                      className="flex items-center gap-2 p-2 rounded-xl border cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: checked
+                          ? 'var(--accent-soft)'
+                          : inspecting
+                            ? 'var(--surface-hover)'
+                            : 'var(--surface-2)',
+                        borderColor: checked
+                          ? 'var(--accent)'
+                          : inspecting
+                            ? 'var(--accent-border)'
+                            : 'var(--border)',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleDropdownMergeId(s.id);
+                          setCompareCandidateId(s.id);
+                          ensurePreviewDetections(s.id);
+                        }}
+                        aria-label={checked ? 'Снять выбор' : 'Выбрать для объединения'}
+                        className="w-5 h-5 rounded-md border flex items-center justify-center shrink-0 cursor-pointer"
+                        style={
+                          checked
+                            ? { backgroundColor: 'var(--accent)', borderColor: 'var(--accent)', color: '#fff' }
+                            : { borderColor: 'var(--border-strong)', backgroundColor: 'var(--surface)' }
+                        }
+                      >
+                        {checked && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                      </button>
+
+                      <img
+                        src={s.coverCropUrl}
+                        alt=""
+                        loading="lazy"
+                        className="w-10 h-10 rounded-lg object-cover shrink-0 border"
+                        style={{ borderColor: 'var(--border)' }}
+                      />
+
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-medium truncate" style={{ color: 'var(--text)' }}>
+                          {s.name || 'Без имени'}
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[10px]" style={{ color: 'var(--muted)' }}>
+                          <span className="font-mono">{s.photoCount} фото</span>
+                          {cat !== 'person' && (
+                            <span
+                              className="px-1.5 py-0.2 rounded"
+                              style={{ backgroundColor: 'var(--surface)', color: 'var(--text-2)' }}
+                            >
+                              {SUBJECT_CATEGORY_LABELS[cat].short}
+                            </span>
+                          )}
+                          {typeof s.similarity === 'number' && s.similarity > 0.15 && (
+                            <span
+                              className="font-mono px-1 rounded"
+                              style={{ backgroundColor: 'var(--surface)', color: 'var(--accent)' }}
+                            >
+                              {Math.round(s.similarity * 100)}%
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+                {filteredList.length === 0 && (
+                  <div className="col-span-full py-10 text-center text-xs" style={{ color: 'var(--muted)' }}>
+                    Подходящих групп не найдено
+                  </div>
+                )}
+              </div>
+
+              {/* Modal Footer */}
+              <div
+                className="px-4 py-3 border-t flex flex-wrap items-center justify-between gap-2 shrink-0"
+                style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
+              >
+                <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                  <span className="text-xs font-medium" style={{ color: 'var(--text-2)' }}>
+                    Выбрано: {selectedMergeIds.size}
+                  </span>
+                  {selectedMergeIds.size > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMergeIds(new Set())}
+                      className="text-xs underline cursor-pointer"
+                      style={{ color: 'var(--muted)' }}
+                    >
+                      Сбросить
+                    </button>
+                  )}
+                  <span className="hidden sm:inline text-[11px]" style={{ color: 'var(--muted)' }}>
+                    · после объединения откроется следующая группа
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => setMerging(false)}
+                    className="px-3.5 py-1.5 rounded-xl text-xs cursor-pointer"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    Отмена
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyAction || selectedMergeIds.size === 0}
+                    onClick={() => void handleMergeSelectedFromDropdown()}
+                    className="px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer disabled:opacity-40"
+                    style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                  >
+                    Объединить{selectedMergeIds.size > 0 ? ` (${selectedMergeIds.size + 1})` : ''}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Owner Modal: Custom ONNX Models (YOLO11 / Re-ID) */}
       {modelsModalOpen && isOwner && (

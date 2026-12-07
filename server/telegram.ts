@@ -24,6 +24,7 @@ import {
   getEventById,
   getPhotoById,
   getPhotoCropFilenames,
+  getSubjectReportDetails,
   getSubjectSuggestionDetails,
   getWithMeBatchRows,
   getWithMeRowForAccess,
@@ -34,6 +35,7 @@ import {
   rejectAllPendingWithMeRows,
   rejectSubjectSuggestion,
   rejectWithMeBatchRows,
+  resolveSubjectReport,
   revokeAlbumShareToken,
   updateAlbum,
   updatePhoto,
@@ -798,6 +800,65 @@ export async function sendSubjectSuggestionNotification(suggestionId: string): P
     [
       { text: 'Принять', callback_data: `sn_ok:${suggestion.id}` },
       { text: 'Отклонить', callback_data: `sn_no:${suggestion.id}` },
+    ],
+  ];
+  if (!isLocal) {
+    kb.push([{ text: 'Открыть на сайте', url: personUrl }]);
+  }
+
+  if (coverCropFilename) {
+    const cropPath = path.join(config.cropsDir, coverCropFilename);
+    const jpgBuf = await renderJpegPreview(cropPath, cropPath, 800);
+    if (jpgBuf) {
+      const form = new FormData();
+      form.append('chat_id', config.telegramOwnerId);
+      form.append('caption', summaryText.slice(0, 1000));
+      form.append('reply_markup', JSON.stringify({ inline_keyboard: kb }));
+      form.append('photo', new Blob([new Uint8Array(jpgBuf)], { type: 'image/jpeg' }), 'crop.jpg');
+      const res = await tgFormApi('sendPhoto', form);
+      if (res) return true;
+    }
+  }
+
+  const fallback = await tgApi('sendMessage', {
+    chat_id: config.telegramOwnerId,
+    text: `${summaryText}${isLocal ? `\n\nОткрыть на сайте: ${personUrl}` : ''}`,
+    disable_web_page_preview: true,
+    reply_markup: { inline_keyboard: kb },
+  });
+  return Boolean(fallback);
+}
+
+export async function sendSubjectReportNotification(reportId: string): Promise<boolean> {
+  if (!config.telegramConfigured) return false;
+  const details = getSubjectReportDetails(reportId);
+  if (!details || details.report.status !== 'pending') return false;
+
+  const { report, coverCropFilename } = details;
+  const kindLabel =
+    report.kind === 'wrong_merge'
+      ? 'Лишние фото / разные люди в группе'
+      : report.kind === 'duplicate_group'
+        ? 'Дубликат (группы нужно объединить)'
+        : 'Ошибка обнаружения / не персонаж';
+
+  const lines = [
+    'Репорт об ошибке распознавания',
+    `Тип: ${kindLabel}`,
+    `Группа: ${report.clusterName || 'без имени'} (${report.clusterPhotoCount} фото)`,
+    report.targetClusterId ? `Похожая группа: ${report.targetClusterName || 'без имени'}` : '',
+    report.photoIds.length > 0 ? `Отмечено фото: ${report.photoIds.length}` : '',
+    report.note ? `Комментарий: ${truncateText(report.note, 260)}` : '',
+  ].filter(Boolean);
+
+  const summaryText = lines.join('\n');
+  const isLocal = isLocalhostUrl(config.publicUrl);
+  const personUrl = `${config.publicUrl}/search/person/${encodeURIComponent(report.clusterId)}`;
+
+  const kb: InlineButton[][] = [
+    [
+      { text: 'Решено', callback_data: `sr_ok:${report.id}` },
+      { text: 'Отклонить', callback_data: `sr_no:${report.id}` },
     ],
   ];
   if (!isLocal) {
@@ -2077,6 +2138,37 @@ async function handleCallbackQuery(cq: NonNullable<TelegramUpdate['callback_quer
           chat_id: chatId,
           message_id: cq.message.message_id,
           text: `${cq.message.text || 'Предложение имени'}\n\nСтатус: ${resultText}`,
+          disable_web_page_preview: true,
+          reply_markup: { inline_keyboard: [] },
+        });
+      }
+    }
+    return;
+  }
+
+  // 1c. Subject recognition/merge error report resolution
+  if ((action === 'sr_ok' || action === 'sr_no') && parts[1]) {
+    const rid = parts[1];
+    const ok = resolveSubjectReport(rid, action === 'sr_ok' ? 'resolved' : 'dismissed');
+    const resultText = ok
+      ? action === 'sr_ok'
+        ? 'Отмечено как решённое'
+        : 'Репорт отклонён'
+      : 'Репорт уже обработан или не найден';
+    await answerCb(cq.id, resultText);
+    if (cq.message) {
+      if (isMedia) {
+        await tgApi('editMessageCaption', {
+          chat_id: chatId,
+          message_id: cq.message.message_id,
+          caption: `${cq.message.caption || 'Репорт об ошибке'}\n\nСтатус: ${resultText}`,
+          reply_markup: { inline_keyboard: [] },
+        });
+      } else {
+        await tgApi('editMessageText', {
+          chat_id: chatId,
+          message_id: cq.message.message_id,
+          text: `${cq.message.text || 'Репорт об ошибке'}\n\nСтатус: ${resultText}`,
           disable_web_page_preview: true,
           reply_markup: { inline_keyboard: [] },
         });

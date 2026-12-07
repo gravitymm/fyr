@@ -16,6 +16,8 @@ import type {
   SharedCollection,
   ShareSummary,
   SubjectCluster,
+  SubjectReport,
+  SubjectReportKind,
   SubjectSuggestion,
 } from '../shared/types';
 
@@ -842,6 +844,36 @@ export const api = {
     request<{ ok: boolean }>(`/api/subjects/suggestions/${encodeURIComponent(id)}/reject`, {
       method: 'POST',
     }),
+
+  reportSubject: (
+    id: string,
+    payload: {
+      kind: SubjectReportKind;
+      targetClusterId?: string | null;
+      photoIds?: string[];
+      note?: string;
+    }
+  ) =>
+    request<SubjectReport>(`/api/subjects/${encodeURIComponent(id)}/report`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  getSubjectReports: () => request<SubjectReport[]>('/api/subjects/reports'),
+
+  resolveSubjectReport: (
+    id: string,
+    action: 'resolve' | 'dismiss' | 'merge' | 'detach' | 'hide' | 'delete' = 'resolve'
+  ) =>
+    request<{ ok: boolean; targetId?: string | null }>(
+      `/api/subjects/reports/${encodeURIComponent(id)}/resolve`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      }
+    ),
 
   mergeSubjects: (sourceId: string, targetId: string) =>
     request<{ ok: boolean; targetId: string }>('/api/subjects/merge', {

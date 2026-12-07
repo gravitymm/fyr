@@ -295,6 +295,25 @@ export interface SubjectSuggestion {
   createdAt: string;
 }
 
+export type SubjectReportKind = 'wrong_merge' | 'duplicate_group' | 'bad_detection';
+
+export interface SubjectReport {
+  id: string;
+  clusterId: string;
+  clusterName: string;
+  clusterCoverUrl: string;
+  clusterPhotoCount: number;
+  kind: SubjectReportKind;
+  targetClusterId: string | null;
+  targetClusterName: string;
+  targetClusterCoverUrl: string;
+  photoIds: string[];
+  photoThumbs: Array<{ id: string; thumbUrl: string; title: string }>;
+  note: string;
+  status: 'pending' | 'resolved' | 'dismissed';
+  createdAt: string;
+}
+
 export interface PhotoSubjectDetection {
   id: string;
   photoId: string;

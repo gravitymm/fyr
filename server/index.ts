@@ -27,6 +27,7 @@ import {
   createCollectionShare,
   createEvent,
   createShareLink,
+  createSubjectReport,
   createSubjectSuggestion,
   deleteAlbum,
   deleteEvent,
@@ -50,6 +51,7 @@ import {
   getSearchFacets,
   getShareRow,
   getSharedCollection,
+  getSubjectReportDetails,
   getWithMeBatchRows,
   getWithMeRowForAccess,
   isShareExpired,
@@ -63,6 +65,7 @@ import {
   listPhotoDetections,
   listPhotos,
   listPhotosByCluster,
+  listPendingSubjectReports,
   listPendingSubjectSuggestions,
   listSharePhotoFilesForZip,
   listShares,
@@ -74,6 +77,7 @@ import {
   rejectSubjectSuggestion,
   rejectWithMeBatchRows,
   repairInfoZipEncodedTitles,
+  resolveSubjectReport,
   restoreAllTrashedPhotos,
   restorePhoto,
   revokeAlbumShareToken,
@@ -112,6 +116,7 @@ import {
 } from './media.js';
 import {
   sendLoginApprovalRequest,
+  sendSubjectReportNotification,
   sendSubjectSuggestionNotification,
   sendWithMeSubmissionNotification,
   startTelegramBot,
@@ -1728,6 +1733,84 @@ app.post('/api/subjects/:id/suggest', async (req, res) => {
   }
   void sendSubjectSuggestionNotification(created.id).catch(() => undefined);
   res.status(201).json(created);
+});
+
+app.get('/api/subjects/reports', requireOwner, (_req, res) => {
+  res.json(listPendingSubjectReports());
+});
+
+app.post('/api/subjects/:id/report', async (req, res) => {
+  if (!req.isOwner && !checkSuggestionRateLimit(req.ip || 'local')) {
+    res.status(429).json({ error: 'Слишком много отправок, попробуйте чуть позже' });
+    return;
+  }
+  const clusterId = String(req.params.id || '');
+  const kind = req.body?.kind;
+  if (kind !== 'wrong_merge' && kind !== 'duplicate_group' && kind !== 'bad_detection') {
+    res.status(400).json({ error: 'Выберите тип проблемы' });
+    return;
+  }
+  const targetClusterId = typeof req.body?.targetClusterId === 'string' ? req.body.targetClusterId.trim() : null;
+  const photoIds = Array.isArray(req.body?.photoIds)
+    ? req.body.photoIds.filter((x: unknown): x is string => typeof x === 'string')
+    : [];
+  const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+
+  const created = createSubjectReport({
+    clusterId,
+    kind,
+    targetClusterId,
+    photoIds,
+    note,
+  });
+  if (!created) {
+    res.status(404).json({ error: 'Группа не найдена' });
+    return;
+  }
+  void sendSubjectReportNotification(created.id).catch(() => undefined);
+  res.status(201).json(created);
+});
+
+app.post('/api/subjects/reports/:id/resolve', requireOwner, (req, res) => {
+  const reportId = String(req.params.id || '');
+  const details = getSubjectReportDetails(reportId);
+  if (!details || details.report.status !== 'pending') {
+    res.status(404).json({ error: 'Репорт не найден или уже обработан' });
+    return;
+  }
+  const { report } = details;
+  const action = typeof req.body?.action === 'string' ? req.body.action : 'resolve';
+
+  if (action === 'dismiss') {
+    resolveSubjectReport(reportId, 'dismissed');
+    res.json({ ok: true });
+    return;
+  }
+
+  let targetId: string | null = null;
+  if (action === 'merge') {
+    if (!report.targetClusterId) {
+      res.status(400).json({ error: 'В репорте не указана вторая группа для объединения' });
+      return;
+    }
+    targetId = mergeSubjectClusters(report.clusterId, report.targetClusterId);
+  } else if (action === 'detach') {
+    for (const pid of report.photoIds) {
+      detachPhotoFromSubjectCluster(report.clusterId, pid);
+    }
+  } else if (action === 'hide') {
+    updateSubjectCluster(report.clusterId, { isHidden: true });
+  } else if (action === 'delete') {
+    const removed = deleteSubjectCluster(report.clusterId);
+    if (removed) {
+      for (const fn of removed.cropFilenames) {
+        fs.unlink(path.join(config.cropsDir, fn), () => undefined);
+      }
+    }
+  }
+
+  resolveSubjectReport(reportId, 'resolved');
+  res.json({ ok: true, targetId });
 });
 
 app.get('/api/subjects/:id/photos', (req, res) => {
