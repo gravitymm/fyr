@@ -737,11 +737,11 @@ export function AboutPage({
               <article
                 key={tile.id}
                 onClick={(e) => e.stopPropagation()}
-                className={`group relative rounded-[20px] border flex flex-col justify-start overflow-hidden h-full transition-[border-color,box-shadow] duration-150 ${
+                className={`group relative rounded-[20px] border flex flex-col justify-start overflow-hidden transition-[border-color,box-shadow] duration-150 ${
+                  isDesktopGrid ? 'h-full' : isFullBleed ? 'h-[280px]' : 'h-auto'
+                } ${
                   isFullBleed
-                    ? isDesktopGrid
-                      ? 'p-0'
-                      : 'p-0 h-[280px]'
+                    ? 'p-0'
                     : isCompactH
                       ? 'p-3.5'
                       : 'p-4 sm:p-5'
@@ -753,7 +753,9 @@ export function AboutPage({
                         gridColumn: `${tile.col} / span ${tile.w}`,
                         gridRow: `${tile.row} / span ${tile.h}`,
                       }
-                    : {}),
+                    : isFullBleed
+                      ? { height: '280px' }
+                      : {}),
                   zIndex: isDraggedTile ? 25 : isEditingThis ? 20 : 10,
                   boxShadow: isDraggedTile || isEditingThis ? '0 0 0 1.5px var(--accent)' : undefined,
                 }}
