@@ -2,23 +2,17 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Calendar,
-  Camera,
   Check,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Download,
-  Image as ImageIcon,
-  Layers,
-  LayoutGrid,
+  ImageOff,
   Link2,
   Loader2,
   Pencil,
   Search,
-  Sparkles,
   Trash2,
   Upload,
-  Users,
   X,
 } from 'lucide-react';
 import { useConfirm } from './ConfirmDialog';
@@ -52,18 +46,9 @@ interface PhotosWithMeViewProps {
   onDeleteOne: (id: string) => Promise<void>;
 }
 
-type SortMode = 'newest' | 'taken';
-type GroupMode = 'masonry' | 'events';
-
 const DATE_FMT_LONG = new Intl.DateTimeFormat('ru-RU', {
   day: 'numeric',
   month: 'long',
-  year: 'numeric',
-});
-
-const DATE_FMT_SHORT = new Intl.DateTimeFormat('ru-RU', {
-  day: 'numeric',
-  month: 'short',
   year: 'numeric',
 });
 
@@ -77,11 +62,11 @@ function normalizeUrl(raw: string): string | null {
   return null;
 }
 
-function formatDate(iso: string | null, short = false): string {
+function formatDate(iso: string | null): string {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  return (short ? DATE_FMT_SHORT : DATE_FMT_LONG).format(d);
+  return DATE_FMT_LONG.format(d);
 }
 
 function toInputYmd(iso: string | null): string {
@@ -90,19 +75,11 @@ function toInputYmd(iso: string | null): string {
   return m ? m[1] : '';
 }
 
-function plural(n: number, one: string, few: string, many: string): string {
-  const mod10 = n % 10;
-  const mod100 = n % 100;
-  if (mod10 === 1 && mod100 !== 11) return one;
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
-  return many;
-}
-
 function getColumnCount(width: number): number {
-  if (width >= 1520) return 5;
-  if (width >= 1120) return 4;
-  if (width >= 768) return 3;
-  if (width >= 440) return 2;
+  if (width >= 1560) return 5;
+  if (width >= 1140) return 4;
+  if (width >= 760) return 3;
+  if (width >= 420) return 2;
   return 1;
 }
 
@@ -121,7 +98,7 @@ function distributeMasonry(
     const aspect =
       photo.width > 0 && photo.height > 0 ? Math.min(2.2, Math.max(0.55, photo.width / photo.height)) : 4 / 3;
     cols[target].push({ photo, index });
-    heights[target] += 1 / aspect + (photo.caption ? 0.22 : 0.06);
+    heights[target] += 1 / aspect;
   });
 
   return cols;
@@ -149,21 +126,10 @@ export function PhotosWithMeView({
   const touchStartXRef = useRef<number | null>(null);
 
   const [containerWidth, setContainerWidth] = useState<number>(() =>
-    typeof window !== 'undefined' ? Math.max(320, window.innerWidth - 48) : 1200
+    typeof window !== 'undefined' ? Math.max(320, window.innerWidth - 32) : 1200
   );
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedAuthor, setSelectedAuthor] = useState('');
-  const [sortMode, setSortMode] = useState<SortMode>('newest');
-  const [groupMode, setGroupMode] = useState<GroupMode>('masonry');
-  const [draggingOverUpload, setDraggingOverUpload] = useState(false);
-
-  // Inline card editor (owner)
-  const [editingCardId, setEditingCardId] = useState<string | null>(null);
-  const [cardPhotographer, setCardPhotographer] = useState('');
-  const [cardLink, setCardLink] = useState('');
-  const [cardEventId, setCardEventId] = useState('');
-  const [cardCaption, setCardCaption] = useState('');
-  const [savingCard, setSavingCard] = useState(false);
+  const [draggingFiles, setDraggingFiles] = useState(false);
 
   // Lightbox viewer
   const [viewerList, setViewerList] = useState<PhotoWithMe[]>([]);
@@ -220,7 +186,6 @@ export function PhotosWithMeView({
     setViewerList((prev) => prev.map((item) => byId.get(item.id) || item));
   }, [photos, pendingPhotos]);
 
-  // Scroll active filmstrip thumbnail into view
   useEffect(() => {
     if (viewerIdx >= 0 && activeThumbRef.current) {
       activeThumbRef.current.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
@@ -271,31 +236,10 @@ export function PhotosWithMeView({
       .map((e) => ({ event: e, count: counts.get(e.id) || 0 }));
   }, [events, photos, selectedEventId]);
 
-  const photographers = useMemo(() => {
-    const map = new Map<string, { name: string; count: number; link: string }>();
-    for (const p of photos) {
-      const name = (p.photographer || '').trim();
-      if (!name) continue;
-      const key = name.toLocaleLowerCase('ru-RU');
-      const cur = map.get(key);
-      if (cur) {
-        cur.count += 1;
-        if (!cur.link && p.photographerLink) cur.link = p.photographerLink;
-      } else {
-        map.set(key, { name, count: 1, link: p.photographerLink || '' });
-      }
-    }
-    return Array.from(map.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ru'));
-  }, [photos]);
-
   const filteredPhotos = useMemo(() => {
     let list = [...photos];
     if (selectedEventId) {
       list = list.filter((p) => p.eventId === selectedEventId);
-    }
-    if (selectedAuthor) {
-      const target = selectedAuthor.toLocaleLowerCase('ru-RU');
-      list = list.filter((p) => (p.photographer || '').trim().toLocaleLowerCase('ru-RU') === target);
     }
     const norm = (s: string) => s.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');
     const tokens = norm(searchQuery.trim()).split(/\s+/).filter(Boolean);
@@ -313,42 +257,15 @@ export function PhotosWithMeView({
         return tokens.every((t) => hay.includes(t));
       });
     }
-    if (sortMode === 'taken') {
-      list.sort((a, b) => (b.takenAt || b.createdAt).localeCompare(a.takenAt || a.createdAt));
-    } else {
-      list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    }
+    list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return list;
-  }, [photos, selectedEventId, selectedAuthor, searchQuery, sortMode]);
+  }, [photos, selectedEventId, searchQuery]);
 
   const colCount = useMemo(() => getColumnCount(containerWidth), [containerWidth]);
   const masonryColumns = useMemo(
     () => distributeMasonry(filteredPhotos, colCount),
     [filteredPhotos, colCount]
   );
-
-  const groupedByEvent = useMemo(() => {
-    if (groupMode !== 'events') return [];
-    const byKey = new Map<string, { key: string; title: string; dateLabel: string; items: PhotoWithMe[] }>();
-    const eventById = new Map(events.map((e) => [e.id, e]));
-
-    for (const p of filteredPhotos) {
-      const key = p.eventId || '__other__';
-      let bucket = byKey.get(key);
-      if (!bucket) {
-        const ev = p.eventId ? eventById.get(p.eventId) : undefined;
-        bucket = {
-          key,
-          title: p.eventTitle || ev?.title || 'Без привязки к ивенту',
-          dateLabel: ev?.startDate ? formatDate(`${ev.startDate}T12:00:00`, true) : '',
-          items: [],
-        };
-        byKey.set(key, bucket);
-      }
-      bucket.items.push(p);
-    }
-    return Array.from(byKey.values());
-  }, [filteredPhotos, groupMode, events]);
 
   const pendingBatches = useMemo(() => {
     const map = new Map<string, PhotoWithMe[]>();
@@ -360,34 +277,6 @@ export function PhotosWithMeView({
     }
     return Array.from(map.entries());
   }, [pendingPhotos]);
-
-  const heroBackdrop = photos[0]?.mediumUrl || photos[0]?.thumbUrl || null;
-  const heroMosaic = photos.slice(0, 4);
-  const hasActiveFilters = Boolean(searchQuery.trim() || selectedEventId || selectedAuthor);
-
-  function startInlineEdit(photo: PhotoWithMe) {
-    setEditingCardId(photo.id);
-    setCardPhotographer(photo.photographer || '');
-    setCardLink(photo.photographerLink || '');
-    setCardEventId(photo.eventId || '');
-    setCardCaption(photo.caption || '');
-  }
-
-  async function saveInlineEdit(photo: PhotoWithMe) {
-    if (savingCard) return;
-    setSavingCard(true);
-    try {
-      await onUpdateOne(photo.id, {
-        photographer: cardPhotographer.trim(),
-        photographerLink: cardLink.trim(),
-        eventId: cardEventId || null,
-        caption: cardCaption.trim(),
-      });
-      setEditingCardId(null);
-    } finally {
-      setSavingCard(false);
-    }
-  }
 
   function startEditInViewer(photo: PhotoWithMe) {
     setEditPhotographer(photo.photographer || '');
@@ -443,505 +332,162 @@ export function PhotosWithMeView({
   function handleDropzoneDrop(e: React.DragEvent) {
     e.preventDefault();
     e.stopPropagation();
-    setDraggingOverUpload(false);
+    setDraggingFiles(false);
     const types = Array.from(e.dataTransfer.types || []);
     if (types.includes('text/uri-list') || types.includes('text/html')) return;
     const files = Array.from(e.dataTransfer.files || []).filter((f) => f.type.startsWith('image/'));
-    onOpenSubmit(files.length > 0 ? files : undefined);
-  }
-
-  function renderPhotoCard(photo: PhotoWithMe, listForViewer: PhotoWithMe[], idxInList: number) {
-    const isEd = isOwner && editingCardId === photo.id;
-    const authorHref = normalizeUrl(photo.photographerLink);
-    const authorLabel = photo.photographer || (authorHref ? photo.photographerLink : '');
-    const dateLabel = formatDate(photo.takenAt || photo.createdAt, true);
-    const ratio =
-      photo.width > 0 && photo.height > 0 ? `${photo.width} / ${photo.height}` : undefined;
-
-    return (
-      <article
-        key={photo.id}
-        className="group relative rounded-[20px] overflow-hidden border transition-all duration-200 hover:border-[var(--accent-border)]"
-        style={{
-          backgroundColor: 'var(--surface)',
-          borderColor: isEd ? 'var(--accent)' : 'var(--border)',
-        }}
-      >
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => openViewer(listForViewer, idxInList)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              openViewer(listForViewer, idxInList);
-            }
-          }}
-          className="relative cursor-pointer overflow-hidden"
-          style={{ backgroundColor: 'var(--surface-2)', aspectRatio: ratio }}
-        >
-          <img
-            src={photo.mediumUrl}
-            alt={photo.caption || photo.photographer || 'Фото со мной'}
-            loading="lazy"
-            decoding="async"
-            className="w-full h-full object-cover block transition-transform duration-500 ease-out group-hover:scale-[1.03]"
-          />
-
-          {/* Subtle bottom gradient for clean readable author/date metadata */}
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/80 via-black/30 to-transparent opacity-85 group-hover:opacity-100 transition-opacity" />
-
-          {/* Top-left Event Pill */}
-          {photo.eventTitle && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (photo.eventId) onSelectEventId(selectedEventId === photo.eventId ? '' : photo.eventId);
-              }}
-              className="absolute top-2.5 left-2.5 z-10 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-[11px] font-medium text-white/95 max-w-[65%] hover:bg-black/75 transition-colors cursor-pointer"
-            >
-              <Calendar className="w-3 h-3 shrink-0 text-sky-300" />
-              <span className="truncate">{photo.eventTitle}</span>
-            </button>
-          )}
-
-          {/* Top-right Quick Actions (Hover / Touch-focus) */}
-          {!isEd && (
-            <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-              <a
-                href={photo.originalUrl}
-                download={`with-me-${photo.id}.jpg`}
-                onClick={(e) => e.stopPropagation()}
-                title="Скачать оригинал"
-                aria-label="Скачать оригинал"
-                className="w-7 h-7 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-white hover:bg-black/90 flex items-center justify-center transition-colors"
-              >
-                <Download className="w-3.5 h-3.5" />
-              </a>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void handleCopyPhotoLink(photo);
-                }}
-                title="Скопировать ссылку"
-                aria-label="Скопировать ссылку"
-                className="w-7 h-7 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-white hover:bg-black/90 flex items-center justify-center cursor-pointer transition-colors"
-              >
-                <Link2 className="w-3.5 h-3.5" />
-              </button>
-              {isOwner && (
-                <>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      startInlineEdit(photo);
-                    }}
-                    title="Редактировать"
-                    aria-label="Редактировать"
-                    className="w-7 h-7 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-white hover:bg-black/90 flex items-center justify-center cursor-pointer transition-colors"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void (async () => {
-                        const ok = await confirm({
-                          title: 'Удалить это фото?',
-                          confirmLabel: 'Удалить',
-                          danger: true,
-                        });
-                        if (ok) await onDeleteOne(photo.id);
-                      })();
-                    }}
-                    title="Удалить"
-                    aria-label="Удалить"
-                    className="w-7 h-7 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-white hover:bg-rose-600 flex items-center justify-center cursor-pointer transition-colors"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-
-          {/* Bottom-left Author + Bottom-right Date overlaid directly on the photo */}
-          <div className="absolute inset-x-3 bottom-2.5 z-10 flex items-end justify-between gap-2 text-[11px]">
-            {authorHref ? (
-              <a
-                href={authorHref}
-                target="_blank"
-                rel="noreferrer"
-                onClick={(e) => e.stopPropagation()}
-                className="inline-flex items-center gap-1 font-medium text-white/95 hover:text-white hover:underline min-w-0 drop-shadow"
-              >
-                <Camera className="w-3 h-3 shrink-0 opacity-80" />
-                <span className="truncate">{authorLabel}</span>
-                <ArrowUpRight className="w-3 h-3 shrink-0 opacity-75" />
-              </a>
-            ) : authorLabel ? (
-              <span className="inline-flex items-center gap-1 font-medium text-white/90 min-w-0 drop-shadow">
-                <Camera className="w-3 h-3 shrink-0 opacity-75" />
-                <span className="truncate">{authorLabel}</span>
-              </span>
-            ) : (
-              <span />
-            )}
-
-            {dateLabel && (
-              <span className="text-[10px] font-mono text-white/70 shrink-0 drop-shadow">
-                {dateLabel}
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Clean optional caption footer OR owner inline edit form */}
-        {(isEd || photo.caption) && (
-          <div className="p-3 border-t" style={{ borderColor: 'var(--border)' }}>
-            {isEd ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void saveInlineEdit(photo);
-                }}
-                className="space-y-1.5"
-              >
-                <input
-                  type="text"
-                  value={cardPhotographer}
-                  placeholder="Фотограф"
-                  onChange={(e) => setCardPhotographer(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-lg border text-xs focus:outline-none"
-                  style={{
-                    backgroundColor: 'var(--surface-2)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--text)',
-                  }}
-                />
-                <input
-                  type="text"
-                  value={cardLink}
-                  placeholder="Ссылка (@ник или https://...)"
-                  onChange={(e) => setCardLink(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-lg border text-xs focus:outline-none"
-                  style={{
-                    backgroundColor: 'var(--surface-2)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--text)',
-                  }}
-                />
-                <select
-                  value={cardEventId}
-                  onChange={(e) => setCardEventId(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-lg border text-xs focus:outline-none"
-                  style={{
-                    backgroundColor: 'var(--surface-2)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--text)',
-                  }}
-                >
-                  <option value="">Без ивента</option>
-                  {events.map((ev) => (
-                    <option key={ev.id} value={ev.id}>
-                      {ev.title}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={cardCaption}
-                  placeholder="Подпись"
-                  onChange={(e) => setCardCaption(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-lg border text-xs focus:outline-none"
-                  style={{
-                    backgroundColor: 'var(--surface-2)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--text)',
-                  }}
-                />
-                <div className="flex items-center gap-1.5 pt-0.5">
-                  <button
-                    type="submit"
-                    disabled={savingCard}
-                    className="flex-1 py-1.5 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50"
-                    style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                  >
-                    {savingCard ? '...' : 'Сохранить'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingCard}
-                    onClick={() => setEditingCardId(null)}
-                    className="px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer"
-                    style={{
-                      backgroundColor: 'var(--surface-2)',
-                      borderColor: 'var(--border)',
-                      color: 'var(--text-2)',
-                    }}
-                  >
-                    Отмена
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <p className="text-xs leading-relaxed line-clamp-2" style={{ color: 'var(--text-2)' }}>
-                {photo.caption}
-              </p>
-            )}
-          </div>
-        )}
-      </article>
-    );
+    if (files.length > 0) onOpenSubmit(files);
   }
 
   return (
     <div
-      className="w-full px-4 md:px-8 py-5 pb-20 md:pb-16 space-y-6 animate-fade-in"
+      className="relative w-full px-3 sm:px-5 md:px-6 py-4 pb-20 md:pb-12 space-y-4 animate-fade-in"
       onDragOver={(e) => {
         if (Array.from(e.dataTransfer.types || []).includes('Files')) {
           e.preventDefault();
-          setDraggingOverUpload(true);
+          setDraggingFiles(true);
         }
       }}
       onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setDraggingOverUpload(false);
+        if (e.currentTarget === e.target) setDraggingFiles(false);
       }}
       onDrop={handleDropzoneDrop}
     >
-      {/* 1. Atmospheric Gallery Hero Banner */}
-      <section
-        className="relative rounded-[24px] border overflow-hidden p-5 md:p-7"
-        style={{
-          backgroundColor: 'var(--surface)',
-          borderColor: draggingOverUpload ? 'var(--accent)' : 'var(--border)',
-        }}
-      >
-        {/* Soft blurred ambient backdrop from latest photo */}
-        {heroBackdrop && (
-          <>
-            <img
-              src={heroBackdrop}
-              alt=""
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 w-full h-full object-cover scale-110 blur-3xl opacity-[0.14]"
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0"
-              style={{
-                background:
-                  'linear-gradient(105deg, var(--surface) 18%, transparent 65%, var(--surface) 100%)',
-              }}
-            />
-          </>
-        )}
-
-        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="flex items-start gap-4 min-w-0">
-            {/* Mini 2x2 photo stack preview on desktop */}
-            {heroMosaic.length > 0 && (
-              <div
-                className="hidden sm:grid grid-cols-2 grid-rows-2 gap-0.5 w-20 h-20 rounded-2xl overflow-hidden border shrink-0 shadow-lg"
-                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border-strong)' }}
-              >
-                {heroMosaic.map((p, i) => (
-                  <img
-                    key={p.id}
-                    src={p.thumbUrl}
-                    alt=""
-                    className={`w-full h-full object-cover block ${
-                      heroMosaic.length === 1
-                        ? 'col-span-2 row-span-2'
-                        : heroMosaic.length === 2
-                          ? 'row-span-2'
-                          : heroMosaic.length === 3 && i === 0
-                            ? 'col-span-2'
-                            : ''
-                    }`}
-                  />
-                ))}
-              </div>
-            )}
-
-            <div className="min-w-0 space-y-2">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-xl sm:text-2xl font-bold tracking-tight" style={{ color: 'var(--text)' }}>
-                  Фото со мной
-                </h1>
-                {isOwner && pendingPhotos.length > 0 && (
-                  <span
-                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold"
-                    style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                  >
-                    <span>На проверке: {pendingPhotos.length}</span>
-                  </span>
-                )}
-              </div>
-
-              <p className="text-xs sm:text-[13px] leading-relaxed max-w-xl" style={{ color: 'var(--text-2)' }}>
-                {isOwner
-                  ? 'Архив кадров от фотографов и друзей с прогулок и фестивалей. Твои загрузки публикуются сразу без проверки.'
-                  : 'Кадры, снятые друзьями и фотографами на ивентах и прогулках. Если у тебя есть фото со мной — присылай, я с радостью добавлю их сюда.'}
-              </p>
-
-              {/* Live stats chips */}
-              <div className="flex items-center flex-wrap gap-1.5 pt-0.5">
-                <span
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px]"
-                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-2)' }}
-                >
-                  <ImageIcon className="w-3 h-3" style={{ color: 'var(--accent)' }} />
-                  <span className="font-mono font-semibold" style={{ color: 'var(--text)' }}>
-                    {photos.length}
-                  </span>
-                  <span style={{ color: 'var(--muted)' }}>
-                    {plural(photos.length, 'кадр', 'кадра', 'кадров')}
-                  </span>
-                </span>
-
-                {photographers.length > 0 && (
-                  <span
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px]"
-                    style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-2)' }}
-                  >
-                    <Users className="w-3 h-3" style={{ color: 'var(--accent)' }} />
-                    <span className="font-mono font-semibold" style={{ color: 'var(--text)' }}>
-                      {photographers.length}
-                    </span>
-                    <span style={{ color: 'var(--muted)' }}>
-                      {plural(photographers.length, 'фотограф', 'фотографа', 'фотографов')}
-                    </span>
-                  </span>
-                )}
-
-                {eventsWithCounts.length > 0 && (
-                  <span
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px]"
-                    style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-2)' }}
-                  >
-                    <Calendar className="w-3 h-3" style={{ color: 'var(--accent)' }} />
-                    <span className="font-mono font-semibold" style={{ color: 'var(--text)' }}>
-                      {eventsWithCounts.length}
-                    </span>
-                    <span style={{ color: 'var(--muted)' }}>
-                      {plural(eventsWithCounts.length, 'ивент', 'ивента', 'ивентов')}
-                    </span>
-                  </span>
-                )}
-              </div>
-            </div>
+      {/* Subtle full-page drop hint when dragging OS files */}
+      {draggingFiles && (
+        <div
+          className="pointer-events-none fixed inset-4 z-40 rounded-3xl border-2 border-dashed flex items-center justify-center backdrop-blur-sm"
+          style={{ backgroundColor: 'rgba(15, 17, 22, 0.72)', borderColor: 'var(--accent)' }}
+        >
+          <div className="flex items-center gap-2.5 px-5 py-3 rounded-full text-sm font-semibold" style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}>
+            <Upload className="w-4 h-4" />
+            <span>Отпусти фото, чтобы загрузить</span>
           </div>
+        </div>
+      )}
 
-          {/* Interactive Upload CTA + Dropzone */}
-          <button
-            type="button"
-            onClick={() => onOpenSubmit()}
-            className="group/up relative rounded-2xl border-2 border-dashed px-5 py-4 flex items-center gap-3.5 text-left cursor-pointer transition-all hover:border-[var(--accent)] shrink-0 lg:max-w-[340px]"
+      {/* 1. Single Slim Top Strip (Search + Optional Event Select + Submit Button) */}
+      <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+        <div
+          className="flex-1 min-w-[180px] flex items-center gap-2 h-9 px-3.5 rounded-full border transition-colors"
+          style={{
+            backgroundColor: 'var(--surface)',
+            borderColor: searchQuery ? 'var(--accent-border)' : 'var(--border)',
+          }}
+        >
+          <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--muted)' }} />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="поиск по автору, ивенту или подписи..."
+            className="w-full bg-transparent text-xs focus:outline-none"
+            style={{ color: 'var(--text)' }}
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Очистить поиск"
+              className="cursor-pointer"
+              style={{ color: 'var(--muted)' }}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        {eventsWithCounts.length > 0 && (
+          <select
+            value={selectedEventId}
+            onChange={(e) => onSelectEventId(e.target.value)}
+            aria-label="Фильтр по ивенту"
+            className="h-9 px-3 rounded-full border text-xs cursor-pointer focus:outline-none max-w-[190px]"
             style={{
-              backgroundColor: draggingOverUpload ? 'var(--accent-soft)' : 'var(--surface-2)',
-              borderColor: draggingOverUpload ? 'var(--accent)' : 'var(--border-strong)',
+              backgroundColor: selectedEventId ? 'var(--accent-soft)' : 'var(--surface)',
+              borderColor: selectedEventId ? 'var(--accent-border)' : 'var(--border)',
+              color: selectedEventId ? 'var(--accent)' : 'var(--text-2)',
             }}
           >
-            <span
-              className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-transform group-hover/up:scale-105"
-              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-            >
-              <Upload className="w-4 h-4" />
-            </span>
-            <span className="min-w-0">
-              <span className="block text-xs font-semibold" style={{ color: 'var(--text)' }}>
-                {draggingOverUpload
-                  ? 'Отпусти файлы для загрузки'
-                  : isOwner
-                    ? 'Добавить фото со мной'
-                    : 'Прислать фото со мной'}
-              </span>
-              <span className="block text-[11px] mt-0.5 leading-snug" style={{ color: 'var(--muted)' }}>
-                {isOwner
-                  ? 'Нажми или перетащи кадры прямо на страницу'
-                  : 'Нажми или перетащи кадры — с указанием автора'}
-              </span>
-            </span>
-          </button>
-        </div>
-      </section>
+            <option value="">Все ивенты ({photos.length})</option>
+            {eventsWithCounts.map(({ event, count }) => (
+              <option key={event.id} value={event.id}>
+                {event.title} ({count})
+              </option>
+            ))}
+          </select>
+        )}
 
-      {/* 2. Owner Moderation Queue */}
+        <button
+          type="button"
+          onClick={() => onOpenSubmit()}
+          className="h-9 px-4 rounded-full inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer transition-opacity hover:opacity-90 shrink-0"
+          style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+        >
+          <Upload className="w-3.5 h-3.5" />
+          <span>{isOwner ? 'Добавить' : 'Прислать'}</span>
+        </button>
+      </div>
+
+      {/* 2. Compact Owner Moderation Queue (only when there are pending guest uploads) */}
       {isOwner && pendingBatches.length > 0 && (
         <section
-          className="relative rounded-[20px] border p-4 md:p-5 space-y-4 overflow-hidden"
+          className="rounded-2xl border p-3.5 space-y-3"
           style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--accent-border)' }}
         >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--text)' }}>
-              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--accent)' }} />
-              <span>Ожидают проверки</span>
-              <span
-                className="px-2 py-0.5 rounded-full text-[11px] font-mono"
-                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-              >
-                {pendingPhotos.length}
-              </span>
-            </div>
+          <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--text)' }}>
+            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--accent)' }} />
+            <span>На проверке</span>
+            <span
+              className="px-2 py-0.5 rounded-full text-[11px] font-mono"
+              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+            >
+              {pendingPhotos.length}
+            </span>
           </div>
 
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             {pendingBatches.map(([batchId, batchPhotos]) => {
               const first = batchPhotos[0];
               const authorHref = normalizeUrl(first.photographerLink);
               return (
                 <div
                   key={batchId}
-                  className="rounded-2xl border p-3.5 space-y-3"
+                  className="rounded-xl border p-3 space-y-2.5"
                   style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-2.5">
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="font-semibold" style={{ color: 'var(--text)' }}>
-                          {first.photographer ? `Снимал: ${first.photographer}` : 'Автор не указан'}
-                        </span>
-                        {authorHref && (
-                          <a
-                            href={authorHref}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-0.5 hover:underline"
-                            style={{ color: 'var(--accent)' }}
-                          >
-                            <span>профиль</span>
-                            <ArrowUpRight className="w-3 h-3" />
-                          </a>
-                        )}
-                        {first.eventTitle && (
-                          <span
-                            className="px-2 py-0.5 rounded-full text-[11px]"
-                            style={{ backgroundColor: 'var(--surface)', color: 'var(--text-secondary)' }}
-                          >
-                            {first.eventTitle}
-                          </span>
-                        )}
-                        <span className="font-mono text-[11px]" style={{ color: 'var(--muted)' }}>
-                          {batchPhotos.length} фото
-                        </span>
-                      </div>
-                      {first.caption && (
-                        <p className="text-xs whitespace-pre-line" style={{ color: 'var(--text-secondary)' }}>
-                          {first.caption}
-                        </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
+                      <span className="font-semibold" style={{ color: 'var(--text)' }}>
+                        {first.photographer ? first.photographer : 'Автор не указан'}
+                      </span>
+                      {authorHref && (
+                        <a
+                          href={authorHref}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-0.5 hover:underline"
+                          style={{ color: 'var(--accent)' }}
+                        >
+                          <span>профиль</span>
+                          <ArrowUpRight className="w-3 h-3" />
+                        </a>
                       )}
+                      {first.eventTitle && (
+                        <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                          · {first.eventTitle}
+                        </span>
+                      )}
+                      <span className="font-mono text-[11px]" style={{ color: 'var(--muted)' }}>
+                        · {batchPhotos.length} фото
+                      </span>
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         onClick={() => void onApproveBatch(batchId)}
-                        className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+                        className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold cursor-pointer"
                         style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
                       >
                         <Check className="w-3.5 h-3.5" />
@@ -959,7 +505,7 @@ export function PhotosWithMeView({
                             if (ok) await onRejectBatch(batchId);
                           })();
                         }}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs cursor-pointer"
                         style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -968,19 +514,16 @@ export function PhotosWithMeView({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 sm:grid-cols-6 md:grid-cols-8 gap-2">
+                  <div className="grid grid-cols-4 sm:grid-cols-8 md:grid-cols-10 gap-1.5">
                     {batchPhotos.map((p, idx) => (
                       <div
                         key={p.id}
-                        className="rounded-xl overflow-hidden border cursor-pointer flex flex-col"
+                        className="rounded-lg overflow-hidden border cursor-pointer flex flex-col"
                         style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
                         onClick={() => openViewer(batchPhotos, idx)}
                       >
                         <img src={p.thumbUrl} alt="" className="aspect-square w-full object-cover block" />
-                        <div
-                          className="flex items-center gap-0.5 p-1 border-t"
-                          style={{ borderColor: 'var(--border)' }}
-                        >
+                        <div className="flex items-center gap-0.5 p-0.5 border-t" style={{ borderColor: 'var(--border)' }}>
                           <button
                             type="button"
                             onClick={(e) => {
@@ -988,7 +531,7 @@ export function PhotosWithMeView({
                               void onApproveOne(p.id);
                             }}
                             title="Принять"
-                            className="flex-1 py-1 rounded-md flex items-center justify-center cursor-pointer"
+                            className="flex-1 py-0.5 rounded flex items-center justify-center cursor-pointer"
                             style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
                           >
                             <Check className="w-3 h-3" />
@@ -997,22 +540,10 @@ export function PhotosWithMeView({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              openViewer(batchPhotos, idx, true);
-                            }}
-                            title="Изменить инфо"
-                            className="flex-1 py-1 rounded-md flex items-center justify-center cursor-pointer"
-                            style={{ backgroundColor: 'var(--surface-2)', color: 'var(--text-secondary)' }}
-                          >
-                            <Pencil className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
                               void onDeleteOne(p.id);
                             }}
                             title="Удалить"
-                            className="flex-1 py-1 rounded-md flex items-center justify-center cursor-pointer"
+                            className="flex-1 py-0.5 rounded flex items-center justify-center cursor-pointer"
                             style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
                           >
                             <X className="w-3 h-3" />
@@ -1028,337 +559,131 @@ export function PhotosWithMeView({
         </section>
       )}
 
-      {/* 3. Filter & Controls Bar */}
-      {photos.length > 0 && (
-        <div className="space-y-3">
-          <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2.5">
-            {/* Search */}
-            <div
-              className="flex-1 flex items-center gap-2 h-10 px-4 rounded-full border transition-colors"
-              style={{
-                backgroundColor: 'var(--surface)',
-                borderColor: searchQuery ? 'var(--accent-border)' : 'var(--border)',
-              }}
-            >
-              <Search className="w-4 h-4 shrink-0" style={{ color: 'var(--muted)' }} />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Поиск по фотографу, событию, дате или подписи..."
-                className="w-full bg-transparent text-xs focus:outline-none"
-                style={{ color: 'var(--text)' }}
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Очистить поиск"
-                  className="cursor-pointer"
-                  style={{ color: 'var(--muted)' }}
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-
-            {/* Sort & Grouping Toggles */}
-            <div className="flex items-center gap-2 shrink-0 flex-wrap">
-              <div
-                className="inline-flex items-center p-1 rounded-full border"
-                style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-              >
-                <button
-                  type="button"
-                  onClick={() => setSortMode('newest')}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium cursor-pointer transition-colors"
-                  style={
-                    sortMode === 'newest'
-                      ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }
-                      : { color: 'var(--muted)' }
-                  }
-                >
-                  <Clock className="w-3 h-3" />
-                  <span>Новые</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSortMode('taken')}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium cursor-pointer transition-colors"
-                  style={
-                    sortMode === 'taken'
-                      ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }
-                      : { color: 'var(--muted)' }
-                  }
-                >
-                  <Calendar className="w-3 h-3" />
-                  <span>По съёмке</span>
-                </button>
-              </div>
-
-              {eventsWithCounts.length > 0 && (
-                <div
-                  className="inline-flex items-center p-1 rounded-full border"
-                  style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setGroupMode('masonry')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium cursor-pointer transition-colors"
-                    style={
-                      groupMode === 'masonry'
-                        ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }
-                        : { color: 'var(--muted)' }
-                    }
-                  >
-                    <LayoutGrid className="w-3 h-3" />
-                    <span>Сетка</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setGroupMode('events')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium cursor-pointer transition-colors"
-                    style={
-                      groupMode === 'events'
-                        ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }
-                        : { color: 'var(--muted)' }
-                    }
-                  >
-                    <Layers className="w-3 h-3" />
-                    <span>По ивентам</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Event & Photographer Filter Chips */}
-          {(eventsWithCounts.length > 0 || photographers.length >= 2) && (
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-              {eventsWithCounts.length > 0 && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => onSelectEventId('')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs border whitespace-nowrap cursor-pointer transition-colors"
-                    style={
-                      selectedEventId === ''
-                        ? {
-                            backgroundColor: 'var(--accent-soft)',
-                            borderColor: 'var(--accent-border)',
-                            color: 'var(--accent)',
-                          }
-                        : {
-                            backgroundColor: 'var(--surface)',
-                            borderColor: 'var(--border)',
-                            color: 'var(--text-2)',
-                          }
-                    }
-                  >
-                    <span>Все события</span>
-                    <span className="text-[10px] font-mono opacity-75">{photos.length}</span>
-                  </button>
-
-                  {eventsWithCounts.map(({ event, count }) => {
-                    const active = selectedEventId === event.id;
-                    return (
-                      <button
-                        key={event.id}
-                        type="button"
-                        onClick={() => onSelectEventId(active ? '' : event.id)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs border whitespace-nowrap cursor-pointer transition-colors"
-                        style={
-                          active
-                            ? {
-                                backgroundColor: 'var(--accent-soft)',
-                                borderColor: 'var(--accent-border)',
-                                color: 'var(--accent)',
-                              }
-                            : {
-                                backgroundColor: 'var(--surface)',
-                                borderColor: 'var(--border)',
-                                color: 'var(--text-2)',
-                              }
-                        }
-                      >
-                        <Calendar className="w-3 h-3 opacity-70" />
-                        <span>{event.title}</span>
-                        <span className="text-[10px] font-mono opacity-75">{count}</span>
-                      </button>
-                    );
-                  })}
-                </>
-              )}
-
-              {eventsWithCounts.length > 0 && photographers.length >= 2 && (
-                <span className="w-px h-5 shrink-0" style={{ backgroundColor: 'var(--border)' }} />
-              )}
-
-              {photographers.length >= 2 &&
-                photographers.slice(0, 12).map((auth) => {
-                  const active = selectedAuthor.toLocaleLowerCase('ru-RU') === auth.name.toLocaleLowerCase('ru-RU');
-                  return (
-                    <button
-                      key={auth.name}
-                      type="button"
-                      onClick={() => setSelectedAuthor(active ? '' : auth.name)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs border whitespace-nowrap cursor-pointer transition-colors"
-                      style={
-                        active
-                          ? {
-                              backgroundColor: 'var(--accent-soft)',
-                              borderColor: 'var(--accent-border)',
-                              color: 'var(--accent)',
-                            }
-                          : {
-                              backgroundColor: 'var(--surface)',
-                              borderColor: 'var(--border)',
-                              color: 'var(--text-2)',
-                            }
-                      }
-                    >
-                      <Camera className="w-3 h-3 opacity-70" />
-                      <span>{auth.name}</span>
-                      <span className="text-[10px] font-mono opacity-75">{auth.count}</span>
-                    </button>
-                  );
-                })}
-
-              {hasActiveFilters && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    onSelectEventId('');
-                    setSelectedAuthor('');
-                  }}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs whitespace-nowrap cursor-pointer hover:underline"
-                  style={{ color: 'var(--muted)' }}
-                >
-                  <X className="w-3 h-3" />
-                  <span>Сбросить</span>
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* 4. Gallery Grid / Grouped By Events / Empty State */}
+      {/* 3. Pure Photo Masonry Grid (just photos, no permanent overlays or footers) */}
       <div ref={gridWrapRef} className="w-full">
         {loading ? (
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3.5">
-            {Array.from({ length: 8 }).map((_, i) => (
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
+            {Array.from({ length: 12 }).map((_, i) => (
               <div
                 key={i}
-                className="rounded-[20px] border animate-pulse"
+                className="rounded-xl animate-pulse"
                 style={{
-                  height: i % 3 === 0 ? '260px' : i % 3 === 1 ? '340px' : '290px',
+                  height: i % 3 === 0 ? '240px' : i % 3 === 1 ? '320px' : '280px',
                   backgroundColor: 'var(--surface)',
-                  borderColor: 'var(--border)',
                 }}
               />
             ))}
           </div>
         ) : filteredPhotos.length === 0 ? (
           <div
-            className="rounded-[24px] border py-16 px-6 flex flex-col items-center text-center gap-3.5"
+            className="rounded-2xl border py-16 px-6 flex flex-col items-center text-center gap-2.5"
             style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
           >
-            <span
-              className="w-12 h-12 rounded-2xl flex items-center justify-center"
-              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-            >
-              <Sparkles className="w-5 h-5" />
-            </span>
-            <div className="space-y-1">
-              <div className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
-                {hasActiveFilters ? 'По этим фильтрам ничего не нашлось' : 'Пока здесь нет фотографий'}
-              </div>
-              <p className="text-xs max-w-md leading-relaxed" style={{ color: 'var(--muted)' }}>
-                {hasActiveFilters
-                  ? 'Попробуй очистить поиск или выбрать другое событие и фотографа.'
-                  : isOwner
-                    ? 'Перетащи сюда кадры с собой или нажми кнопку ниже — они сразу появятся в галерее.'
-                    : 'Если ты снимал меня на прогулке или ивенте — закинь кадры сюда, я обязательно укажу тебя как автора.'}
-              </p>
+            <ImageOff className="w-5 h-5" style={{ color: 'var(--muted)' }} />
+            <div className="text-xs font-medium" style={{ color: 'var(--text-2)' }}>
+              {searchQuery || selectedEventId ? 'Ничего не найдено' : 'Фотографий пока нет'}
             </div>
-            {hasActiveFilters ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  onSelectEventId('');
-                  setSelectedAuthor('');
-                }}
-                className="px-4 py-2 rounded-full border text-xs font-medium cursor-pointer"
-                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
-              >
-                Сбросить фильтры
-              </button>
-            ) : (
+            {!(searchQuery || selectedEventId) && (
               <button
                 type="button"
                 onClick={() => onOpenSubmit()}
-                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-semibold cursor-pointer"
+                className="mt-1 inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-medium cursor-pointer"
                 style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
               >
                 <Upload className="w-3.5 h-3.5" />
-                <span>{isOwner ? 'Добавить первые фото' : 'Прислать первое фото'}</span>
+                <span>{isOwner ? 'Добавить фото' : 'Прислать фото'}</span>
               </button>
             )}
           </div>
-        ) : groupMode === 'events' ? (
-          <div className="space-y-8">
-            {groupedByEvent.map((group) => {
-              const cols = distributeMasonry(group.items, colCount);
-              return (
-                <section key={group.key} className="space-y-3.5">
-                  <div className="flex items-baseline justify-between gap-3 border-b pb-2.5" style={{ borderColor: 'var(--border)' }}>
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Calendar className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
-                      <h2 className="text-sm sm:text-base font-semibold truncate" style={{ color: 'var(--text)' }}>
-                        {group.title}
-                      </h2>
-                      {group.dateLabel && (
-                        <span className="text-xs hidden sm:inline shrink-0" style={{ color: 'var(--muted)' }}>
-                          · {group.dateLabel}
-                        </span>
-                      )}
-                    </div>
-                    <span className="text-xs font-mono shrink-0" style={{ color: 'var(--muted)' }}>
-                      {group.items.length} {plural(group.items.length, 'кадр', 'кадра', 'кадров')}
-                    </span>
-                  </div>
-                  <div
-                    className="grid gap-3.5 items-start"
-                    style={{ gridTemplateColumns: `repeat(${colCount}, minmax(0, 1fr))` }}
-                  >
-                    {cols.map((col, colIdx) => (
-                      <div key={colIdx} className="space-y-3.5 min-w-0">
-                        {col.map(({ photo, index }) => renderPhotoCard(photo, group.items, index))}
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              );
-            })}
-          </div>
         ) : (
           <div
-            className="grid gap-3.5 items-start"
+            className="grid gap-2 items-start"
             style={{ gridTemplateColumns: `repeat(${colCount}, minmax(0, 1fr))` }}
           >
             {masonryColumns.map((col, colIdx) => (
-              <div key={colIdx} className="space-y-3.5 min-w-0">
-                {col.map(({ photo, index }) => renderPhotoCard(photo, filteredPhotos, index))}
+              <div key={colIdx} className="space-y-2 min-w-0">
+                {col.map(({ photo, index }) => {
+                  const ratio =
+                    photo.width > 0 && photo.height > 0 ? `${photo.width} / ${photo.height}` : undefined;
+                  const metaLine = [photo.photographer, photo.eventTitle].filter(Boolean).join(' · ');
+
+                  return (
+                    <div
+                      key={photo.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => openViewer(filteredPhotos, index)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          openViewer(filteredPhotos, index);
+                        }
+                      }}
+                      className="group relative rounded-xl overflow-hidden cursor-pointer"
+                      style={{ backgroundColor: 'var(--surface-2)', aspectRatio: ratio }}
+                    >
+                      <img
+                        src={photo.mediumUrl}
+                        alt={photo.caption || photo.photographer || 'Фото со мной'}
+                        loading="lazy"
+                        decoding="async"
+                        className="w-full h-full object-cover block transition-transform duration-300 ease-out group-hover:scale-[1.02]"
+                      />
+
+                      {/* Hover-only subtle caption + owner quick controls */}
+                      {metaLine && (
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 pt-10 pb-2 px-2.5 bg-gradient-to-t from-black/75 via-black/30 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-150">
+                          <div className="text-[11px] font-medium text-white/95 truncate drop-shadow">
+                            {metaLine}
+                          </div>
+                        </div>
+                      )}
+
+                      {isOwner && (
+                        <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openViewer(filteredPhotos, index, true);
+                            }}
+                            title="Редактировать"
+                            aria-label="Редактировать"
+                            className="w-7 h-7 rounded-full bg-black/65 text-white hover:bg-black flex items-center justify-center cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void (async () => {
+                                const ok = await confirm({
+                                  title: 'Удалить это фото?',
+                                  confirmLabel: 'Удалить',
+                                  danger: true,
+                                });
+                                if (ok) await onDeleteOne(photo.id);
+                              })();
+                            }}
+                            title="Удалить"
+                            aria-label="Удалить"
+                            className="w-7 h-7 rounded-full bg-black/65 text-white hover:bg-rose-600 flex items-center justify-center cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             ))}
           </div>
         )}
       </div>
 
-      {/* 5. Lightbox Viewer (with mobile touch swipe + keyboard + owner edit) */}
+      {/* 4. Lightbox Viewer */}
       {currentViewerPhoto && (
         <div
           className="fixed inset-0 z-50 bg-[#0c0d10]/98 backdrop-blur-md flex flex-col overflow-hidden"
@@ -1412,11 +737,8 @@ export function PhotosWithMeView({
                 if (startX === null || editingInViewer) return;
                 const endX = e.changedTouches[0]?.clientX ?? startX;
                 const delta = endX - startX;
-                if (delta > 50 && viewerIdx > 0) {
-                  setViewerIdx((i) => i - 1);
-                } else if (delta < -50 && viewerIdx < viewerList.length - 1) {
-                  setViewerIdx((i) => i + 1);
-                }
+                if (delta > 50 && viewerIdx > 0) setViewerIdx((i) => i - 1);
+                else if (delta < -50 && viewerIdx < viewerList.length - 1) setViewerIdx((i) => i + 1);
               }}
             >
               {viewerIdx > 0 && (
