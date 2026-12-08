@@ -132,7 +132,10 @@ export type BentoTileType =
   | 'events'
   | 'albums'
   | 'random'
-  | 'with-me';
+  | 'with-me'
+  | 'people'
+  | 'status'
+  | 'map';
 
 export type BentoCustomBlockType = 'heading' | 'text' | 'image' | 'button' | 'badges' | 'kv' | 'divider';
 
@@ -186,6 +189,14 @@ export interface BentoEventItem {
   dateLabel: string;
 }
 
+export type BentoImagePosition = 'top' | 'center' | 'bottom';
+export type BentoStatusColor = 'green' | 'amber' | 'blue' | 'rose' | 'gray';
+
+export interface BentoPhotoFocus {
+  x: number; // 0..100
+  y: number; // 0..100
+}
+
 export interface BentoTile {
   id: string;
   type: BentoTileType;
@@ -196,12 +207,20 @@ export interface BentoTile {
   w: number;
   h: number;
   tone: BentoTone;
+  imagePosition?: BentoImagePosition;
+  photoPositions?: Record<string, BentoPhotoFocus>;
+  gearLayout?: 'grid' | 'list';
+  statusText?: string;
+  statusLocation?: string;
+  statusColor?: BentoStatusColor;
+  subjectIds?: string[];
   displayName?: string;
   tagline?: string;
   bio?: string;
   avatarDataUrl?: string | null;
   contactsTitle?: string;
   showContacts?: boolean;
+  showStats?: boolean;
   text?: string;
   buttonLabel?: string;
   buttonUrl?: string;

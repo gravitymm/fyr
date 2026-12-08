@@ -461,6 +461,7 @@ export default function App() {
   const [hidePrivate, setHidePrivate] = useState(false);
 
   const [about, setAbout] = useState<AboutProfile>(FALLBACK_ABOUT);
+  const [aboutLoaded, setAboutLoaded] = useState(false);
   const [counts, setCounts] = useState<GalleryCounts>({ all: 0, favorites: 0, albums: 0, map: 0 });
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [albums, setAlbums] = useState<Album[]>([]);
@@ -754,6 +755,7 @@ export default function App() {
       const [authData, aboutData] = await Promise.all([api.getAuthStatus(), api.getAbout()]);
       setAuth(authData);
       setAbout(aboutData);
+      setAboutLoaded(true);
     } catch {
       pushToast('Не удалось подключиться к серверу', 'error');
     } finally {
@@ -1784,13 +1786,15 @@ export default function App() {
   }
 
   async function handleSaveBentoTiles(bentoTiles: BentoTile[]) {
+    if (!aboutLoaded) return;
     const profileTile = bentoTiles.find((t) => t.type === 'profile');
     const gearTile = bentoTiles.find((t) => t.type === 'gear');
     const nextProfile: AboutProfile = {
       ...about,
       ...(profileTile?.displayName?.trim() ? { displayName: profileTile.displayName.trim() } : {}),
+      ...(profileTile?.tagline !== undefined ? { tagline: profileTile.tagline } : {}),
       ...(profileTile?.bio !== undefined ? { bio: profileTile.bio } : {}),
-      ...(gearTile?.items
+      ...(gearTile?.items && gearTile.items.length > 0
         ? {
             gear: gearTile.items.map((it) => ({
               id: it.id,
