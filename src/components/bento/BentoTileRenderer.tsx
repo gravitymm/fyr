@@ -994,7 +994,7 @@ export function BentoTileRenderer({
     );
   }
 
-  // 7. NEW: MINI-MAP TILE (Real Leaflet 2GIS map with photo pins)
+  // 7. NEW: MINI-MAP TILE (Real interactive Leaflet 2GIS map with photo pins)
   if (tile.type === 'map') {
     return (
       <BentoMiniMap
@@ -1005,6 +1005,7 @@ export function BentoTileRenderer({
         interactive={interactive}
         isNarrowW={isNarrowW}
         onOpenMap={() => onNavigatePath('/map')}
+        onOpenPhotoById={onOpenPhotoById}
       />
     );
   }
