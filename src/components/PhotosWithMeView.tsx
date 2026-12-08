@@ -75,33 +75,111 @@ function toInputYmd(iso: string | null): string {
   return m ? m[1] : '';
 }
 
-function getColumnCount(width: number): number {
-  if (width >= 1560) return 5;
-  if (width >= 1140) return 4;
-  if (width >= 760) return 3;
-  if (width >= 420) return 2;
-  return 1;
+interface LayoutRow {
+  height: number;
+  items: Array<{ photo: PhotoWithMe; index: number; width: number; height: number }>;
 }
 
-function distributeMasonry(
-  list: PhotoWithMe[],
-  colCount: number
-): Array<Array<{ photo: PhotoWithMe; index: number }>> {
-  const cols: Array<Array<{ photo: PhotoWithMe; index: number }>> = Array.from({ length: colCount }, () => []);
-  const heights = new Array<number>(colCount).fill(0);
+const GAP = 6;
+
+function getPhotoAspect(photo: PhotoWithMe): number {
+  if (photo.width > 0 && photo.height > 0) {
+    return Math.min(2.6, Math.max(0.48, photo.width / photo.height));
+  }
+  return 4 / 3;
+}
+
+function buildJustifiedRows(list: PhotoWithMe[], containerWidth: number): LayoutRow[] {
+  if (list.length === 0) return [];
+  const safeWidth = Math.max(240, Math.floor(containerWidth));
+  const isMobile = safeWidth < 520;
+  const targetHeight = isMobile ? 168 : safeWidth < 960 ? 220 : 260;
+  const minComfortHeight = isMobile ? 112 : 150;
+  const maxItemsPerRow = isMobile ? 3 : safeWidth < 960 ? 4 : 6;
+
+  const rows: LayoutRow[] = [];
+  let current: Array<{ photo: PhotoWithMe; index: number; aspect: number }> = [];
+  let aspectSum = 0;
+
+  function flushRow(
+    entries: Array<{ photo: PhotoWithMe; index: number; aspect: number }>,
+    sumAspect: number,
+    justify: boolean
+  ) {
+    const totalGap = GAP * (entries.length - 1);
+    const available = Math.max(1, safeWidth - totalGap);
+    const exactHeight = available / sumAspect;
+
+    if (justify) {
+      const height = Math.round(Math.min(targetHeight * 1.4, exactHeight));
+      const rawWidths = entries.map((e) => e.aspect * (available / sumAspect));
+      const floored = rawWidths.map((w) => Math.max(1, Math.floor(w)));
+      let rem = available - floored.reduce((acc, w) => acc + w, 0);
+      for (let i = 0; i < floored.length && rem > 0; i += 1) {
+        floored[i] += 1;
+        rem -= 1;
+      }
+      rows.push({
+        height,
+        items: entries.map((entry, idx) => ({
+          photo: entry.photo,
+          index: entry.index,
+          width: floored[idx],
+          height,
+        })),
+      });
+    } else {
+      const height = Math.round(Math.min(targetHeight, exactHeight));
+      const widths = entries.map((e) => Math.max(1, Math.floor(e.aspect * height)));
+      const used = widths.reduce((acc, w) => acc + w, 0);
+      if (used > available && widths.length > 0) {
+        widths[widths.length - 1] = Math.max(1, widths[widths.length - 1] - (used - available));
+      }
+      rows.push({
+        height,
+        items: entries.map((entry, idx) => ({
+          photo: entry.photo,
+          index: entry.index,
+          width: widths[idx],
+          height,
+        })),
+      });
+    }
+  }
 
   list.forEach((photo, index) => {
-    let target = 0;
-    for (let c = 1; c < colCount; c += 1) {
-      if (heights[c] < heights[target]) target = c;
+    const aspect = getPhotoAspect(photo);
+
+    if (current.length > 0) {
+      const nextCount = current.length + 1;
+      const nextGap = GAP * (nextCount - 1);
+      const nextHeight = (safeWidth - nextGap) / (aspectSum + aspect);
+      const curFill = (aspectSum * targetHeight + GAP * (current.length - 1)) / safeWidth;
+
+      if (current.length >= maxItemsPerRow || (nextHeight < minComfortHeight && curFill >= 0.58)) {
+        flushRow(current, aspectSum, true);
+        current = [];
+        aspectSum = 0;
+      }
     }
-    const aspect =
-      photo.width > 0 && photo.height > 0 ? Math.min(2.2, Math.max(0.55, photo.width / photo.height)) : 4 / 3;
-    cols[target].push({ photo, index });
-    heights[target] += 1 / aspect;
+
+    current.push({ photo, index, aspect });
+    aspectSum += aspect;
+
+    const totalGap = GAP * (current.length - 1);
+    if (aspectSum * targetHeight + totalGap >= safeWidth) {
+      flushRow(current, aspectSum, true);
+      current = [];
+      aspectSum = 0;
+    }
   });
 
-  return cols;
+  if (current.length > 0) {
+    const fill = (aspectSum * targetHeight + GAP * (current.length - 1)) / safeWidth;
+    flushRow(current, aspectSum, fill >= 0.72);
+  }
+
+  return rows;
 }
 
 export function PhotosWithMeView({
@@ -261,10 +339,9 @@ export function PhotosWithMeView({
     return list;
   }, [photos, selectedEventId, searchQuery]);
 
-  const colCount = useMemo(() => getColumnCount(containerWidth), [containerWidth]);
-  const masonryColumns = useMemo(
-    () => distributeMasonry(filteredPhotos, colCount),
-    [filteredPhotos, colCount]
+  const justifiedRows = useMemo(
+    () => buildJustifiedRows(filteredPhotos, containerWidth),
+    [filteredPhotos, containerWidth]
   );
 
   const pendingBatches = useMemo(() => {
@@ -596,15 +673,14 @@ export function PhotosWithMeView({
             )}
           </div>
         ) : (
-          <div
-            className="grid gap-2 items-start"
-            style={{ gridTemplateColumns: `repeat(${colCount}, minmax(0, 1fr))` }}
-          >
-            {masonryColumns.map((col, colIdx) => (
-              <div key={colIdx} className="space-y-2 min-w-0">
-                {col.map(({ photo, index }) => {
-                  const ratio =
-                    photo.width > 0 && photo.height > 0 ? `${photo.width} / ${photo.height}` : undefined;
+          <div className="flex flex-col" style={{ gap: `${GAP}px` }}>
+            {justifiedRows.map((row, rowIdx) => (
+              <div
+                key={`row-${rowIdx}-${row.items[0]?.photo.id || rowIdx}`}
+                className="flex items-start"
+                style={{ gap: `${GAP}px` }}
+              >
+                {row.items.map(({ photo, index, width, height }) => {
                   const metaLine = [photo.photographer, photo.eventTitle].filter(Boolean).join(' · ');
 
                   return (
@@ -619,8 +695,12 @@ export function PhotosWithMeView({
                           openViewer(filteredPhotos, index);
                         }
                       }}
-                      className="group relative rounded-xl overflow-hidden cursor-pointer"
-                      style={{ backgroundColor: 'var(--surface-2)', aspectRatio: ratio }}
+                      className="group relative rounded-xl overflow-hidden cursor-pointer shrink-0"
+                      style={{
+                        width: `${width}px`,
+                        height: `${height}px`,
+                        backgroundColor: 'var(--surface-2)',
+                      }}
                     >
                       <img
                         src={photo.mediumUrl}
@@ -630,7 +710,6 @@ export function PhotosWithMeView({
                         className="w-full h-full object-cover block transition-transform duration-300 ease-out group-hover:scale-[1.02]"
                       />
 
-                      {/* Hover-only subtle caption + owner quick controls */}
                       {metaLine && (
                         <div className="pointer-events-none absolute inset-x-0 bottom-0 pt-10 pb-2 px-2.5 bg-gradient-to-t from-black/75 via-black/30 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-150">
                           <div className="text-[11px] font-medium text-white/95 truncate drop-shadow">
