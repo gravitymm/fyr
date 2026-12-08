@@ -1,19 +1,22 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import {
   ArrowUpRight,
   Calendar,
   Camera,
+  Crosshair,
   FolderOpen,
   ImagePlus,
   Images,
-  List,
+  LayoutGrid,
   Loader2,
   Map as MapIcon,
   MapPin,
+  Minus,
   PawPrint,
   Pencil,
   Plus,
+  Search,
   Sparkles,
   Trash2,
   Upload,
@@ -66,6 +69,15 @@ const ROLE_OPTIONS: Array<{ value: EventRole; label: string }> = [
   { value: 'guest', label: 'Гость' },
 ];
 
+const FMT_FULL = new Intl.DateTimeFormat('ru-RU', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+});
+const FMT_MONTH_YEAR = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric' });
+const FMT_SHORT = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' });
+const FMT_MONTH_SHORT = new Intl.DateTimeFormat('ru-RU', { month: 'short' });
+
 function getRoleMeta(role: EventRole): { label: string; icon: typeof PawPrint } | null {
   if (role === 'suit') return { label: 'В сьюте', icon: PawPrint };
   if (role === 'camera') return { label: 'С камерой', icon: Camera };
@@ -89,27 +101,29 @@ function parseYmdLocal(ymd: string): Date | null {
   return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0);
 }
 
+function getDateBadgeParts(ev: EventItem): { day: string; month: string; year: string } | null {
+  const start = parseYmdLocal(ev.startDate);
+  if (!start) return null;
+  const end = ev.endDate && ev.endDate !== ev.startDate ? parseYmdLocal(ev.endDate) : null;
+  const sameMonth = end && start.getMonth() === end.getMonth() && start.getFullYear() === end.getFullYear();
+  return {
+    day: sameMonth ? `${start.getDate()}–${end!.getDate()}` : String(start.getDate()),
+    month: FMT_MONTH_SHORT.format(start).replace(/\.$/, '').toUpperCase(),
+    year: String(start.getFullYear()),
+  };
+}
+
 function formatDateRange(ev: EventItem): string {
   const start = parseYmdLocal(ev.startDate);
   if (!start) return ev.startDate;
   const end = ev.endDate && ev.endDate !== ev.startDate ? parseYmdLocal(ev.endDate) : null;
 
-  if (!end) {
-    return new Intl.DateTimeFormat('ru-RU', {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-    }).format(start);
-  }
+  if (!end) return FMT_FULL.format(start);
 
   if (start.getFullYear() === end.getFullYear() && start.getMonth() === end.getMonth()) {
-    const monthYear = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric' }).format(end);
-    return `${start.getDate()}–${end.getDate()} ${monthYear}`;
+    return `${start.getDate()}–${end.getDate()} ${FMT_MONTH_YEAR.format(end)}`;
   }
-
-  const fmt = (d: Date) =>
-    new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' }).format(d);
-  return `${fmt(start)} — ${fmt(end)}`;
+  return `${FMT_SHORT.format(start)} — ${FMT_SHORT.format(end)}`;
 }
 
 function isEventPastLocal(ev: EventItem): boolean {
@@ -176,6 +190,7 @@ function EventsMapPanel({
   const mapRef = useRef<L.Map | null>(null);
   const tileGroupRef = useRef<L.LayerGroup | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
+  const hasFittedRef = useRef(false);
 
   const mappedEvents = useMemo(
     () => events.filter((e) => typeof e.lat === 'number' && typeof e.lng === 'number'),
@@ -188,12 +203,28 @@ function EventsMapPanel({
     [mappedEvents, selectedId]
   );
 
+  const fitAll = useCallback(
+    (animate = false) => {
+      const map = mapRef.current;
+      if (!map || mappedEvents.length === 0) return;
+      if (mappedEvents.length === 1) {
+        map.setView([mappedEvents[0].lat!, mappedEvents[0].lng!], 11, { animate });
+      } else {
+        const bounds = L.latLngBounds(mappedEvents.map((e) => [e.lat!, e.lng!] as [number, number]));
+        if (bounds.isValid()) {
+          map.fitBounds(bounds.pad(0.22), { maxZoom: 12, animate });
+        }
+      }
+    },
+    [mappedEvents]
+  );
+
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
     const map = L.map(containerRef.current, {
       center: [56.5, 38.5],
       zoom: 4,
-      zoomControl: true,
+      zoomControl: false,
       attributionControl: false,
     });
     const tileGroup = L.layerGroup().addTo(map);
@@ -207,6 +238,7 @@ function EventsMapPanel({
       mapRef.current = null;
       tileGroupRef.current = null;
       markersLayerRef.current = null;
+      hasFittedRef.current = false;
     };
   }, []);
 
@@ -220,6 +252,14 @@ function EventsMapPanel({
     }).addTo(group);
   }, [theme]);
 
+  // Fit bounds once when mapped events load
+  useEffect(() => {
+    if (mappedEvents.length === 0 || hasFittedRef.current) return;
+    hasFittedRef.current = true;
+    fitAll(false);
+  }, [mappedEvents, fitAll]);
+
+  // Render event pins (never jumps the map when clicking a pin)
   useEffect(() => {
     const map = mapRef.current;
     const layer = markersLayerRef.current;
@@ -228,55 +268,52 @@ function EventsMapPanel({
     layer.clearLayers();
     if (mappedEvents.length === 0) return;
 
-    const bounds = L.latLngBounds([]);
-
     for (const ev of mappedEvents) {
       if (ev.lat === null || ev.lng === null) continue;
       const isSelected = selectedEvent?.id === ev.id;
       const thumb = ev.coverUrl || ev.previewUrls[0] || null;
-      const size = isSelected ? 46 : 38;
-      const border = isSelected ? '#ffffff' : ev.isPast ? 'rgba(255,255,255,0.65)' : '#5e8eff';
+      const size = isSelected ? 48 : 38;
+      const border = isSelected ? '#ffffff' : isEventPastLocal(ev) ? 'rgba(255,255,255,0.65)' : '#5e8eff';
 
       const icon = L.divIcon({
         className: 'fyr-event-pin',
         iconSize: [size, size],
         iconAnchor: [size / 2, size / 2],
         html: thumb
-          ? `<div style="width:${size}px;height:${size}px;border-radius:14px;overflow:hidden;border:2px solid ${border};box-shadow:0 2px 8px rgba(0,0,0,0.36);background:#14161b;transform:${isSelected ? 'scale(1.08)' : 'scale(1)'};transition:transform 150ms ease;"><img src="${thumb}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;" /></div>`
-          : `<div style="width:${size}px;height:${size}px;border-radius:14px;display:flex;align-items:center;justify-content:center;border:2px solid ${border};box-shadow:0 2px 8px rgba(0,0,0,0.36);background:${ev.isPast ? '#1b1e25' : '#3868e8'};color:#ffffff;font-weight:700;font-size:13px;font-family:Inter,sans-serif;transform:${isSelected ? 'scale(1.08)' : 'scale(1)'};transition:transform 150ms ease;">${(ev.title || '?').slice(0, 1).toUpperCase()}</div>`,
+          ? `<div style="width:${size}px;height:${size}px;border-radius:14px;overflow:hidden;border:2px solid ${border};box-shadow:0 4px 12px rgba(0,0,0,0.45);background:#14161b;transform:${isSelected ? 'scale(1.08)' : 'scale(1)'};transition:transform 150ms ease;"><img src="${thumb}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;" /></div>`
+          : `<div style="width:${size}px;height:${size}px;border-radius:14px;display:flex;align-items:center;justify-content:center;border:2px solid ${border};box-shadow:0 4px 12px rgba(0,0,0,0.45);background:${isEventPastLocal(ev) ? '#1b1e25' : '#3868e8'};color:#ffffff;font-weight:700;font-size:13px;font-family:Inter,sans-serif;transform:${isSelected ? 'scale(1.08)' : 'scale(1)'};transition:transform 150ms ease;">${(ev.title || '?').slice(0, 1).toUpperCase()}</div>`,
       });
 
       const marker = L.marker([ev.lat, ev.lng], {
         icon,
-        zIndexOffset: isSelected ? 500 : ev.isPast ? 100 : 250,
+        zIndexOffset: isSelected ? 500 : isEventPastLocal(ev) ? 100 : 250,
       });
-      marker.on('click', () => setSelectedId(ev.id));
+      marker.on('click', () => {
+        setSelectedId(ev.id);
+        map.panTo([ev.lat!, ev.lng!], { animate: true });
+      });
       marker.addTo(layer);
-      bounds.extend([ev.lat, ev.lng]);
-    }
-
-    if (bounds.isValid()) {
-      if (mappedEvents.length === 1) {
-        map.setView([mappedEvents[0].lat!, mappedEvents[0].lng!], 11, { animate: false });
-      } else {
-        map.fitBounds(bounds.pad(0.22), { maxZoom: 12, animate: false });
-      }
     }
   }, [mappedEvents, selectedEvent?.id]);
 
   if (mappedEvents.length === 0) {
     return (
       <div
-        className="rounded-2xl border border-dashed py-16 px-6 flex flex-col items-center text-center gap-2.5"
+        className="rounded-[24px] border border-dashed py-16 px-6 flex flex-col items-center text-center gap-3"
         style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
       >
-        <MapIcon className="w-6 h-6" style={{ color: 'var(--muted)' }} />
-        <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
+        <span
+          className="w-12 h-12 rounded-2xl flex items-center justify-center"
+          style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+        >
+          <MapIcon className="w-5 h-5" />
+        </span>
+        <div className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
           На карте пока нет отмеченных ивентов
         </div>
-        <p className="text-xs max-w-md" style={{ color: 'var(--muted)' }}>
+        <p className="text-xs max-w-md leading-relaxed" style={{ color: 'var(--muted)' }}>
           {isOwner
-            ? 'Открой редактирование любого ивента и нажми «Найти на карте» рядом с городом, чтобы он появился здесь.'
+            ? 'Открой редактирование любого ивента и нажми «На карту» рядом с городом, чтобы он появился здесь.'
             : 'Координаты городов появятся, как только владелец добавит их к ивентам.'}
         </p>
       </div>
@@ -289,14 +326,45 @@ function EventsMapPanel({
   return (
     <div className="space-y-3">
       <div
-        className="fyr-dark-map relative w-full h-[440px] md:h-[520px] rounded-[22px] overflow-hidden border"
+        className="fyr-dark-map relative isolate w-full h-[460px] md:h-[540px] rounded-[24px] overflow-hidden border"
         style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
       >
         <div ref={containerRef} className="w-full h-full z-0" />
 
+        {/* Map Zoom & Fit controls */}
+        <div className="absolute top-3 right-3 z-[450] flex flex-col gap-1.5">
+          <button
+            type="button"
+            onClick={() => mapRef.current?.zoomIn()}
+            title="Приблизить"
+            aria-label="Приблизить"
+            className="w-8 h-8 rounded-xl bg-black/65 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer hover:bg-black/85 transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => mapRef.current?.zoomOut()}
+            title="Отдалить"
+            aria-label="Отдалить"
+            className="w-8 h-8 rounded-xl bg-black/65 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer hover:bg-black/85 transition-colors"
+          >
+            <Minus className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => fitAll(true)}
+            title="Показать все ивенты"
+            aria-label="Показать все ивенты"
+            className="w-8 h-8 rounded-xl bg-black/65 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer hover:bg-black/85 transition-colors"
+          >
+            <Crosshair className="w-4 h-4" />
+          </button>
+        </div>
+
         {selectedEvent && (
           <div
-            className="absolute left-3 right-3 sm:right-auto sm:w-[360px] bottom-3 z-[450] rounded-2xl border p-4 shadow-2xl space-y-3 backdrop-blur-md"
+            className="absolute left-3 right-3 sm:right-auto sm:w-[370px] bottom-3 z-[450] rounded-2xl border p-4 shadow-2xl space-y-3 backdrop-blur-xl"
             style={{
               backgroundColor: 'var(--surface)',
               borderColor: 'var(--border-strong)',
@@ -337,7 +405,7 @@ function EventsMapPanel({
                 <div className="text-sm font-semibold leading-snug truncate" style={{ color: 'var(--text)' }}>
                   {selectedEvent.title}
                 </div>
-                <div className="text-[11px] flex flex-wrap items-center gap-x-2.5 gap-y-0.5" style={{ color: 'var(--muted)' }}>
+                <div className="text-[11px] flex flex-wrap items-center gap-x-2 gap-y-0.5" style={{ color: 'var(--muted)' }}>
                   <span>{formatDateRange(selectedEvent)}</span>
                   {selectedEvent.location && <span>· {selectedEvent.location}</span>}
                 </div>
@@ -389,7 +457,7 @@ function EventsMapPanel({
         )}
       </div>
 
-      {/* Quick city/event pills below map */}
+      {/* Quick event pills below map */}
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
         {mappedEvents.map((ev) => {
           const active = selectedEvent?.id === ev.id;
@@ -400,7 +468,7 @@ function EventsMapPanel({
               onClick={() => {
                 setSelectedId(ev.id);
                 if (ev.lat !== null && ev.lng !== null) {
-                  mapRef.current?.flyTo([ev.lat, ev.lng], 11, { duration: 0.6 });
+                  mapRef.current?.flyTo([ev.lat, ev.lng], 11, { duration: 0.55 });
                 }
               }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs whitespace-nowrap cursor-pointer transition-colors shrink-0"
@@ -447,6 +515,7 @@ export function EventsView({
 
   const [filterTab, setFilterTab] = useState<FilterTab>('all');
   const [selectedYear, setSelectedYear] = useState<string>('');
+  const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
 
   // Create/Edit Modal state
@@ -500,15 +569,31 @@ export function EventsView({
     };
   }, [coverPreviewUrl]);
 
-  const upcoming = useMemo(
+  const matchesSearch = useCallback(
+    (ev: EventItem) => {
+      const q = searchQuery.trim().toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');
+      if (!q) return true;
+      const hay = [ev.title, ev.location, ev.statusNote, ev.albumName || '', ev.startDate]
+        .join(' ')
+        .toLocaleLowerCase('ru-RU')
+        .replace(/ё/g, 'е');
+      return q.split(/\s+/).every((tok) => hay.includes(tok));
+    },
+    [searchQuery]
+  );
+
+  const upcomingAll = useMemo(
     () => events.filter((e) => !isEventPastLocal(e)).sort((a, b) => a.startDate.localeCompare(b.startDate)),
     [events]
   );
 
-  const past = useMemo(
+  const pastAll = useMemo(
     () => events.filter((e) => isEventPastLocal(e)).sort((a, b) => b.startDate.localeCompare(a.startDate)),
     [events]
   );
+
+  const upcoming = useMemo(() => upcomingAll.filter(matchesSearch), [upcomingAll, matchesSearch]);
+  const past = useMemo(() => pastAll.filter(matchesSearch), [pastAll, matchesSearch]);
 
   const uniqueCitiesCount = useMemo(() => {
     const set = new Set<string>();
@@ -519,6 +604,11 @@ export function EventsView({
     return set.size;
   }, [events]);
 
+  const totalEventPhotos = useMemo(
+    () => events.reduce((acc, e) => acc + (e.photoCount || 0) + (e.albumPhotoCount || 0), 0),
+    [events]
+  );
+
   const mappedEventsCount = useMemo(
     () => events.filter((e) => typeof e.lat === 'number' && typeof e.lng === 'number').length,
     [events]
@@ -526,12 +616,12 @@ export function EventsView({
 
   const pastYears = useMemo(() => {
     const set = new Set<string>();
-    for (const e of past) {
+    for (const e of pastAll) {
       const y = e.startDate.slice(0, 4);
       if (/^\d{4}$/.test(y)) set.add(y);
     }
     return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [past]);
+  }, [pastAll]);
 
   const filteredPast = useMemo(() => {
     if (!selectedYear) return past;
@@ -548,6 +638,11 @@ export function EventsView({
     }
     return Array.from(map.entries());
   }, [filteredPast]);
+
+  const heroAmbient = useMemo(() => {
+    const first = upcomingAll[0] || pastAll[0];
+    return first?.coverUrl || first?.previewUrls[0] || null;
+  }, [upcomingAll, pastAll]);
 
   function resetCoverPreview(nextUrl: string | null) {
     if (coverPreviewUrl && coverPreviewUrl.startsWith('blob:')) {
@@ -662,12 +757,12 @@ export function EventsView({
     const Icon = meta.icon;
     return (
       <span
-        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium border"
+        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium border backdrop-blur-md"
         style={
           inverted
             ? {
-                backgroundColor: 'rgba(255,255,255,0.14)',
-                borderColor: 'rgba(255,255,255,0.22)',
+                backgroundColor: 'rgba(0,0,0,0.52)',
+                borderColor: 'rgba(255,255,255,0.2)',
                 color: '#ffffff',
               }
             : {
@@ -687,8 +782,8 @@ export function EventsView({
     if (!isOwner) return null;
     const btnStyle = inverted
       ? {
-          backgroundColor: 'rgba(0,0,0,0.45)',
-          borderColor: 'rgba(255,255,255,0.18)',
+          backgroundColor: 'rgba(0,0,0,0.58)',
+          borderColor: 'rgba(255,255,255,0.2)',
           color: '#ffffff',
         }
       : {
@@ -700,17 +795,21 @@ export function EventsView({
       <div className="flex items-center gap-1.5 shrink-0">
         <button
           type="button"
-          onClick={() => openEdit(ev)}
+          onClick={(e) => {
+            e.stopPropagation();
+            openEdit(ev);
+          }}
           title="Редактировать ивент"
           aria-label="Редактировать"
-          className="w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:border-[var(--accent-border)]"
+          className="w-7 h-7 rounded-full border backdrop-blur-md flex items-center justify-center cursor-pointer transition-colors hover:border-[var(--accent-border)]"
           style={btnStyle}
         >
           <Pencil className="w-3.5 h-3.5" />
         </button>
         <button
           type="button"
-          onClick={() => {
+          onClick={(e) => {
+            e.stopPropagation();
             void (async () => {
               const ok = await confirm({
                 title: `Удалить ивент «${ev.title}»?`,
@@ -722,11 +821,11 @@ export function EventsView({
           }}
           title="Удалить ивент"
           aria-label="Удалить"
-          className="w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer transition-colors"
+          className="w-7 h-7 rounded-full border backdrop-blur-md flex items-center justify-center cursor-pointer transition-colors hover:bg-rose-600 hover:text-white"
           style={
             inverted
               ? {
-                  backgroundColor: 'rgba(220,53,69,0.35)',
+                  backgroundColor: 'rgba(220,53,69,0.45)',
                   borderColor: 'rgba(244,92,108,0.45)',
                   color: '#ffe4e6',
                 }
@@ -743,14 +842,16 @@ export function EventsView({
     );
   }
 
+  // Featured Next Upcoming Event Poster
   function renderHeroUpcoming(ev: EventItem) {
     const countdown = getCountdownLabel(ev);
     const extUrl = normalizeExternalUrl(ev.url);
     const hasCover = Boolean(ev.coverUrl);
+    const badge = getDateBadgeParts(ev);
 
     return (
       <article
-        className="relative rounded-[22px] border overflow-hidden"
+        className="group relative rounded-[24px] border overflow-hidden"
         style={{
           backgroundColor: 'var(--surface)',
           borderColor: 'var(--accent-border)',
@@ -761,82 +862,113 @@ export function EventsView({
             <img
               src={ev.coverUrl!}
               alt={ev.title}
-              className="absolute inset-0 w-full h-full object-cover block"
+              className="absolute inset-0 w-full h-full object-cover block transition-transform duration-700 group-hover:scale-[1.02]"
             />
-            <div className="absolute inset-0 bg-gradient-to-r from-black/85 via-black/65 to-black/35" />
+            <div className="absolute inset-0 bg-gradient-to-r from-black/88 via-black/68 to-black/35" />
           </>
         ) : (
           <div
-            className="pointer-events-none absolute -top-24 -right-24 w-80 h-80 rounded-full opacity-25 blur-3xl"
-            style={{ backgroundColor: 'var(--accent)' }}
+            className="pointer-events-none absolute -top-20 -right-20 w-96 h-96 rounded-full opacity-20 blur-3xl"
+            style={{ background: 'radial-gradient(circle, var(--accent) 0%, transparent 70%)' }}
           />
         )}
 
-        <div className="relative z-10 p-5 md:p-7 flex flex-col md:flex-row md:items-end justify-between gap-5">
-          <div className="space-y-3 min-w-0 max-w-2xl">
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className="text-[11px] font-semibold uppercase tracking-wider"
-                style={{ color: hasCover ? 'rgba(255,255,255,0.72)' : 'var(--accent)' }}
+        <div className="relative z-10 p-5 md:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="flex items-start gap-4 md:gap-5 min-w-0">
+            {/* Ticket-style Date Calendar Block */}
+            {badge && (
+              <div
+                className="w-16 sm:w-20 rounded-2xl border px-2 py-2.5 flex flex-col items-center justify-center text-center shrink-0 backdrop-blur-md"
+                style={
+                  hasCover
+                    ? {
+                        backgroundColor: 'rgba(0,0,0,0.52)',
+                        borderColor: 'rgba(255,255,255,0.2)',
+                        color: '#ffffff',
+                      }
+                    : {
+                        backgroundColor: 'var(--surface-2)',
+                        borderColor: 'var(--border-strong)',
+                        color: 'var(--text)',
+                      }
+                }
               >
-                Ближайший ивент
-              </span>
-
-              {countdown && (
                 <span
-                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold"
-                  style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                  className="text-[10px] font-bold tracking-wider"
+                  style={{ color: hasCover ? '#93c5fd' : 'var(--accent)' }}
                 >
-                  {countdown.live && <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />}
-                  <span>{countdown.text}</span>
+                  {badge.month}
                 </span>
-              )}
+                <span className="text-xl sm:text-2xl font-bold font-mono leading-tight mt-0.5">{badge.day}</span>
+                <span className="text-[10px] font-mono opacity-65">{badge.year}</span>
+              </div>
+            )}
 
-              {renderRoleBadge(ev.role, hasCover)}
-
-              {ev.statusNote && (
+            <div className="space-y-2.5 min-w-0 max-w-2xl">
+              <div className="flex flex-wrap items-center gap-2">
                 <span
-                  className="px-2.5 py-0.5 rounded-full text-[11px] border"
-                  style={
-                    hasCover
-                      ? {
-                          backgroundColor: 'rgba(255,255,255,0.12)',
-                          borderColor: 'rgba(255,255,255,0.2)',
-                          color: '#f3f4f6',
-                        }
-                      : {
-                          backgroundColor: 'var(--surface-2)',
-                          borderColor: 'var(--border)',
-                          color: 'var(--text-secondary)',
-                        }
-                  }
+                  className="text-[11px] font-semibold uppercase tracking-wider"
+                  style={{ color: hasCover ? 'rgba(255,255,255,0.75)' : 'var(--accent)' }}
                 >
-                  {ev.statusNote}
+                  Ближайший ивент
                 </span>
-              )}
-            </div>
 
-            <h2
-              className="text-xl md:text-2xl font-bold tracking-tight"
-              style={{ color: hasCover ? '#ffffff' : 'var(--text)' }}
-            >
-              {ev.title}
-            </h2>
+                {countdown && (
+                  <span
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold"
+                    style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                  >
+                    {countdown.live && <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />}
+                    <span>{countdown.text}</span>
+                  </span>
+                )}
 
-            <div
-              className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs md:text-[13px]"
-              style={{ color: hasCover ? 'rgba(255,255,255,0.84)' : 'var(--text-2)' }}
-            >
-              <span className="inline-flex items-center gap-1.5">
-                <Calendar className="w-4 h-4 opacity-80" />
-                <span>{formatDateRange(ev)}</span>
-              </span>
-              {ev.location && (
+                {renderRoleBadge(ev.role, hasCover)}
+
+                {ev.statusNote && (
+                  <span
+                    className="px-2.5 py-0.5 rounded-full text-[11px] border backdrop-blur-md"
+                    style={
+                      hasCover
+                        ? {
+                            backgroundColor: 'rgba(255,255,255,0.12)',
+                            borderColor: 'rgba(255,255,255,0.2)',
+                            color: '#f3f4f6',
+                          }
+                        : {
+                            backgroundColor: 'var(--surface-2)',
+                            borderColor: 'var(--border)',
+                            color: 'var(--text-secondary)',
+                          }
+                    }
+                  >
+                    {ev.statusNote}
+                  </span>
+                )}
+              </div>
+
+              <h2
+                className="text-xl sm:text-2xl md:text-[28px] font-bold tracking-tight leading-tight"
+                style={{ color: hasCover ? '#ffffff' : 'var(--text)' }}
+              >
+                {ev.title}
+              </h2>
+
+              <div
+                className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs md:text-[13px]"
+                style={{ color: hasCover ? 'rgba(255,255,255,0.84)' : 'var(--text-2)' }}
+              >
                 <span className="inline-flex items-center gap-1.5">
-                  <MapPin className="w-4 h-4 opacity-80" />
-                  <span>{ev.location}</span>
+                  <Calendar className="w-4 h-4 opacity-80" />
+                  <span>{formatDateRange(ev)}</span>
                 </span>
-              )}
+                {ev.location && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <MapPin className="w-4 h-4 opacity-80" />
+                    <span>{ev.location}</span>
+                  </span>
+                )}
+              </div>
             </div>
           </div>
 
@@ -846,12 +978,12 @@ export function EventsView({
                 href={extUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-xs font-medium transition-colors"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border text-xs font-semibold transition-colors backdrop-blur-md"
                 style={
                   hasCover
                     ? {
                         backgroundColor: 'rgba(255,255,255,0.16)',
-                        borderColor: 'rgba(255,255,255,0.24)',
+                        borderColor: 'rgba(255,255,255,0.28)',
                         color: '#ffffff',
                       }
                     : {
@@ -870,12 +1002,12 @@ export function EventsView({
               <button
                 type="button"
                 onClick={() => onOpenEventPhotos(ev.id)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-xs font-medium cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border text-xs font-medium cursor-pointer backdrop-blur-md"
                 style={
                   hasCover
                     ? {
                         backgroundColor: 'rgba(255,255,255,0.16)',
-                        borderColor: 'rgba(255,255,255,0.24)',
+                        borderColor: 'rgba(255,255,255,0.28)',
                         color: '#ffffff',
                       }
                     : {
@@ -897,72 +1029,100 @@ export function EventsView({
     );
   }
 
+  // Secondary Upcoming Event Card
   function renderUpcomingCard(ev: EventItem) {
     const countdown = getCountdownLabel(ev);
     const extUrl = normalizeExternalUrl(ev.url);
+    const badge = getDateBadgeParts(ev);
 
     return (
       <article
         key={ev.id}
-        className="rounded-[20px] border overflow-hidden flex flex-col justify-between transition-colors"
+        className="group rounded-[20px] border overflow-hidden flex flex-col justify-between transition-all hover:border-[var(--accent-border)]"
         style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
       >
         {ev.coverUrl && (
-          <div className="relative h-28 overflow-hidden">
-            <img src={ev.coverUrl} alt={ev.title} className="w-full h-full object-cover block" />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/55 to-transparent" />
+          <div className="relative h-36 overflow-hidden">
+            <img
+              src={ev.coverUrl}
+              alt={ev.title}
+              className="w-full h-full object-cover block transition-transform duration-500 group-hover:scale-[1.03]"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/15 to-transparent" />
+            <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
+              {renderOwnerActions(ev, true)}
+            </div>
+            {countdown && (
+              <span
+                className="absolute bottom-2.5 left-3 px-2.5 py-0.5 rounded-full text-[11px] font-semibold"
+                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+              >
+                {countdown.text}
+              </span>
+            )}
           </div>
         )}
 
         <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-          <div className="space-y-2">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {countdown && (
-                  <span
-                    className="px-2 py-0.5 rounded-full text-[10px] font-semibold"
-                    style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-                  >
-                    {countdown.text}
-                  </span>
-                )}
-                {renderRoleBadge(ev.role)}
-                {ev.statusNote && (
-                  <span
-                    className="px-2 py-0.5 rounded-full text-[11px] border"
-                    style={{
-                      backgroundColor: 'var(--surface-2)',
-                      borderColor: 'var(--border)',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    {ev.statusNote}
+          <div className="flex items-start gap-3">
+            {badge && (
+              <div
+                className="w-12 rounded-xl border px-1.5 py-2 flex flex-col items-center justify-center text-center shrink-0"
+                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
+              >
+                <span className="text-[9px] font-bold tracking-wider" style={{ color: 'var(--accent)' }}>
+                  {badge.month}
+                </span>
+                <span className="text-sm font-bold font-mono leading-tight mt-0.5">{badge.day}</span>
+              </div>
+            )}
+
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {!ev.coverUrl && countdown && (
+                    <span
+                      className="px-2 py-0.5 rounded-full text-[10px] font-semibold"
+                      style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                    >
+                      {countdown.text}
+                    </span>
+                  )}
+                  {renderRoleBadge(ev.role)}
+                  {ev.statusNote && (
+                    <span
+                      className="px-2 py-0.5 rounded-full text-[11px] border"
+                      style={{
+                        backgroundColor: 'var(--surface-2)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      {ev.statusNote}
+                    </span>
+                  )}
+                </div>
+                {!ev.coverUrl && renderOwnerActions(ev)}
+              </div>
+
+              <h3 className="text-[15px] font-semibold tracking-tight leading-snug" style={{ color: 'var(--text)' }}>
+                {ev.title}
+              </h3>
+
+              <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs" style={{ color: 'var(--muted)' }}>
+                <span>{formatDateRange(ev)}</span>
+                {ev.location && (
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin className="w-3 h-3" />
+                    <span>{ev.location}</span>
                   </span>
                 )}
               </div>
-              {renderOwnerActions(ev)}
-            </div>
-
-            <h3 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text)' }}>
-              {ev.title}
-            </h3>
-
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs" style={{ color: 'var(--muted)' }}>
-              <span className="inline-flex items-center gap-1.5">
-                <Calendar className="w-3.5 h-3.5" />
-                <span>{formatDateRange(ev)}</span>
-              </span>
-              {ev.location && (
-                <span className="inline-flex items-center gap-1.5">
-                  <MapPin className="w-3.5 h-3.5" />
-                  <span>{ev.location}</span>
-                </span>
-              )}
             </div>
           </div>
 
           {extUrl && (
-            <div className="pt-2 border-t flex items-center justify-end" style={{ borderColor: 'var(--border)' }}>
+            <div className="pt-2.5 border-t flex items-center justify-end" style={{ borderColor: 'var(--border)' }}>
               <a
                 href={extUrl}
                 target="_blank"
@@ -980,218 +1140,480 @@ export function EventsView({
     );
   }
 
-  function renderPastTimelineCard(ev: EventItem) {
+  // Modern Poster Grid Card for Past Events (with live cover / photo collage!)
+  function renderPastPosterCard(ev: EventItem) {
     const extUrl = normalizeExternalUrl(ev.url);
-    const hasPhotos = ev.previewUrls.length > 0;
+    const badge = getDateBadgeParts(ev);
+    const hasCover = Boolean(ev.coverUrl);
+    const previews = ev.previewUrls || [];
+    const hasHeroMedia = hasCover || previews.length > 0;
+    const extraPhotosCount = Math.max(0, (ev.photoCount || 0) + (ev.albumPhotoCount || 0));
+
+    function handleMediaClick() {
+      if (ev.albumId) onOpenAlbum(ev.albumId);
+      else if (ev.photoCount > 0) onOpenEventPhotos(ev.id);
+    }
 
     return (
-      <div key={ev.id} className="relative pl-6 sm:pl-8 pb-5 last:pb-0">
-        {/* Timeline dot */}
-        <span
-          className="absolute -left-[5px] top-5 w-2.5 h-2.5 rounded-full border-2"
-          style={{
-            backgroundColor: 'var(--bg)',
-            borderColor: ev.photoCount > 0 || ev.albumId ? 'var(--accent)' : 'var(--border-strong)',
-          }}
-        />
-
-        <article
-          className="rounded-[20px] border overflow-hidden transition-colors"
-          style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-        >
-          {ev.coverUrl && (
-            <div className="relative h-32 sm:h-40 overflow-hidden">
-              <img src={ev.coverUrl} alt={ev.title} className="w-full h-full object-cover block" />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
-            </div>
-          )}
-
-          <div className="p-4 sm:p-5 space-y-3.5">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0 space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-[15px] sm:text-base font-semibold tracking-tight" style={{ color: 'var(--text)' }}>
-                    {ev.title}
-                  </h3>
-                  {renderRoleBadge(ev.role)}
-                  {ev.statusNote && (
-                    <span
-                      className="px-2.5 py-0.5 rounded-full text-[11px] border"
-                      style={{
-                        backgroundColor: 'var(--surface-2)',
-                        borderColor: 'var(--border)',
-                        color: 'var(--text-secondary)',
-                      }}
-                    >
-                      {ev.statusNote}
-                    </span>
+      <article
+        key={ev.id}
+        className="group rounded-[22px] border overflow-hidden flex flex-col justify-between transition-all duration-200 hover:border-[var(--accent-border)]"
+        style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+      >
+        {/* Top Visual Header (Cover OR Live Photo Collage from Event) */}
+        {hasHeroMedia && (
+          <div
+            role={ev.albumId || ev.photoCount > 0 ? 'button' : undefined}
+            tabIndex={ev.albumId || ev.photoCount > 0 ? 0 : undefined}
+            onClick={handleMediaClick}
+            onKeyDown={(e) => {
+              if ((ev.albumId || ev.photoCount > 0) && (e.key === 'Enter' || e.key === ' ')) {
+                e.preventDefault();
+                handleMediaClick();
+              }
+            }}
+            className={`relative h-48 overflow-hidden ${ev.albumId || ev.photoCount > 0 ? 'cursor-pointer' : ''}`}
+            style={{ backgroundColor: 'var(--surface-2)' }}
+          >
+            {hasCover ? (
+              <img
+                src={ev.coverUrl!}
+                alt={ev.title}
+                loading="lazy"
+                className="w-full h-full object-cover block transition-transform duration-500 group-hover:scale-[1.04]"
+              />
+            ) : previews.length === 1 ? (
+              <img
+                src={previews[0]}
+                alt={ev.title}
+                loading="lazy"
+                className="w-full h-full object-cover block transition-transform duration-500 group-hover:scale-[1.04]"
+              />
+            ) : previews.length === 2 ? (
+              <div className="grid grid-cols-2 gap-1 w-full h-full">
+                {previews.slice(0, 2).map((src, i) => (
+                  <img
+                    key={`${ev.id}-c-${i}`}
+                    src={src}
+                    alt=""
+                    loading="lazy"
+                    className="w-full h-full object-cover block transition-transform duration-500 group-hover:scale-[1.04]"
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 grid-rows-2 gap-1 w-full h-full">
+                <img
+                  src={previews[0]}
+                  alt=""
+                  loading="lazy"
+                  className="col-span-2 row-span-2 w-full h-full object-cover block transition-transform duration-500 group-hover:scale-[1.03]"
+                />
+                <img
+                  src={previews[1]}
+                  alt=""
+                  loading="lazy"
+                  className="w-full h-full object-cover block"
+                />
+                <div className="relative w-full h-full overflow-hidden">
+                  <img src={previews[2]} alt="" loading="lazy" className="w-full h-full object-cover block" />
+                  {extraPhotosCount > 3 && (
+                    <div className="absolute inset-0 bg-black/55 flex items-center justify-center text-xs font-mono font-bold text-white">
+                      +{extraPhotosCount - 3}
+                    </div>
                   )}
                 </div>
+              </div>
+            )}
 
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs" style={{ color: 'var(--muted)' }}>
-                  <span className="inline-flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5" />
-                    <span>{formatDateRange(ev)}</span>
+            <div className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-black/55 to-transparent" />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 via-black/25 to-transparent" />
+
+            {/* Top-left date pill + role */}
+            <div className="absolute top-3 left-3 z-10 flex flex-wrap items-center gap-1.5 max-w-[72%]">
+              {badge && (
+                <span className="px-2.5 py-0.5 rounded-full bg-black/60 backdrop-blur-md border border-white/15 text-[11px] font-mono font-semibold text-white">
+                  {badge.day} {badge.month}
+                </span>
+              )}
+              {renderRoleBadge(ev.role, true)}
+            </div>
+
+            {/* Top-right owner + external link */}
+            <div className="absolute top-3 right-3 z-10 flex items-center gap-1.5">
+              {extUrl && (
+                <a
+                  href={extUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  title="Открыть ссылку"
+                  aria-label="Ссылка на ивент"
+                  className="w-7 h-7 rounded-full bg-black/58 backdrop-blur-md border border-white/20 text-white flex items-center justify-center hover:border-white/45 transition-colors"
+                >
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </a>
+              )}
+              {renderOwnerActions(ev, true)}
+            </div>
+
+            {/* Bottom title overlay on media */}
+            <div className="pointer-events-none absolute inset-x-3.5 bottom-3 z-10">
+              <h3 className="text-base font-bold tracking-tight text-white truncate drop-shadow">{ev.title}</h3>
+              <div className="flex items-center gap-2.5 text-[11px] text-white/80 mt-0.5 truncate drop-shadow">
+                {ev.location && (
+                  <span className="inline-flex items-center gap-1 truncate">
+                    <MapPin className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{ev.location}</span>
                   </span>
+                )}
+                <span className="shrink-0 opacity-85">{formatDateRange(ev)}</span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Card Body */}
+        <div className="p-4 flex-1 flex flex-col justify-between gap-3.5">
+          {!hasHeroMedia ? (
+            <div className="flex items-start gap-3">
+              {badge && (
+                <div
+                  className="w-12 rounded-xl border px-1.5 py-2 flex flex-col items-center justify-center text-center shrink-0"
+                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
+                >
+                  <span className="text-[9px] font-bold tracking-wider" style={{ color: 'var(--accent)' }}>
+                    {badge.month}
+                  </span>
+                  <span className="text-sm font-bold font-mono leading-tight mt-0.5">{badge.day}</span>
+                </div>
+              )}
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {renderRoleBadge(ev.role)}
+                    {ev.statusNote && (
+                      <span
+                        className="px-2 py-0.5 rounded-full text-[11px] border"
+                        style={{
+                          backgroundColor: 'var(--surface-2)',
+                          borderColor: 'var(--border)',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        {ev.statusNote}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {extUrl && (
+                      <a
+                        href={extUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        title="Открыть ссылку"
+                        aria-label="Ссылка на ивент"
+                        className="w-7 h-7 rounded-full border flex items-center justify-center"
+                        style={{
+                          backgroundColor: 'var(--surface-2)',
+                          borderColor: 'var(--border)',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        <ArrowUpRight className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                    {renderOwnerActions(ev)}
+                  </div>
+                </div>
+                <h3 className="text-base font-bold tracking-tight leading-snug" style={{ color: 'var(--text)' }}>
+                  {ev.title}
+                </h3>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs" style={{ color: 'var(--muted)' }}>
+                  <span>{formatDateRange(ev)}</span>
                   {ev.location && (
-                    <span className="inline-flex items-center gap-1.5">
-                      <MapPin className="w-3.5 h-3.5" />
+                    <span className="inline-flex items-center gap-1">
+                      <MapPin className="w-3 h-3" />
                       <span>{ev.location}</span>
                     </span>
                   )}
                 </div>
               </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                {extUrl && (
-                  <a
-                    href={extUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    title="Открыть ссылку"
-                    aria-label="Ссылка на ивент"
-                    className="w-8 h-8 rounded-full border flex items-center justify-center transition-colors hover:border-[var(--accent-border)]"
-                    style={{
-                      backgroundColor: 'var(--surface-2)',
-                      borderColor: 'var(--border)',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    <ArrowUpRight className="w-4 h-4" />
-                  </a>
-                )}
-                {renderOwnerActions(ev)}
-              </div>
             </div>
-
-            {/* Live photo preview strip pulled from Photos With Me + linked gallery album */}
-            {hasPhotos && (
-              <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-                {ev.previewUrls.slice(0, 5).map((src, idx) => (
-                  <button
-                    key={`${ev.id}-prev-${idx}`}
-                    type="button"
-                    onClick={() => {
-                      if (ev.photoCount > 0) onOpenEventPhotos(ev.id);
-                      else if (ev.albumId) onOpenAlbum(ev.albumId);
-                    }}
-                    className="group relative aspect-[4/3] rounded-xl overflow-hidden border cursor-pointer"
-                    style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-                  >
-                    <img
-                      src={src}
-                      alt=""
-                      loading="lazy"
-                      decoding="async"
-                      className="w-full h-full object-cover block transition-transform duration-200 group-hover:scale-105"
-                    />
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {/* Action footer row */}
-            <div className="flex flex-wrap items-center gap-2 pt-0.5">
-              {ev.albumId && ev.albumName && (
-                <button
-                  type="button"
-                  onClick={() => onOpenAlbum(ev.albumId!)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-opacity hover:opacity-90"
-                  style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                >
-                  <FolderOpen className="w-3.5 h-3.5" />
-                  <span>
-                    {ev.albumName} · {ev.albumPhotoCount}
-                  </span>
-                </button>
+          ) : (
+            <div className="space-y-2.5">
+              {ev.statusNote && (
+                <p className="text-xs leading-relaxed line-clamp-2" style={{ color: 'var(--text-2)' }}>
+                  {ev.statusNote}
+                </p>
               )}
 
-              {ev.photoCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => onOpenEventPhotos(ev.id)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-medium cursor-pointer transition-colors hover:border-[var(--accent-border)]"
-                  style={{
-                    backgroundColor: 'var(--surface-2)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--text)',
-                  }}
-                >
-                  <Images className="w-3.5 h-3.5" />
-                  <span>Фото со мной · {ev.photoCount}</span>
-                </button>
+              {/* When event has BOTH custom cover AND gallery previews, show a mini 4-thumb strip */}
+              {hasCover && previews.length > 0 && (
+                <div className="grid grid-cols-4 gap-1.5">
+                  {previews.slice(0, 4).map((src, idx) => (
+                    <button
+                      key={`${ev.id}-strip-${idx}`}
+                      type="button"
+                      onClick={handleMediaClick}
+                      className="relative aspect-[4/3] rounded-lg overflow-hidden border cursor-pointer"
+                      style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+                    >
+                      <img src={src} alt="" loading="lazy" className="w-full h-full object-cover block" />
+                    </button>
+                  ))}
+                </div>
               )}
+            </div>
+          )}
 
+          {/* Action Footer */}
+          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            {ev.albumId && ev.albumName && (
               <button
                 type="button"
-                onClick={() => onSubmitEventPhotos(ev.id)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs cursor-pointer transition-colors hover:border-[var(--accent-border)]"
+                onClick={() => onOpenAlbum(ev.albumId!)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-opacity hover:opacity-90"
+                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span className="truncate max-w-[140px]">{ev.albumName}</span>
+                <span className="font-mono text-[10px] opacity-85">{ev.albumPhotoCount}</span>
+              </button>
+            )}
+
+            {ev.photoCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onOpenEventPhotos(ev.id)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-medium cursor-pointer transition-colors hover:border-[var(--accent-border)]"
                 style={{
-                  backgroundColor: 'transparent',
+                  backgroundColor: 'var(--surface-2)',
                   borderColor: 'var(--border)',
-                  color: 'var(--text-2)',
+                  color: 'var(--text)',
                 }}
               >
-                <ImagePlus className="w-3.5 h-3.5" />
-                <span>{isOwner ? 'Добавить фото' : 'Прислать фото с ивента'}</span>
+                <Images className="w-3.5 h-3.5" />
+                <span>Фото со мной</span>
+                <span className="font-mono text-[10px] opacity-75">{ev.photoCount}</span>
               </button>
-            </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onSubmitEventPhotos(ev.id)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs cursor-pointer transition-colors hover:border-[var(--accent-border)] ml-auto"
+              style={{
+                backgroundColor: 'transparent',
+                borderColor: 'var(--border)',
+                color: 'var(--text-2)',
+              }}
+            >
+              <ImagePlus className="w-3.5 h-3.5" />
+              <span>{isOwner ? 'Добавить' : 'Прислать фото'}</span>
+            </button>
           </div>
-        </article>
-      </div>
+        </div>
+      </article>
     );
   }
-
-  const summaryParts = [
-    past.length > 0 ? `${past.length} ${pluralRu(past.length, 'посещён', 'посещено', 'посещено')}` : null,
-    uniqueCitiesCount > 0
-      ? `${uniqueCitiesCount} ${pluralRu(uniqueCitiesCount, 'город', 'города', 'городов')}`
-      : null,
-    upcoming.length > 0 ? `${upcoming.length} в планах` : null,
-  ].filter(Boolean);
 
   const showUpcomingSection = filterTab === 'all' || filterTab === 'upcoming';
   const showPastSection = filterTab === 'all' || filterTab === 'past';
 
   return (
-    <div className="w-full px-5 md:px-8 py-6 pb-20 md:pb-14 space-y-6 animate-fade-in">
-      {/* 1. Header + Summary + Filters + List/Map Toggle */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-xl font-bold tracking-tight" style={{ color: 'var(--text)' }}>
-              ивенты
+    <div className="w-full px-4 md:px-8 py-5 pb-20 md:pb-16 space-y-6 animate-fade-in">
+      {/* 1. Atmospheric Header Card (unified with Photos With Me & About) */}
+      <section
+        className="relative rounded-[24px] border overflow-hidden p-5 md:p-7"
+        style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+      >
+        {heroAmbient && (
+          <>
+            <img
+              src={heroAmbient}
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 w-full h-full object-cover scale-110 blur-3xl opacity-[0.13]"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background:
+                  'linear-gradient(105deg, var(--surface) 20%, transparent 65%, var(--surface) 100%)',
+              }}
+            />
+          </>
+        )}
+
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="space-y-2 min-w-0">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight" style={{ color: 'var(--text)' }}>
+              Ивенты и встречи
             </h1>
-            {events.length > 0 && (
+            <p className="text-xs sm:text-[13px] leading-relaxed max-w-xl" style={{ color: 'var(--text-2)' }}>
+              Ближайшие планы и архив прошедших фестивалей, сходок и прогулок с привязанными альбомами и фото.
+            </p>
+
+            {/* Live Stats Chips */}
+            <div className="flex items-center flex-wrap gap-1.5 pt-0.5">
               <span
-                className="text-xs font-mono px-2 py-0.5 rounded-full tabular-nums"
-                style={{ backgroundColor: 'var(--surface-2)', color: 'var(--muted)' }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px]"
+                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-2)' }}
               >
-                {events.length}
+                <Calendar className="w-3 h-3" style={{ color: 'var(--accent)' }} />
+                <span className="font-mono font-semibold" style={{ color: 'var(--text)' }}>
+                  {events.length}
+                </span>
+                <span style={{ color: 'var(--muted)' }}>
+                  {pluralRu(events.length, 'ивент', 'ивента', 'ивентов')}
+                </span>
               </span>
+
+              {upcomingAll.length > 0 && (
+                <span
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px]"
+                  style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }}
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span className="font-mono font-semibold">{upcomingAll.length}</span>
+                  <span>в планах</span>
+                </span>
+              )}
+
+              {uniqueCitiesCount > 0 && (
+                <span
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px]"
+                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-2)' }}
+                >
+                  <MapPin className="w-3 h-3" style={{ color: 'var(--accent)' }} />
+                  <span className="font-mono font-semibold" style={{ color: 'var(--text)' }}>
+                    {uniqueCitiesCount}
+                  </span>
+                  <span style={{ color: 'var(--muted)' }}>
+                    {pluralRu(uniqueCitiesCount, 'город', 'города', 'городов')}
+                  </span>
+                </span>
+              )}
+
+              {totalEventPhotos > 0 && (
+                <span
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px]"
+                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-2)' }}
+                >
+                  <Images className="w-3 h-3" style={{ color: 'var(--accent)' }} />
+                  <span className="font-mono font-semibold" style={{ color: 'var(--text)' }}>
+                    {totalEventPhotos}
+                  </span>
+                  <span style={{ color: 'var(--muted)' }}>фото</span>
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Right Controls: View Mode + Owner Add */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {(mappedEventsCount > 0 || isOwner) && events.length > 0 && (
+              <div
+                className="inline-flex p-1 rounded-full border text-xs"
+                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+                role="group"
+                aria-label="Режим отображения"
+              >
+                <button
+                  type="button"
+                  onClick={() => setViewMode('list')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full cursor-pointer transition-colors"
+                  style={
+                    viewMode === 'list'
+                      ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 600 }
+                      : { color: 'var(--text-2)' }
+                  }
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>Карточки</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('map')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full cursor-pointer transition-colors"
+                  style={
+                    viewMode === 'map'
+                      ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 600 }
+                      : { color: 'var(--text-2)' }
+                  }
+                >
+                  <MapIcon className="w-3.5 h-3.5" />
+                  <span>На карте</span>
+                  {mappedEventsCount > 0 && (
+                    <span className="text-[10px] font-mono opacity-80">{mappedEventsCount}</span>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {isOwner && (
+              <button
+                type="button"
+                onClick={openCreate}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold cursor-pointer transition-opacity hover:opacity-90"
+                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Добавить ивент</span>
+              </button>
             )}
           </div>
-          {summaryParts.length > 0 && (
-            <p className="text-xs" style={{ color: 'var(--muted)' }}>
-              {summaryParts.join(' · ')}
-            </p>
-          )}
         </div>
+      </section>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Filter Segmented Control */}
-          {viewMode === 'list' && events.length > 0 && (
+      {/* 2. Search + Filter Bar (List view) */}
+      {viewMode === 'list' && events.length > 0 && (
+        <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2.5">
+          {events.length >= 3 && (
             <div
-              className="inline-flex p-0.5 rounded-full border text-xs"
+              className="flex-1 flex items-center gap-2 h-10 px-4 rounded-full border transition-colors"
+              style={{
+                backgroundColor: 'var(--surface)',
+                borderColor: searchQuery ? 'var(--accent-border)' : 'var(--border)',
+              }}
+            >
+              <Search className="w-4 h-4 shrink-0" style={{ color: 'var(--muted)' }} />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Поиск по названию, городу или заметке..."
+                className="w-full bg-transparent text-xs focus:outline-none"
+                style={{ color: 'var(--text)' }}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Очистить поиск"
+                  className="cursor-pointer"
+                  style={{ color: 'var(--muted)' }}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <div
+              className="inline-flex p-1 rounded-full border text-xs"
               style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
               role="group"
               aria-label="Фильтр ивентов"
             >
               {(
                 [
-                  { id: 'all', label: 'Все' },
-                  { id: 'upcoming', label: `Скоро${upcoming.length ? ` (${upcoming.length})` : ''}` },
-                  { id: 'past', label: `Архив${past.length ? ` (${past.length})` : ''}` },
+                  { id: 'all', label: 'Все', count: events.length },
+                  { id: 'upcoming', label: 'Скоро', count: upcomingAll.length },
+                  { id: 'past', label: 'Архив', count: pastAll.length },
                 ] as const
               ).map((tab) => {
                 const active = filterTab === tab.id;
@@ -1200,83 +1622,86 @@ export function EventsView({
                     key={tab.id}
                     type="button"
                     onClick={() => setFilterTab(tab.id)}
-                    className="px-3 py-1 rounded-full transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full transition-colors cursor-pointer whitespace-nowrap"
                     style={
                       active
-                        ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
+                        ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 600 }
                         : { color: 'var(--text-2)' }
                     }
                   >
-                    {tab.label}
+                    <span>{tab.label}</span>
+                    {tab.count > 0 && <span className="text-[10px] font-mono opacity-75">{tab.count}</span>}
                   </button>
                 );
               })}
             </div>
-          )}
 
-          {/* List / Map Toggle */}
-          {(mappedEventsCount > 0 || isOwner) && events.length > 0 && (
-            <div
-              className="inline-flex p-0.5 rounded-full border text-xs"
-              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-              role="group"
-              aria-label="Режим отображения"
-            >
-              <button
-                type="button"
-                onClick={() => setViewMode('list')}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full cursor-pointer transition-colors"
-                style={
-                  viewMode === 'list'
-                    ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
-                    : { color: 'var(--text-2)' }
-                }
-              >
-                <List className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Список</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('map')}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full cursor-pointer transition-colors"
-                style={
-                  viewMode === 'map'
-                    ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
-                    : { color: 'var(--text-2)' }
-                }
-              >
-                <MapIcon className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Карта</span>
-              </button>
-            </div>
-          )}
-
-          {isOwner && (
-            <button
-              type="button"
-              onClick={openCreate}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-opacity hover:opacity-90"
-              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Добавить</span>
-            </button>
-          )}
+            {showPastSection && pastYears.length > 1 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                <button
+                  type="button"
+                  onClick={() => setSelectedYear('')}
+                  className="px-3 py-1.5 rounded-full text-xs border cursor-pointer transition-colors whitespace-nowrap"
+                  style={
+                    selectedYear === ''
+                      ? {
+                          backgroundColor: 'var(--accent-soft)',
+                          borderColor: 'var(--accent-border)',
+                          color: 'var(--accent)',
+                        }
+                      : {
+                          backgroundColor: 'var(--surface)',
+                          borderColor: 'var(--border)',
+                          color: 'var(--text-2)',
+                        }
+                  }
+                >
+                  Все годы
+                </button>
+                {pastYears.map((y) => {
+                  const active = selectedYear === y;
+                  return (
+                    <button
+                      key={y}
+                      type="button"
+                      onClick={() => setSelectedYear(active ? '' : y)}
+                      className="px-3 py-1.5 rounded-full text-xs font-mono border cursor-pointer transition-colors whitespace-nowrap"
+                      style={
+                        active
+                          ? {
+                              backgroundColor: 'var(--accent-soft)',
+                              borderColor: 'var(--accent-border)',
+                              color: 'var(--accent)',
+                            }
+                          : {
+                              backgroundColor: 'var(--surface)',
+                              borderColor: 'var(--border)',
+                              color: 'var(--text-2)',
+                            }
+                      }
+                    >
+                      {y}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* 2. Content */}
+      {/* 3. Main Content */}
       {loading ? (
         <div className="space-y-4">
           <div
-            className="h-36 rounded-[22px] border animate-pulse"
+            className="h-40 rounded-[24px] border animate-pulse"
             style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
           />
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {Array.from({ length: 2 }).map((_, i) => (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {Array.from({ length: 3 }).map((_, i) => (
               <div
                 key={i}
-                className="h-28 rounded-[20px] border animate-pulse"
+                className="h-64 rounded-[22px] border animate-pulse"
                 style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
               />
             ))}
@@ -1284,18 +1709,30 @@ export function EventsView({
         </div>
       ) : events.length === 0 ? (
         <div
-          className="rounded-2xl border border-dashed py-16 px-6 flex flex-col items-center text-center gap-2.5"
-          style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--surface)' }}
+          className="rounded-[24px] border py-16 px-6 flex flex-col items-center text-center gap-3.5"
+          style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
         >
-          <Calendar className="w-6 h-6" style={{ color: 'var(--muted)' }} />
-          <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
-            Ивентов пока нет
+          <span
+            className="w-12 h-12 rounded-2xl flex items-center justify-center"
+            style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+          >
+            <Calendar className="w-5 h-5" />
+          </span>
+          <div className="space-y-1">
+            <div className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
+              Ивентов пока нет
+            </div>
+            <p className="text-xs max-w-md" style={{ color: 'var(--muted)' }}>
+              {isOwner
+                ? 'Добавь ближайшие планы или прошедшие фестивали — к каждому можно привязать альбом и точку на карте.'
+                : 'Скоро здесь появятся прошедшие и запланированные мероприятия.'}
+            </p>
           </div>
           {isOwner && (
             <button
               type="button"
               onClick={openCreate}
-              className="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium cursor-pointer"
+              className="mt-1 inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-semibold cursor-pointer"
               style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
             >
               <Plus className="w-3.5 h-3.5" />
@@ -1314,13 +1751,13 @@ export function EventsView({
         />
       ) : (
         <div className="space-y-8">
-          {/* Upcoming Section: Hero + Grid */}
+          {/* Upcoming Section: Featured Poster + Responsive Cards */}
           {showUpcomingSection && upcoming.length > 0 && (
-            <section className="space-y-3.5">
+            <section className="space-y-4">
               {renderHeroUpcoming(upcoming[0])}
 
               {upcoming.length > 1 && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                   {upcoming.slice(1).map(renderUpcomingCard)}
                 </div>
               )}
@@ -1329,115 +1766,65 @@ export function EventsView({
 
           {filterTab === 'upcoming' && upcoming.length === 0 && (
             <div
-              className="rounded-2xl border border-dashed py-14 px-6 flex flex-col items-center text-center gap-2"
+              className="rounded-[24px] border border-dashed py-14 px-6 flex flex-col items-center text-center gap-2"
               style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--surface)' }}
             >
               <Calendar className="w-5 h-5" style={{ color: 'var(--muted)' }} />
               <div className="text-xs" style={{ color: 'var(--muted)' }}>
-                Запланированных ивентов пока нет
+                {searchQuery ? 'Ничего не нашлось среди ближайших ивентов' : 'Запланированных ивентов пока нет'}
               </div>
             </div>
           )}
 
-          {/* Past Events: Visual Timeline Grouped by Year */}
-          {showPastSection && past.length > 0 && (
-            <section className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-                    Где был
-                  </h2>
-                  <span className="text-xs font-mono" style={{ color: 'var(--muted)' }}>
-                    {filteredPast.length}
-                  </span>
-                </div>
-
-                {pastYears.length > 1 && (
-                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedYear('')}
-                      className="px-2.5 py-1 rounded-full text-xs border cursor-pointer transition-colors"
-                      style={
-                        selectedYear === ''
-                          ? {
-                              backgroundColor: 'var(--accent-soft)',
-                              borderColor: 'var(--accent-border)',
-                              color: 'var(--accent)',
-                            }
-                          : {
-                              backgroundColor: 'var(--surface)',
-                              borderColor: 'var(--border)',
-                              color: 'var(--text-2)',
-                            }
-                      }
+          {/* Past Events: Clean Responsive Poster Grid Grouped by Year */}
+          {showPastSection && filteredPast.length > 0 && (
+            <section className="space-y-7">
+              {pastByYear.map(([year, list]) => (
+                <div key={year} className="space-y-3.5">
+                  <div className="flex items-center gap-3">
+                    <span
+                      className="text-base font-bold font-mono tracking-tight"
+                      style={{ color: 'var(--text)' }}
                     >
-                      Все годы
-                    </button>
-                    {pastYears.map((y) => {
-                      const active = selectedYear === y;
-                      return (
-                        <button
-                          key={y}
-                          type="button"
-                          onClick={() => setSelectedYear(active ? '' : y)}
-                          className="px-2.5 py-1 rounded-full text-xs font-mono border cursor-pointer transition-colors"
-                          style={
-                            active
-                              ? {
-                                  backgroundColor: 'var(--accent-soft)',
-                                  borderColor: 'var(--accent-border)',
-                                  color: 'var(--accent)',
-                                }
-                              : {
-                                  backgroundColor: 'var(--surface)',
-                                  borderColor: 'var(--border)',
-                                  color: 'var(--text-2)',
-                                }
-                          }
-                        >
-                          {y}
-                        </button>
-                      );
-                    })}
+                      {year}
+                    </span>
+                    <div className="h-px flex-1" style={{ backgroundColor: 'var(--border)' }} />
+                    <span className="text-xs font-mono" style={{ color: 'var(--muted)' }}>
+                      {list.length} {pluralRu(list.length, 'ивент', 'ивента', 'ивентов')}
+                    </span>
                   </div>
-                )}
-              </div>
 
-              <div className="space-y-7">
-                {pastByYear.map(([year, list]) => (
-                  <div key={year} className="space-y-3">
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        className="text-sm font-bold font-mono tracking-tight"
-                        style={{ color: 'var(--text)' }}
-                      >
-                        {year}
-                      </span>
-                      <div className="h-px flex-1" style={{ backgroundColor: 'var(--border)' }} />
-                      <span className="text-[11px] font-mono" style={{ color: 'var(--muted)' }}>
-                        {list.length}
-                      </span>
-                    </div>
-
-                    <div className="ml-1.5 border-l" style={{ borderColor: 'var(--border-strong)' }}>
-                      {list.map(renderPastTimelineCard)}
-                    </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                    {list.map(renderPastPosterCard)}
                   </div>
-                ))}
-              </div>
+                </div>
+              ))}
             </section>
           )}
 
-          {filterTab === 'past' && past.length === 0 && (
+          {((filterTab === 'past' && filteredPast.length === 0) ||
+            (filterTab === 'all' && upcoming.length === 0 && filteredPast.length === 0)) && (
             <div
-              className="rounded-2xl border border-dashed py-14 px-6 flex flex-col items-center text-center gap-2"
+              className="rounded-[24px] border border-dashed py-14 px-6 flex flex-col items-center text-center gap-2.5"
               style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--surface)' }}
             >
               <Calendar className="w-5 h-5" style={{ color: 'var(--muted)' }} />
               <div className="text-xs" style={{ color: 'var(--muted)' }}>
-                Прошедших ивентов пока нет
+                {searchQuery || selectedYear ? 'По этому фильтру ничего не нашлось' : 'Прошедших ивентов пока нет'}
               </div>
+              {(searchQuery || selectedYear) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSelectedYear('');
+                  }}
+                  className="px-3.5 py-1.5 rounded-full border text-xs cursor-pointer"
+                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
+                >
+                  Сбросить фильтры
+                </button>
+              )}
             </div>
           )}
         </div>
