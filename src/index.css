@@ -76,6 +76,16 @@ body {
   overscroll-behavior-y: none;
 }
 
+::selection {
+  background-color: rgba(56, 104, 232, 0.22);
+  color: var(--text);
+}
+
+.dark ::selection {
+  background-color: rgba(94, 142, 255, 0.34);
+  color: #ffffff;
+}
+
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
