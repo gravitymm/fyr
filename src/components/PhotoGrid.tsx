@@ -452,14 +452,63 @@ export function PhotoGrid({
   useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+
+    let lastW = 0;
+    let prevW = 0;
+    let lastWinW = typeof window !== 'undefined' ? window.innerWidth : 0;
+    let lastChangeAt = 0;
+    let lockedAtMinW = false;
+
     const measure = () => {
       const w = Math.floor(el.getBoundingClientRect().width);
-      if (w > 0) setContainerWidth(w);
+      if (w <= 0) return;
+
+      const winW = window.innerWidth;
+      const now = performance.now();
+
+      // Genuine viewport resize resets oscillation lock immediately
+      if (winW !== lastWinW) {
+        lastWinW = winW;
+        lockedAtMinW = false;
+        prevW = 0;
+      }
+
+      if (w === lastW) return;
+
+      // Break scrollbar-induced A -> B -> A width oscillation within the same viewport width
+      if (
+        prevW > 0 &&
+        w === prevW &&
+        Math.abs(w - lastW) <= 24 &&
+        now - lastChangeAt < 400
+      ) {
+        const stableW = Math.min(w, lastW);
+        lockedAtMinW = true;
+        if (stableW !== lastW) {
+          lastW = stableW;
+          setContainerWidth(stableW);
+        }
+        return;
+      }
+
+      if (lockedAtMinW && Math.abs(w - lastW) <= 24) {
+        return;
+      }
+
+      prevW = lastW;
+      lastW = w;
+      lastChangeAt = now;
+      setContainerWidth(w);
     };
+
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
-    return () => ro.disconnect();
+    window.addEventListener('resize', measure, { passive: true });
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
   }, [loading, photos.length]);
 
   const groups = useMemo(() => {

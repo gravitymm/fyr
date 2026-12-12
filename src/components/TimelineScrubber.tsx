@@ -33,6 +33,8 @@ export function TimelineScrubber({
   const mobileRailRef = useRef<HTMLDivElement>(null);
 
   const [visible, setVisible] = useState(false);
+  const visibleRef = useRef(false);
+  visibleRef.current = visible;
   const [progress, setProgress] = useState(0); // 0..1
   const [activeLabel, setActiveLabel] = useState('');
   const [activeYear, setActiveYear] = useState('');
@@ -157,13 +159,22 @@ export function TimelineScrubber({
     };
   }, [visible]);
 
-  // Sync scroll progress & visibility with window scroll and resize
+  // Sync scroll progress & visibility with window scroll and resize (with hysteresis so threshold never flickers)
   useEffect(() => {
     const sync = (fromScroll = false) => {
       const scrollable = document.documentElement.scrollHeight - window.innerHeight;
-      const shouldShow = totalGridHeight > window.innerHeight * 1.25 && scrollable > 220;
-      setVisible(shouldShow);
-      if (!shouldShow) return;
+      const curVisible = visibleRef.current;
+      let nextVisible = curVisible;
+      if (!curVisible) {
+        if (totalGridHeight > window.innerHeight * 1.35 && scrollable > 260) nextVisible = true;
+      } else {
+        if (totalGridHeight < window.innerHeight * 1.15 || scrollable < 140) nextVisible = false;
+      }
+      if (nextVisible !== curVisible) {
+        visibleRef.current = nextVisible;
+        setVisible(nextVisible);
+      }
+      if (!nextVisible) return;
 
       const { minY, span } = getScrollBounds();
       const r = Math.max(0, Math.min(1, (window.scrollY - minY) / span));
