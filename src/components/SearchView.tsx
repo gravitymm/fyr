@@ -34,6 +34,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api';
+import { CustomSelect } from './CustomSelect';
 import { PhotoGrid } from './PhotoGrid';
 import { useConfirm } from './ConfirmDialog';
 import { ZipDownloadButton } from './ZipDownloadButton';
@@ -1667,17 +1668,17 @@ export function SearchView({
           </button>
         </form>
 
-        {/* Collapsible Filters Drawer (AI controls live on the "люди" row on home view) */}
+        {/* Collapsible Filters Drawer (concentric radii: R_outer = 20px = 16px inner pill + 4px padding) */}
         {(filtersOpen || (!showSubjectsHome && isIndexingNow)) && (
           <div
-            className="rounded-2xl border p-3 flex flex-wrap items-center justify-between gap-2.5 animate-fade"
+            className="rounded-[20px] border p-1 flex flex-wrap items-center justify-between gap-1.5 animate-fade"
             style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
           >
             {filtersOpen ? (
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1">
                 {/* Search Mode Pills */}
                 <div
-                  className="inline-flex p-0.5 rounded-full border text-[11px]"
+                  className="inline-flex items-center h-8 p-[3px] rounded-full border text-xs"
                   style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
                   role="group"
                   aria-label="Режим поиска"
@@ -1695,7 +1696,7 @@ export function SearchView({
                         key={m.id}
                         type="button"
                         onClick={() => setMode(m.id)}
-                        className="px-2.5 py-1 rounded-full transition-colors cursor-pointer"
+                        className="h-full px-2.5 rounded-full inline-flex items-center transition-colors cursor-pointer whitespace-nowrap"
                         style={
                           active
                             ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
@@ -1709,75 +1710,54 @@ export function SearchView({
                 </div>
 
                 {albums.length > 0 && (
-                  <select
+                  <CustomSelect
                     value={albumId}
-                    onChange={(e) => {
+                    onChange={(v) => {
                       clearSpecialModes();
-                      setAlbumId(e.target.value);
+                      setAlbumId(v);
                     }}
-                    aria-label="Фильтр по альбому"
-                    className="px-3 py-1.5 rounded-full border text-xs cursor-pointer focus:outline-none"
-                    style={{
-                      backgroundColor: albumId ? 'var(--accent-soft)' : 'var(--surface-2)',
-                      borderColor: albumId ? 'var(--accent-border)' : 'var(--border)',
-                      color: albumId ? 'var(--accent)' : 'var(--text-secondary)',
-                    }}
-                  >
-                    <option value="">Все альбомы</option>
-                    {albums.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
+                    ariaLabel="Фильтр по альбому"
+                    active={Boolean(albumId)}
+                    maxWidthClass="max-w-[220px]"
+                    options={[
+                      { value: '', label: 'Все альбомы' },
+                      ...albums.map((a) => ({ value: a.id, label: a.name })),
+                    ]}
+                  />
                 )}
 
                 {facets.cameras.length > 0 && (
-                  <select
+                  <CustomSelect
                     value={camera}
-                    onChange={(e) => {
+                    onChange={(v) => {
                       clearSpecialModes();
-                      setCamera(e.target.value);
+                      setCamera(v);
                     }}
-                    aria-label="Фильтр по камере"
-                    className="px-3 py-1.5 rounded-full border text-xs cursor-pointer focus:outline-none"
-                    style={{
-                      backgroundColor: camera ? 'var(--accent-soft)' : 'var(--surface-2)',
-                      borderColor: camera ? 'var(--accent-border)' : 'var(--border)',
-                      color: camera ? 'var(--accent)' : 'var(--text-secondary)',
-                    }}
-                  >
-                    <option value="">Камера</option>
-                    {facets.cameras.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
+                    ariaLabel="Фильтр по камере"
+                    active={Boolean(camera)}
+                    maxWidthClass="max-w-[200px]"
+                    options={[
+                      { value: '', label: 'Камера' },
+                      ...facets.cameras.map((c) => ({ value: c, label: c })),
+                    ]}
+                  />
                 )}
 
                 {facets.lenses.length > 0 && (
-                  <select
+                  <CustomSelect
                     value={lens}
-                    onChange={(e) => {
+                    onChange={(v) => {
                       clearSpecialModes();
-                      setLens(e.target.value);
+                      setLens(v);
                     }}
-                    aria-label="Фильтр по объективу"
-                    className="px-3 py-1.5 rounded-full border text-xs cursor-pointer focus:outline-none max-w-[180px]"
-                    style={{
-                      backgroundColor: lens ? 'var(--accent-soft)' : 'var(--surface-2)',
-                      borderColor: lens ? 'var(--accent-border)' : 'var(--border)',
-                      color: lens ? 'var(--accent)' : 'var(--text-secondary)',
-                    }}
-                  >
-                    <option value="">Объектив</option>
-                    {facets.lenses.map((l) => (
-                      <option key={l} value={l}>
-                        {l}
-                      </option>
-                    ))}
-                  </select>
+                    ariaLabel="Фильтр по объективу"
+                    active={Boolean(lens)}
+                    maxWidthClass="max-w-[200px]"
+                    options={[
+                      { value: '', label: 'Объектив' },
+                      ...facets.lenses.map((l) => ({ value: l, label: l })),
+                    ]}
+                  />
                 )}
               </div>
             ) : (
@@ -2131,7 +2111,7 @@ export function SearchView({
 
                   {/* Photos / Frames ("Рамки") Switcher */}
                   <div
-                    className="inline-flex p-0.5 rounded-full border text-xs mr-1"
+                    className="inline-flex items-center h-8 p-[3px] rounded-full border text-xs mr-1"
                     style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
                     role="group"
                     aria-label="Режим просмотра персонажа"
@@ -2139,7 +2119,7 @@ export function SearchView({
                     <button
                       type="button"
                       onClick={() => setClusterViewMode('photos')}
-                      className="px-2.5 py-1 rounded-full cursor-pointer transition-colors"
+                      className="h-full inline-flex items-center px-2.5 rounded-full cursor-pointer transition-colors"
                       style={
                         clusterViewMode === 'photos'
                           ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
@@ -2155,7 +2135,7 @@ export function SearchView({
                         setDeleteCropMode(false);
                         setDetachMode(false);
                       }}
-                      className="px-2.5 py-1 rounded-full cursor-pointer transition-colors"
+                      className="h-full inline-flex items-center px-2.5 rounded-full cursor-pointer transition-colors"
                       style={
                         clusterViewMode === 'frames'
                           ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
@@ -3099,7 +3079,7 @@ export function SearchView({
                   <div className="flex flex-wrap items-center gap-2">
                     <span>Быстрая сортировка — клик по карточке переносит её:</span>
                     <div
-                      className="inline-flex p-0.5 rounded-full border"
+                      className="inline-flex items-center h-8 p-[3px] rounded-full border"
                       style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
                       role="group"
                       aria-label="Целевая категория"
@@ -3117,7 +3097,7 @@ export function SearchView({
                             key={id}
                             type="button"
                             onClick={() => setQuickCategoryTarget(id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs cursor-pointer transition-colors"
+                            className="h-full inline-flex items-center gap-1 px-2.5 rounded-full text-xs cursor-pointer transition-colors"
                             style={
                               active
                                 ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)', fontWeight: 600 }
@@ -4168,13 +4148,13 @@ export function SearchView({
                 style={{ borderColor: 'var(--border)' }}
               >
                 <div
-                  className="inline-flex p-0.5 rounded-full border text-xs shrink-0"
+                  className="inline-flex items-center h-8 p-[3px] rounded-full border text-xs shrink-0"
                   style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
                 >
                   <button
                     type="button"
                     onClick={() => setMergeTab('similar')}
-                    className="px-3 py-1 rounded-full cursor-pointer transition-colors"
+                    className="h-full inline-flex items-center px-3 rounded-full cursor-pointer transition-colors"
                     style={
                       mergeTab === 'similar'
                         ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
@@ -4186,7 +4166,7 @@ export function SearchView({
                   <button
                     type="button"
                     onClick={() => setMergeTab('all')}
-                    className="px-3 py-1 rounded-full cursor-pointer transition-colors"
+                    className="h-full inline-flex items-center px-3 rounded-full cursor-pointer transition-colors"
                     style={
                       mergeTab === 'all'
                         ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
@@ -4198,7 +4178,7 @@ export function SearchView({
                 </div>
 
                 <div
-                  className="inline-flex p-0.5 rounded-full border text-[11px] shrink-0"
+                  className="inline-flex items-center h-8 p-[3px] rounded-full border text-[11px] shrink-0"
                   style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
                 >
                   {(
@@ -4213,7 +4193,7 @@ export function SearchView({
                       key={c.id}
                       type="button"
                       onClick={() => setMergeCategoryFilter(c.id)}
-                      className="px-2.5 py-1 rounded-full cursor-pointer transition-colors"
+                      className="h-full inline-flex items-center px-2.5 rounded-full cursor-pointer transition-colors"
                       style={
                         mergeCategoryFilter === c.id
                           ? { backgroundColor: 'var(--surface)', color: 'var(--text)', fontWeight: 500 }

@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { useConfirm } from './ConfirmDialog';
+import { CustomSelect } from './CustomSelect';
 import { hasOpenModalDialog, isEditableTarget } from '../utils/keyboard';
 import type { Album, EventItem, EventRole } from '../../shared/types';
 
@@ -1011,7 +1012,7 @@ export function EventsView({
         <div className="flex items-center gap-2 flex-wrap">
           {viewMode === 'feed' && events.length > 0 && (
             <div
-              className="inline-flex p-0.5 rounded-full border text-xs"
+              className="inline-flex items-center h-8 p-[3px] rounded-full border text-xs"
               style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
               role="group"
               aria-label="Фильтр ивентов"
@@ -1029,7 +1030,7 @@ export function EventsView({
                     key={tab.id}
                     type="button"
                     onClick={() => setFilterTab(tab.id)}
-                    className="px-3 py-1 rounded-full cursor-pointer transition-colors whitespace-nowrap"
+                    className="h-full px-3 rounded-full inline-flex items-center cursor-pointer transition-colors whitespace-nowrap"
                     style={
                       active
                         ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
@@ -1047,7 +1048,7 @@ export function EventsView({
         <div className="flex items-center gap-2">
           {(mappedEventsCount > 0 || isOwner) && events.length > 0 && (
             <div
-              className="inline-flex p-0.5 rounded-full border text-xs"
+              className="inline-flex items-center h-8 p-[3px] rounded-full border text-xs"
               style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
               role="group"
               aria-label="Режим"
@@ -1055,7 +1056,7 @@ export function EventsView({
               <button
                 type="button"
                 onClick={() => setViewMode('feed')}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full cursor-pointer transition-colors"
+                className="h-full inline-flex items-center gap-1 px-2.5 rounded-full cursor-pointer transition-colors"
                 style={
                   viewMode === 'feed'
                     ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
@@ -1068,7 +1069,7 @@ export function EventsView({
               <button
                 type="button"
                 onClick={() => setViewMode('map')}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full cursor-pointer transition-colors"
+                className="h-full inline-flex items-center gap-1 px-2.5 rounded-full cursor-pointer transition-colors"
                 style={
                   viewMode === 'map'
                     ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
@@ -1386,22 +1387,20 @@ export function EventsView({
                   />
                 </label>
 
-                <label className="block space-y-1">
+                <div className="block space-y-1">
                   <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Альбом в галерее</span>
-                  <select
+                  <CustomSelect
+                    variant="field"
+                    fullWidth
                     value={albumId}
-                    onChange={(e) => setAlbumId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border text-xs"
-                    style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
-                  >
-                    <option value="">Не привязан</option>
-                    {albums.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name} ({a.photoCount})
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    onChange={setAlbumId}
+                    ariaLabel="Альбом в галерее"
+                    options={[
+                      { value: '', label: 'Не привязан' },
+                      ...albums.map((a) => ({ value: a.id, label: `${a.name} (${a.photoCount})` })),
+                    ]}
+                  />
+                </div>
               </div>
 
               <label className="block space-y-1">

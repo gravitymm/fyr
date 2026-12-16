@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Loader2, Shield, Trash2, UploadCloud, X } from 'lucide-react';
 import { api } from '../api';
+import { CustomSelect } from './CustomSelect';
 import type { EventItem } from '../../shared/types';
 
 interface GuestPhotoSubmitModalProps {
@@ -384,23 +385,24 @@ export function GuestPhotoSubmitModal({
             </label>
           </div>
 
-          <label className="block space-y-1">
+          <div className="block space-y-1">
             <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Ивент</span>
-            <select
+            <CustomSelect
               disabled={submitting}
               value={eventId}
-              onChange={(e) => setEventId(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border text-xs"
-              style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
-            >
-              <option value="">Без ивента</option>
-              {events.map((ev) => (
-                <option key={ev.id} value={ev.id}>
-                  {ev.title} ({ev.startDate.slice(0, 4)})
-                </option>
-              ))}
-            </select>
-          </label>
+              onChange={setEventId}
+              variant="field"
+              fullWidth
+              ariaLabel="Ивент"
+              options={[
+                { value: '', label: 'Без ивента' },
+                ...events.map((ev) => ({
+                  value: ev.id,
+                  label: `${ev.title} (${ev.startDate.slice(0, 4)})`,
+                })),
+              ]}
+            />
+          </div>
 
           <label className="block space-y-1">
             <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Подпись</span>

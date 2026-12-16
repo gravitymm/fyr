@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { FileArchive, Heart, Lock, MapPin, Plus, Trash2, UploadCloud, X } from 'lucide-react';
 import { MapPicker } from './MapPicker';
+import { CustomSelect } from './CustomSelect';
 import type { Album } from '../../shared/types';
 
 const ARCHIVE_EXT_RE = /\.(zip|7z|rar|tar|tgz|tar\.gz|gz)$/i;
@@ -531,20 +532,20 @@ export function UploadModal({
                 </button>
               </div>
             ) : (
-              <select
+              <CustomSelect
                 value={albumId}
-                onChange={(e) => setAlbumId(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border text-xs"
-                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
-              >
-                <option value="">Без альбома</option>
-                {albums.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                    {a.isPrivate ? ' (приватный)' : ''}
-                  </option>
-                ))}
-              </select>
+                onChange={setAlbumId}
+                variant="field"
+                fullWidth
+                ariaLabel="Альбом"
+                options={[
+                  { value: '', label: 'Без альбома' },
+                  ...albums.map((a) => ({
+                    value: a.id,
+                    label: `${a.name}${a.isPrivate ? ' (приватный)' : ''}`,
+                  })),
+                ]}
+              />
             )}
           </div>
 

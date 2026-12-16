@@ -471,7 +471,7 @@ export function AboutPage({
 
   return (
     <div
-      className="w-full min-h-[calc(100vh-3.5rem)] px-4 md:px-8 py-5 pb-20 md:pb-16"
+      className="w-full px-4 md:px-8 py-4 md:py-5 pb-8 md:pb-6"
       onClick={() => {
         if (presetsOpen) setPresetsOpen(false);
       }}
@@ -576,7 +576,7 @@ export function AboutPage({
 
                 {presetsOpen && (
                   <div
-                    className="animate-fade-in absolute right-0 mt-2 w-64 rounded-2xl border p-1.5 shadow-2xl z-40 space-y-1"
+                    className="animate-fade-in absolute right-0 mt-2 w-64 rounded-[18px] border p-1.5 shadow-2xl z-40 space-y-0.5 backdrop-blur-xl"
                     style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
                   >
                     {BENTO_PRESETS_12.map((p) => (
@@ -584,7 +584,7 @@ export function AboutPage({
                         key={p.id}
                         type="button"
                         onClick={() => applyPreset(p.id)}
-                        className="w-full text-left px-3 py-2 rounded-xl transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
+                        className="w-full text-left px-3 py-2 rounded-[12px] transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
                       >
                         <div className="text-xs font-semibold" style={{ color: 'var(--text)' }}>
                           {p.label}

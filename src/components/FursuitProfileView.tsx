@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AboutProfile, PhotoWithMe, TalksInSuitRule } from '../../shared/types';
+import { CustomSelect } from './CustomSelect';
 
 interface FursuitProfileViewProps {
   profile: AboutProfile;
@@ -286,17 +287,19 @@ export function FursuitProfileView({
                   <label className="text-[11px]" style={{ color: 'var(--muted)' }}>
                     Голос в сьюте
                   </label>
-                  <select
+                  <CustomSelect
                     value={talksInSuit}
-                    onChange={(e) => setTalksInSuit(e.target.value as TalksInSuitRule)}
-                    className="w-full px-3 py-1.5 rounded-xl border text-xs focus:outline-none"
-                    style={fieldStyle}
-                  >
-                    <option value="hidden">Не показывать</option>
-                    <option value="yes">Говорю в сьюте</option>
-                    <option value="quiet">Говорю редко</option>
-                    <option value="no">Только жесты</option>
-                  </select>
+                    onChange={(v) => setTalksInSuit(v as TalksInSuitRule)}
+                    variant="field"
+                    fullWidth
+                    ariaLabel="Голос в сьюте"
+                    options={[
+                      { value: 'hidden', label: 'Не показывать' },
+                      { value: 'yes', label: 'Говорю в сьюте' },
+                      { value: 'quiet', label: 'Говорю редко' },
+                      { value: 'no', label: 'Только жесты' },
+                    ]}
+                  />
                 </div>
                 <div className="space-y-1">
                   <label className="text-[11px]" style={{ color: 'var(--muted)' }}>

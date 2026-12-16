@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Aperture,
   ArrowUpRight,
@@ -38,6 +38,90 @@ import type {
 import { CustomTileContent } from '../CustomTileBuilderModal';
 import { type BentoDataset, resolveHref } from './bentoGrid12';
 import { BentoMiniMap } from './BentoMiniMap';
+
+function AutoFitBox({
+  disabled,
+  depsKey,
+  className = '',
+  children,
+}: {
+  disabled?: boolean;
+  depsKey?: string | number;
+  className?: string;
+  children: ReactNode;
+}) {
+  const outerRef = useRef<HTMLDivElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+
+  useLayoutEffect(() => {
+    const inner = innerRef.current;
+    const outer = outerRef.current;
+    if (disabled || !outer || !inner) {
+      if (inner) {
+        inner.style.transform = 'none';
+        inner.style.width = '100%';
+      }
+      setScale(1);
+      return;
+    }
+
+    const recalc = () => {
+      const availH = outer.clientHeight;
+      const availW = outer.clientWidth;
+      if (availH <= 4 || availW <= 4) return;
+
+      inner.style.transform = 'none';
+      inner.style.width = '100%';
+      if (inner.scrollHeight <= availH + 1) {
+        setScale(1);
+        return;
+      }
+
+      let lo = 0.4;
+      let hi = 1;
+      let best = lo;
+      for (let i = 0; i < 7; i += 1) {
+        const mid = (lo + hi) / 2;
+        inner.style.width = `${(100 / mid).toFixed(3)}%`;
+        const scaledH = inner.scrollHeight * mid;
+        if (scaledH <= availH + 0.5) {
+          best = mid;
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+      const finalScale = Math.max(0.4, Math.min(1, Math.floor(best * 1000) / 1000));
+      inner.style.width = finalScale < 1 ? `${(100 / finalScale).toFixed(3)}%` : '100%';
+      inner.style.transform = finalScale < 1 ? `scale(${finalScale})` : 'none';
+      setScale(finalScale);
+    };
+
+    recalc();
+    const ro = new ResizeObserver(recalc);
+    ro.observe(outer);
+    return () => ro.disconnect();
+  }, [disabled, depsKey]);
+
+  return (
+    <div
+      ref={outerRef}
+      className={`flex-1 min-h-0 overflow-hidden relative ${className}`}
+    >
+      <div
+        ref={innerRef}
+        style={{
+          transformOrigin: 'top left',
+          width: !disabled && scale < 1 ? `${(100 / scale).toFixed(3)}%` : '100%',
+          transform: !disabled && scale < 1 ? `scale(${scale})` : 'none',
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
 
 function BlinkIcon({ className, style }: { className?: string; style?: React.CSSProperties }) {
   return (
@@ -827,52 +911,55 @@ export function BentoTileRenderer({
             Добавь ссылки в настройках
           </div>
         ) : (
-          <div
-            className={`grid ${useTwoCols ? 'grid-cols-2' : 'grid-cols-1'} auto-rows-max content-start gap-2 flex-1 min-h-0 overflow-y-auto no-scrollbar`}
+          <AutoFitBox
+            disabled={isMobile}
+            depsKey={`${tile.w}x${tile.h}-${links.length}-${links.map((l) => l.label + l.value).join('|')}`}
           >
-            {links.map((link) => {
-              const { visual, href, isDiscordCopy, handleClick } = renderLinkAction(
-                link,
-                interactive,
-                onCopySuccess,
-                onNavigatePath
-              );
-              const Icon = visual.Icon;
-              return (
-                <a
-                  key={link.id}
-                  href={isDiscordCopy ? '#copy' : href || '#'}
-                  target={!isDiscordCopy && href && !href.startsWith('/') ? '_blank' : undefined}
-                  rel={!isDiscordCopy && href && !href.startsWith('/') ? 'noreferrer' : undefined}
-                  onClick={handleClick}
-                  className="group/lnk rounded-xl border px-2.5 py-2 flex items-center gap-2 min-w-0 overflow-hidden transition-colors hover:border-[var(--accent-border)] cursor-pointer"
-                  style={{ backgroundColor: chipBg, borderColor: chipBorder }}
-                >
-                  <span
-                    className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
-                    style={{ backgroundColor: visual.bg, color: visual.color }}
+            <div className={`grid ${useTwoCols ? 'grid-cols-2' : 'grid-cols-1'} auto-rows-max content-start gap-2`}>
+              {links.map((link) => {
+                const { visual, href, isDiscordCopy, handleClick } = renderLinkAction(
+                  link,
+                  interactive,
+                  onCopySuccess,
+                  onNavigatePath
+                );
+                const Icon = visual.Icon;
+                return (
+                  <a
+                    key={link.id}
+                    href={isDiscordCopy ? '#copy' : href || '#'}
+                    target={!isDiscordCopy && href && !href.startsWith('/') ? '_blank' : undefined}
+                    rel={!isDiscordCopy && href && !href.startsWith('/') ? 'noreferrer' : undefined}
+                    onClick={handleClick}
+                    className="group/lnk rounded-xl border px-2.5 py-2 flex items-center gap-2 min-w-0 overflow-hidden transition-colors hover:border-[var(--accent-border)] cursor-pointer"
+                    style={{ backgroundColor: chipBg, borderColor: chipBorder }}
                   >
-                    <Icon className="w-3.5 h-3.5" />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-xs font-semibold truncate leading-tight" style={{ color: textMain }}>
-                      {link.label}
+                    <span
+                      className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+                      style={{ backgroundColor: visual.bg, color: visual.color }}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
                     </span>
-                    {link.value && (
-                      <span className="block text-[11px] truncate leading-tight mt-0.5" style={{ color: textMuted }}>
-                        {link.value}
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-xs font-semibold truncate leading-tight" style={{ color: textMain }}>
+                        {link.label}
                       </span>
+                      {link.value && (
+                        <span className="block text-[11px] truncate leading-tight mt-0.5" style={{ color: textMuted }}>
+                          {link.value}
+                        </span>
+                      )}
+                    </span>
+                    {isDiscordCopy ? (
+                      <Copy className="w-3 h-3 shrink-0 opacity-50 group-hover/lnk:opacity-100" style={{ color: textMuted }} />
+                    ) : (
+                      <ArrowUpRight className="w-3.5 h-3.5 shrink-0 opacity-50 group-hover/lnk:opacity-100" style={{ color: textMuted }} />
                     )}
-                  </span>
-                  {isDiscordCopy ? (
-                    <Copy className="w-3 h-3 shrink-0 opacity-50 group-hover/lnk:opacity-100" style={{ color: textMuted }} />
-                  ) : (
-                    <ArrowUpRight className="w-3.5 h-3.5 shrink-0 opacity-50 group-hover/lnk:opacity-100" style={{ color: textMuted }} />
-                  )}
-                </a>
-              );
-            })}
-          </div>
+                  </a>
+                );
+              })}
+            </div>
+          </AutoFitBox>
         )}
       </div>
     );
@@ -954,41 +1041,43 @@ export function BentoTileRenderer({
             Персонажей пока нет
           </div>
         ) : (
-          <div
-            className="grid gap-2 flex-1 min-h-0 overflow-y-auto no-scrollbar"
-            style={{
-              gridTemplateColumns: `repeat(${Math.max(
-                1,
-                Math.min(shown.length, !isMobile && tile.w >= 8 ? 4 : isNarrowW ? 2 : 4)
-              )}, minmax(0, 1fr))`,
-            }}
-          >
-            {shown.map((sub) => (
-              <button
-                key={sub.id}
-                type="button"
-                onClick={() => interactive && onNavigatePath(`/search/person/${encodeURIComponent(sub.id)}`)}
-                className={`group/sub relative rounded-xl overflow-hidden border text-left ${
-                  interactive ? 'cursor-pointer hover:border-[var(--accent-border)]' : 'cursor-default'
-                }`}
-                style={{ backgroundColor: chipBg, borderColor: chipBorder, minHeight: '78px' }}
-              >
-                {sub.coverCropUrl && (
-                  <img
-                    src={sub.coverCropUrl}
-                    alt={sub.name || 'Персонаж'}
-                    loading="lazy"
-                    className="w-full h-full object-cover block transition-transform duration-300 group-hover/sub:scale-105"
-                  />
-                )}
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/80 to-transparent" />
-                <div className="absolute inset-x-1.5 bottom-1.5 flex items-end justify-between gap-1">
-                  <span className="text-[10px] font-semibold text-white truncate">{sub.name || 'без имени'}</span>
-                  <span className="text-[9px] font-mono text-white/80 shrink-0">{sub.photoCount}</span>
-                </div>
-              </button>
-            ))}
-          </div>
+          <AutoFitBox disabled={isMobile} depsKey={`${tile.w}x${tile.h}-${shown.length}`}>
+            <div
+              className="grid gap-2"
+              style={{
+                gridTemplateColumns: `repeat(${Math.max(
+                  1,
+                  Math.min(shown.length, !isMobile && tile.w >= 8 ? 4 : isNarrowW ? 2 : 4)
+                )}, minmax(0, 1fr))`,
+              }}
+            >
+              {shown.map((sub) => (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => interactive && onNavigatePath(`/search/person/${encodeURIComponent(sub.id)}`)}
+                  className={`group/sub relative rounded-xl overflow-hidden border text-left aspect-square ${
+                    interactive ? 'cursor-pointer hover:border-[var(--accent-border)]' : 'cursor-default'
+                  }`}
+                  style={{ backgroundColor: chipBg, borderColor: chipBorder }}
+                >
+                  {sub.coverCropUrl && (
+                    <img
+                      src={sub.coverCropUrl}
+                      alt={sub.name || 'Персонаж'}
+                      loading="lazy"
+                      className="w-full h-full object-cover block transition-transform duration-300 group-hover/sub:scale-105"
+                    />
+                  )}
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/80 to-transparent" />
+                  <div className="absolute inset-x-1.5 bottom-1.5 flex items-end justify-between gap-1">
+                    <span className="text-[10px] font-semibold text-white truncate">{sub.name || 'без имени'}</span>
+                    <span className="text-[9px] font-mono text-white/80 shrink-0">{sub.photoCount}</span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </AutoFitBox>
         )}
       </div>
     );
@@ -1343,35 +1432,37 @@ export function BentoTileRenderer({
             Пока нет ивентов
           </div>
         ) : (
-          <div className="flex-1 min-h-0 flex flex-col justify-start gap-2 overflow-y-auto no-scrollbar">
-            {shown.map((ev) => (
-              <div
-                key={ev.id}
-                className="rounded-xl border px-2.5 py-2 flex items-center justify-between gap-2 min-w-0 shrink-0"
-                style={{
-                  backgroundColor: !ev.isPast ? 'var(--accent-soft)' : chipBg,
-                  borderColor: !ev.isPast ? 'var(--accent-border)' : chipBorder,
-                }}
-              >
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold truncate" style={{ color: textMain }}>
-                    {ev.title}
+          <AutoFitBox disabled={isMobile} depsKey={`${tile.w}x${tile.h}-${shown.length}`}>
+            <div className="flex flex-col justify-start gap-2">
+              {shown.map((ev) => (
+                <div
+                  key={ev.id}
+                  className="rounded-xl border px-2.5 py-2 flex items-center justify-between gap-2 min-w-0 shrink-0"
+                  style={{
+                    backgroundColor: !ev.isPast ? 'var(--accent-soft)' : chipBg,
+                    borderColor: !ev.isPast ? 'var(--accent-border)' : chipBorder,
+                  }}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold truncate" style={{ color: textMain }}>
+                      {ev.title}
+                    </div>
+                    <div className="text-[11px] truncate" style={{ color: textMuted }}>
+                      {[ev.dateLabel, !isNarrowW ? ev.location : ''].filter(Boolean).join(' · ')}
+                    </div>
                   </div>
-                  <div className="text-[11px] truncate" style={{ color: textMuted }}>
-                    {[ev.dateLabel, !isNarrowW ? ev.location : ''].filter(Boolean).join(' · ')}
-                  </div>
+                  {!ev.isPast && !isNarrowW && (
+                    <span
+                      className="px-2 py-0.5 rounded-full text-[10px] font-medium shrink-0"
+                      style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                    >
+                      Скоро
+                    </span>
+                  )}
                 </div>
-                {!ev.isPast && !isNarrowW && (
-                  <span
-                    className="px-2 py-0.5 rounded-full text-[10px] font-medium shrink-0"
-                    style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                  >
-                    Скоро
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          </AutoFitBox>
         )}
       </div>
     );
@@ -1432,34 +1523,36 @@ export function BentoTileRenderer({
             ))}
           </div>
         ) : (
-          <div className="flex-1 min-h-0 flex flex-col justify-start gap-2 overflow-y-auto no-scrollbar">
-            {shown.map((alb) => (
-              <button
-                key={alb.id}
-                type="button"
-                onClick={() => interactive && onOpenAlbumById(alb.id)}
-                className="rounded-xl border px-2.5 py-1.5 flex items-center gap-2.5 text-left transition-colors hover:border-[var(--accent-border)] cursor-pointer min-w-0 shrink-0"
-                style={{ backgroundColor: chipBg, borderColor: chipBorder }}
-              >
-                <div
-                  className="w-8 h-8 rounded-lg overflow-hidden shrink-0 flex items-center justify-center"
-                  style={{ backgroundColor: 'var(--surface)' }}
+          <AutoFitBox disabled={isMobile} depsKey={`${tile.w}x${tile.h}-${shown.length}`}>
+            <div className="flex flex-col justify-start gap-2">
+              {shown.map((alb) => (
+                <button
+                  key={alb.id}
+                  type="button"
+                  onClick={() => interactive && onOpenAlbumById(alb.id)}
+                  className="rounded-xl border px-2.5 py-1.5 flex items-center gap-2.5 text-left transition-colors hover:border-[var(--accent-border)] cursor-pointer min-w-0 shrink-0"
+                  style={{ backgroundColor: chipBg, borderColor: chipBorder }}
                 >
-                  {alb.coverUrl ? (
-                    <img src={alb.coverUrl} alt="" loading="lazy" className="w-full h-full object-cover block" />
-                  ) : (
-                    <FolderOpen className="w-3.5 h-3.5" style={{ color: textMuted }} />
-                  )}
-                </div>
-                <span className="text-xs font-medium truncate flex-1" style={{ color: textMain }}>
-                  {alb.name}
-                </span>
-                <span className="text-[11px] font-mono shrink-0" style={{ color: textMuted }}>
-                  {alb.photoCount}
-                </span>
-              </button>
-            ))}
-          </div>
+                  <div
+                    className="w-8 h-8 rounded-lg overflow-hidden shrink-0 flex items-center justify-center"
+                    style={{ backgroundColor: 'var(--surface)' }}
+                  >
+                    {alb.coverUrl ? (
+                      <img src={alb.coverUrl} alt="" loading="lazy" className="w-full h-full object-cover block" />
+                    ) : (
+                      <FolderOpen className="w-3.5 h-3.5" style={{ color: textMuted }} />
+                    )}
+                  </div>
+                  <span className="text-xs font-medium truncate flex-1" style={{ color: textMain }}>
+                    {alb.name}
+                  </span>
+                  <span className="text-[11px] font-mono shrink-0" style={{ color: textMuted }}>
+                    {alb.photoCount}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </AutoFitBox>
         )}
       </div>
     );
@@ -1492,88 +1585,98 @@ export function BentoTileRenderer({
             Список пуст
           </div>
         ) : useGrid ? (
-          <div
-            className={`grid ${
-              gridCols === 3 ? 'grid-cols-3' : 'grid-cols-1 sm:grid-cols-2'
-            } auto-rows-max content-start gap-2 flex-1 min-h-0 overflow-y-auto no-scrollbar`}
+          <AutoFitBox
+            disabled={isMobile}
+            depsKey={`grid-${tile.w}x${tile.h}-${items.map((i) => `${i.label}:${i.value}:${i.sub || ''}`).join('|')}`}
           >
-            {items.map((item, idx) => {
-              const vis = getGearVisual(item.value);
-              const Icon = vis.Icon;
-              const spanFullRow = gridCols === 2 && items.length % 2 === 1 && idx === items.length - 1;
-              return (
+            <div
+              className={`grid ${
+                gridCols === 3 ? 'grid-cols-3' : 'grid-cols-1 sm:grid-cols-2'
+              } auto-rows-max content-start gap-2`}
+            >
+              {items.map((item, idx) => {
+                const vis = getGearVisual(item.value);
+                const Icon = vis.Icon;
+                const spanFullRow = gridCols === 2 && items.length % 2 === 1 && idx === items.length - 1;
+                return (
+                  <div
+                    key={item.id}
+                    className={`rounded-xl border p-2.5 flex flex-col gap-1.5 min-w-0 overflow-hidden ${
+                      spanFullRow ? 'sm:col-span-2' : ''
+                    }`}
+                    style={{ backgroundColor: chipBg, borderColor: chipBorder }}
+                  >
+                    <div className="flex items-center justify-between gap-2 min-w-0 shrink-0">
+                      <span
+                        className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0"
+                        style={{ backgroundColor: vis.bg, color: vis.color }}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                      </span>
+                      {item.value && (
+                        <span
+                          className="px-2 py-0.5 rounded-md text-[10px] font-medium truncate"
+                          style={{ backgroundColor: 'var(--surface)', color: textMuted }}
+                        >
+                          {item.value}
+                        </span>
+                      )}
+                    </div>
+                    <div className="min-w-0 space-y-0.5">
+                      <div
+                        className="text-xs font-semibold leading-snug line-clamp-2 break-words"
+                        style={{ color: textMain }}
+                      >
+                        {item.label}
+                      </div>
+                      {item.sub && (
+                        <div
+                          className="text-[11px] leading-snug line-clamp-2 break-words"
+                          style={{ color: textMuted }}
+                        >
+                          {item.sub}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </AutoFitBox>
+        ) : (
+          <AutoFitBox
+            disabled={isMobile}
+            depsKey={`list-${tile.w}x${tile.h}-${items.map((i) => `${i.label}:${i.value}:${i.sub || ''}`).join('|')}`}
+          >
+            <div className="flex flex-col justify-start gap-2">
+              {items.map((item) => (
                 <div
                   key={item.id}
-                  className={`rounded-xl border p-2.5 flex flex-col gap-1.5 min-w-0 overflow-hidden ${
-                    spanFullRow ? 'sm:col-span-2' : ''
-                  }`}
+                  className="rounded-xl border px-3 py-2 flex items-center justify-between gap-2 min-w-0 shrink-0"
                   style={{ backgroundColor: chipBg, borderColor: chipBorder }}
                 >
-                  <div className="flex items-center justify-between gap-2 min-w-0 shrink-0">
-                    <span
-                      className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0"
-                      style={{ backgroundColor: vis.bg, color: vis.color }}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                    </span>
-                    {item.value && (
-                      <span
-                        className="px-2 py-0.5 rounded-md text-[10px] font-medium truncate"
-                        style={{ backgroundColor: 'var(--surface)', color: textMuted }}
-                      >
-                        {item.value}
-                      </span>
-                    )}
-                  </div>
-                  <div className="min-w-0 space-y-0.5">
-                    <div
-                      className="text-xs font-semibold leading-snug line-clamp-2 break-words"
-                      style={{ color: textMain }}
-                    >
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold truncate" style={{ color: textMain }}>
                       {item.label}
                     </div>
                     {item.sub && (
-                      <div
-                        className="text-[11px] leading-snug line-clamp-2 break-words"
-                        style={{ color: textMuted }}
-                      >
+                      <div className="text-[11px] truncate mt-0.5" style={{ color: textMuted }}>
                         {item.sub}
                       </div>
                     )}
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="flex-1 min-h-0 flex flex-col justify-start gap-2.5 overflow-y-auto no-scrollbar">
-            {items.map((item) => (
-              <div
-                key={item.id}
-                className="rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-2 min-w-0 shrink-0"
-                style={{ backgroundColor: chipBg, borderColor: chipBorder }}
-              >
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold truncate" style={{ color: textMain }}>
-                    {item.label}
-                  </div>
-                  {item.sub && tile.h >= 3 && (
-                    <div className="text-[11px] truncate mt-0.5" style={{ color: textMuted }}>
-                      {item.sub}
-                    </div>
+                  {item.value && !isNarrowW && (
+                    <span
+                      className="px-2 py-0.5 rounded-md text-[10px] font-medium shrink-0"
+                      style={{ backgroundColor: 'var(--surface)', color: textMuted }}
+                    >
+                      {item.value}
+                    </span>
                   )}
                 </div>
-                {item.value && !isNarrowW && (
-                  <span
-                    className="px-2 py-0.5 rounded-md text-[10px] font-medium shrink-0"
-                    style={{ backgroundColor: 'var(--surface)', color: textMuted }}
-                  >
-                    {item.value}
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          </AutoFitBox>
         )}
       </div>
     );
@@ -1584,18 +1687,20 @@ export function BentoTileRenderer({
     const btnHref = resolveHref(tile.buttonUrl || '');
     return (
       <div className="relative z-10 w-full h-full flex flex-col justify-between gap-2.5 min-h-0">
-        <div className="space-y-1.5 min-w-0 flex-1 overflow-y-auto no-scrollbar">
-          {tile.title && (
-            <h2 className="text-xs sm:text-sm font-semibold truncate" style={{ color: textMain }}>
-              {tile.title}
-            </h2>
-          )}
-          {tile.text && (
-            <p className="text-xs sm:text-[13px] leading-relaxed whitespace-pre-line" style={{ color: textSub }}>
-              {tile.text}
-            </p>
-          )}
-        </div>
+        <AutoFitBox disabled={isMobile} depsKey={`${tile.w}x${tile.h}-${tile.title || ''}-${tile.text || ''}`}>
+          <div className="space-y-1.5 min-w-0">
+            {tile.title && (
+              <h2 className="text-xs sm:text-sm font-semibold truncate" style={{ color: textMain }}>
+                {tile.title}
+              </h2>
+            )}
+            {tile.text && (
+              <p className="text-xs sm:text-[13px] leading-relaxed whitespace-pre-line" style={{ color: textSub }}>
+                {tile.text}
+              </p>
+            )}
+          </div>
+        </AutoFitBox>
         {tile.buttonLabel && btnHref && (
           <div className="shrink-0">
             <a

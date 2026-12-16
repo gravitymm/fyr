@@ -38,6 +38,7 @@ import {
   getCatalogItem12,
 } from './bentoGrid12';
 import { BentoTileRenderer, getImagePosClass, getLinkVisual } from './BentoTileRenderer';
+import { CustomSelect } from '../CustomSelect';
 
 interface BentoEditorDrawerProps {
   tile: BentoTile;
@@ -1083,10 +1084,10 @@ export function BentoEditorDrawer({
                   style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
                 >
                   <div className="flex items-center gap-1.5">
-                    <select
+                    <CustomSelect
+                      variant="field"
                       value={st.autoKey || 'custom'}
-                      onChange={(e) => {
-                        const v = e.target.value;
+                      onChange={(v) => {
                         const next = [...(tile.statsItems || [])];
                         next[idx] = {
                           ...st,
@@ -1095,15 +1096,16 @@ export function BentoEditorDrawer({
                         };
                         onUpdate({ statsItems: next });
                       }}
-                      className="px-2 py-1.5 rounded-lg border text-xs focus:outline-none"
-                      style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text)' }}
-                    >
-                      <option value="photos">Авто: Фото</option>
-                      <option value="albums">Авто: Альбомы</option>
-                      <option value="people">Авто: Люди</option>
-                      <option value="events">Авто: Ивенты</option>
-                      <option value="custom">Своё значение</option>
-                    </select>
+                      ariaLabel="Источник счётчика"
+                      className="h-8 rounded-lg px-2 shrink-0"
+                      options={[
+                        { value: 'photos', label: 'Авто: Фото' },
+                        { value: 'albums', label: 'Авто: Альбомы' },
+                        { value: 'people', label: 'Авто: Люди' },
+                        { value: 'events', label: 'Авто: Ивенты' },
+                        { value: 'custom', label: 'Своё значение' },
+                      ]}
+                    />
                     <input
                       type="text"
                       value={st.label}

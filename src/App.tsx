@@ -2464,7 +2464,7 @@ export default function App() {
           )}
         </div>
       ) : route.tab === 'about' ? (
-        <main className="flex-1 pb-12">{renderAboutContent(false)}</main>
+        <main className="flex-1">{renderAboutContent(false)}</main>
       ) : (
         <div className="flex-1 flex min-w-0">
           <Sidebar

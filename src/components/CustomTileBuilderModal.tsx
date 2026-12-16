@@ -467,7 +467,7 @@ export function CustomTileBuilderModal({
               </span>
               {/* Tone selector */}
               <div
-                className="inline-flex p-0.5 rounded-full border text-[11px]"
+                className="inline-flex items-center h-7 p-[2px] rounded-full border text-[11px]"
                 style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
               >
                 {(
@@ -481,7 +481,7 @@ export function CustomTileBuilderModal({
                     key={t.id}
                     type="button"
                     onClick={() => onChange({ tone: t.id })}
-                    className="px-2 py-0.5 rounded-full cursor-pointer transition-colors"
+                    className="h-full inline-flex items-center px-2.5 rounded-full cursor-pointer transition-colors"
                     style={
                       tile.tone === t.id
                         ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }

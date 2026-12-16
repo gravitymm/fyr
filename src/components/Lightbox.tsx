@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowUpRight,
   Calendar,
   Camera,
   ChevronLeft,
@@ -28,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api';
+import { CustomSelect } from './CustomSelect';
 import { MapPicker } from './MapPicker';
 import { useConfirm } from './ConfirmDialog';
 import { isEditableTarget } from '../utils/keyboard';
@@ -473,7 +475,7 @@ export function Lightbox({
   ]);
 
   useEffect(() => {
-    if (!photo || !infoOpen || !allowMetadata) {
+    if (!photo || !allowMetadata) {
       setDetectedSubjects([]);
       setHoveredSubjectId(null);
       return;
@@ -491,7 +493,7 @@ export function Lightbox({
     return () => {
       cancelled = true;
     };
-  }, [photo?.id, infoOpen, allowMetadata]);
+  }, [photo?.id, allowMetadata]);
 
   const wantOriginal = Boolean(photo && scale > 1.01 && allowDownload);
 
@@ -1014,7 +1016,7 @@ export function Lightbox({
           />
 
           {/* Detected Face / Fursuit Head Bounding Box Overlay (synced with rendered image + zoom/pan) */}
-          {infoOpen && detectedSubjects.length > 0 && renderedRect && (
+          {mediumLoaded && detectedSubjects.length > 0 && renderedRect && (
             <div
               className="absolute pointer-events-none z-10 will-change-transform"
               style={{
@@ -1024,48 +1026,74 @@ export function Lightbox({
                 transition: isDragging ? 'none' : 'transform 120ms cubic-bezier(0.2, 0, 0, 1)',
               }}
             >
-              {detectedSubjects.map((sub) => {
-                const isActive = hoveredSubjectId === sub.id;
-                const anotherActive = hoveredSubjectId !== null && !isActive;
-                return (
-                  <button
-                    key={sub.id}
-                    type="button"
-                    aria-label={sub.clusterName || 'Персонаж'}
-                    onMouseEnter={() => setHoveredSubjectId(sub.id)}
-                    onMouseLeave={() => setHoveredSubjectId((cur) => (cur === sub.id ? null : cur))}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (sub.clusterId && onOpenSubject) {
-                        onOpenSubject(sub.clusterId);
-                      }
-                    }}
-                    className={`absolute rounded-xl transition-all duration-150 ${
-                      isZoomed ? 'pointer-events-none' : 'pointer-events-auto cursor-pointer'
-                    } ${
-                      isActive
-                        ? 'border-2 border-sky-400 bg-sky-400/10 shadow-[0_0_22px_rgba(56,189,248,0.45)] z-20'
-                        : anotherActive
-                          ? 'border border-white/25 opacity-25'
-                          : 'border border-white/45 shadow-[0_0_0_1px_rgba(0,0,0,0.4)] hover:border-sky-400'
-                    }`}
-                    style={{
-                      left: `${sub.box.x * 100}%`,
-                      top: `${sub.box.y * 100}%`,
-                      width: `${sub.box.w * 100}%`,
-                      height: `${sub.box.h * 100}%`,
-                    }}
-                  >
-                    {isActive && (
-                      <span
-                        className="absolute left-1/2 -translate-x-1/2 -bottom-7 px-2.5 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap bg-black/85 text-white border border-sky-400/50 backdrop-blur-md shadow-lg pointer-events-none"
-                      >
-                        {sub.clusterName || 'Персонаж'}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+              {detectedSubjects
+                .filter((sub) => infoOpen || Boolean(sub.clusterId && sub.clusterName?.trim()))
+                .map((sub) => {
+                  const isActive = hoveredSubjectId === sub.id;
+                  const anotherActive = hoveredSubjectId !== null && !isActive;
+                  const label = sub.clusterName?.trim() || 'Персонаж';
+                  const canOpen = Boolean(sub.clusterId && onOpenSubject);
+                  const placeAbove = sub.box.y + sub.box.h > 0.84;
+                  const centerX = sub.box.x + sub.box.w / 2;
+                  const horizAlign =
+                    centerX < 0.16 ? 'left-0' : centerX > 0.84 ? 'right-0' : 'left-1/2 -translate-x-1/2';
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      aria-label={canOpen ? `Открыть ${label}` : label}
+                      onMouseEnter={() => setHoveredSubjectId(sub.id)}
+                      onMouseLeave={() => setHoveredSubjectId((cur) => (cur === sub.id ? null : cur))}
+                      onFocus={() => setHoveredSubjectId(sub.id)}
+                      onBlur={() => setHoveredSubjectId((cur) => (cur === sub.id ? null : cur))}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (sub.clusterId && onOpenSubject) {
+                          onOpenSubject(sub.clusterId);
+                        }
+                      }}
+                      className={`absolute rounded-xl transition-all duration-150 focus:outline-none ${
+                        isZoomed
+                          ? 'pointer-events-none'
+                          : canOpen
+                            ? 'pointer-events-auto cursor-pointer'
+                            : 'pointer-events-auto cursor-default'
+                      } ${
+                        isActive
+                          ? 'border-2 border-sky-400/95 bg-sky-400/10 shadow-[0_0_22px_rgba(56,189,248,0.45)] z-20'
+                          : infoOpen
+                            ? anotherActive
+                              ? 'border border-white/25 opacity-25'
+                              : 'border border-white/45 shadow-[0_0_0_1px_rgba(0,0,0,0.4)] hover:border-sky-400'
+                            : 'border-2 border-transparent bg-transparent'
+                      }`}
+                      style={{
+                        left: `${sub.box.x * 100}%`,
+                        top: `${sub.box.y * 100}%`,
+                        width: `${sub.box.w * 100}%`,
+                        height: `${sub.box.h * 100}%`,
+                      }}
+                    >
+                      {isActive && (
+                        <span
+                          className={`absolute ${horizAlign} ${
+                            placeAbove ? 'bottom-full mb-2' : 'top-full mt-2'
+                          } inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap bg-zinc-950/90 text-white border border-sky-400/50 backdrop-blur-md shadow-xl`}
+                        >
+                          {sub.cropUrl && (
+                            <img
+                              src={sub.cropUrl}
+                              alt=""
+                              className="w-5 h-5 rounded-full object-cover shrink-0 ring-1 ring-white/20"
+                            />
+                          )}
+                          <span className={sub.cropUrl ? '' : 'pl-1.5'}>{label}</span>
+                          {canOpen && <ArrowUpRight className="w-3.5 h-3.5 text-sky-300 shrink-0" />}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
             </div>
           )}
 
@@ -1208,19 +1236,21 @@ export function Lightbox({
                     </button>
                   </div>
                 ) : (
-                  <select
+                  <CustomSelect
                     value={albumId}
-                    onChange={(e) => setAlbumId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs text-white focus:outline-none"
-                  >
-                    <option value="">Без альбома</option>
-                    {albums.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                        {a.isPrivate ? ' (приватный)' : ''}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setAlbumId}
+                    variant="field"
+                    fullWidth
+                    darkSurface
+                    ariaLabel="Альбом"
+                    options={[
+                      { value: '', label: 'Без альбома' },
+                      ...albums.map((a) => ({
+                        value: a.id,
+                        label: `${a.name}${a.isPrivate ? ' (приватный)' : ''}`,
+                      })),
+                    ]}
+                  />
                 )}
               </div>
 

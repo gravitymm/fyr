@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useConfirm } from './ConfirmDialog';
+import { CustomSelect } from './CustomSelect';
 import { isEditableTarget } from '../utils/keyboard';
 import type { EventItem, PhotoWithMe } from '../../shared/types';
 
@@ -515,24 +516,21 @@ export function PhotosWithMeView({
         </div>
 
         {eventsWithCounts.length > 0 && (
-          <select
+          <CustomSelect
             value={selectedEventId}
-            onChange={(e) => onSelectEventId(e.target.value)}
-            aria-label="Фильтр по ивенту"
-            className="h-9 px-3 rounded-full border text-xs cursor-pointer focus:outline-none max-w-[190px]"
-            style={{
-              backgroundColor: selectedEventId ? 'var(--accent-soft)' : 'var(--surface)',
-              borderColor: selectedEventId ? 'var(--accent-border)' : 'var(--border)',
-              color: selectedEventId ? 'var(--accent)' : 'var(--text-2)',
-            }}
-          >
-            <option value="">Все ивенты ({photos.length})</option>
-            {eventsWithCounts.map(({ event, count }) => (
-              <option key={event.id} value={event.id}>
-                {event.title} ({count})
-              </option>
-            ))}
-          </select>
+            onChange={(v) => onSelectEventId(v)}
+            ariaLabel="Фильтр по ивенту"
+            active={Boolean(selectedEventId)}
+            className="h-9"
+            maxWidthClass="max-w-[200px]"
+            options={[
+              { value: '', label: `Все ивенты (${photos.length})` },
+              ...eventsWithCounts.map(({ event, count }) => ({
+                value: event.id,
+                label: `${event.title} (${count})`,
+              })),
+            ]}
+          />
         )}
 
         <button
@@ -978,28 +976,25 @@ export function PhotosWithMeView({
                     />
                   </label>
 
-                  <label className="block space-y-1">
+                  <div className="block space-y-1">
                     <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
                       Ивент
                     </span>
-                    <select
+                    <CustomSelect
+                      variant="field"
+                      fullWidth
                       value={editEventId}
-                      onChange={(e) => setEditEventId(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border text-xs focus:outline-none"
-                      style={{
-                        backgroundColor: 'var(--surface-2)',
-                        borderColor: 'var(--border)',
-                        color: 'var(--text)',
-                      }}
-                    >
-                      <option value="">Без ивента</option>
-                      {events.map((ev) => (
-                        <option key={ev.id} value={ev.id}>
-                          {ev.startDate} — {ev.title}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      onChange={setEditEventId}
+                      ariaLabel="Ивент"
+                      options={[
+                        { value: '', label: 'Без ивента' },
+                        ...events.map((ev) => ({
+                          value: ev.id,
+                          label: `${ev.startDate} — ${ev.title}`,
+                        })),
+                      ]}
+                    />
+                  </div>
 
                   <label className="block space-y-1">
                     <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
