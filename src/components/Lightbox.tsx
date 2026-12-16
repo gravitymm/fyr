@@ -1026,9 +1026,7 @@ export function Lightbox({
                 transition: isDragging ? 'none' : 'transform 120ms cubic-bezier(0.2, 0, 0, 1)',
               }}
             >
-              {detectedSubjects
-                .filter((sub) => infoOpen || Boolean(sub.clusterId && sub.clusterName?.trim()))
-                .map((sub) => {
+              {detectedSubjects.map((sub) => {
                   const isActive = hoveredSubjectId === sub.id;
                   const anotherActive = hoveredSubjectId !== null && !isActive;
                   const label = sub.clusterName?.trim() || 'Персонаж';
