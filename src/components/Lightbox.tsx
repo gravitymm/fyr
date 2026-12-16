@@ -1113,7 +1113,7 @@ export function Lightbox({
 
       {/* Rich Structured Photo Info & Owner Edit Panel */}
       {infoOpen && allowMetadata && (
-        <aside className="fyr-drawer-right fixed inset-x-0 bottom-0 md:static md:w-96 shrink-0 z-40 rounded-t-3xl md:rounded-none border-t md:border-t-0 md:border-l border-zinc-800 bg-[#14161b]/98 backdrop-blur-xl p-5 pb-safe overflow-y-auto space-y-4 max-h-[68vh] md:max-h-none shadow-2xl md:shadow-none">
+        <aside className="fyr-drawer-right fixed inset-x-0 bottom-0 md:static md:w-96 shrink-0 z-40 rounded-t-3xl md:rounded-none border-t md:border-t-0 md:border-l border-zinc-800 bg-[#14161b]/98 backdrop-blur-xl p-5 pb-safe-5 overflow-y-auto space-y-4 max-h-[68vh] md:max-h-none shadow-2xl md:shadow-none">
           <div className="md:hidden w-10 h-1 rounded-full bg-white/20 mx-auto -mt-1 mb-1" />
           {/* Header */}
           <div className="flex items-start justify-between gap-2">

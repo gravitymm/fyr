@@ -3572,7 +3572,7 @@ export function SearchView({
           <form
             onSubmit={(e) => void handleSubmitSuggestion(e)}
             onClick={(e) => e.stopPropagation()}
-            className="animate-fade-in w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border p-5 space-y-4 shadow-2xl pb-safe"
+            className="animate-fade-in w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border p-5 space-y-4 shadow-2xl pb-safe-5"
             style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
           >
             <div className="flex items-center justify-between gap-2">
@@ -3659,7 +3659,7 @@ export function SearchView({
                 type="button"
                 disabled={submittingSuggest}
                 onClick={() => setSuggestModalOpen(false)}
-                className="px-4 py-2 rounded-xl text-xs cursor-pointer"
+                className="px-4 py-2 rounded-full text-xs cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 Отмена

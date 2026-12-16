@@ -90,6 +90,18 @@ body {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+.pb-safe-1 {
+  padding-bottom: calc(0.25rem + env(safe-area-inset-bottom, 0px));
+}
+
+.pb-safe-4 {
+  padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+}
+
+.pb-safe-5 {
+  padding-bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+}
+
 /* Instant zero-re-render selection UI visibility for PhotoGrid */
 .fyr-selecting .fyr-sel-scrim {
   opacity: 1 !important;

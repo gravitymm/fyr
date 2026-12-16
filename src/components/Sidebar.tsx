@@ -188,7 +188,7 @@ export function Sidebar({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full rounded-t-3xl border-t p-4 pb-safe space-y-2 animate-fade-in shadow-2xl"
+            className="w-full rounded-t-3xl border-t p-4 pb-safe-4 space-y-2 animate-fade-in shadow-2xl"
             style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
           >
             <div className="flex items-center justify-between px-1 pb-2 border-b" style={{ borderColor: 'var(--border)' }}>
@@ -247,7 +247,7 @@ export function Sidebar({
 
       {/* Mobile Bottom Navigation Bar */}
       <nav
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t backdrop-blur-xl px-1 pt-1 pb-safe"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t backdrop-blur-xl px-1 pt-1 pb-safe-1"
         style={{
           backgroundColor: 'var(--header-bg)',
           borderColor: 'var(--border)',

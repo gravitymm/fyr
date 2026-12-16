@@ -256,7 +256,7 @@ export function GuestPhotoSubmitModal({
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="animate-fade-in w-full max-w-lg rounded-t-3xl sm:rounded-2xl border p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto pb-safe"
+        className="animate-fade-in w-full max-w-lg rounded-t-3xl sm:rounded-2xl border p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto pb-safe-5"
         style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
       >
         <div className="flex items-center justify-between gap-2">
@@ -484,7 +484,7 @@ export function GuestPhotoSubmitModal({
             type="button"
             disabled={submitting}
             onClick={resetAndClose}
-            className="px-4 py-2 rounded-xl text-xs cursor-pointer disabled:opacity-40"
+            className="px-4 py-2 rounded-full text-xs cursor-pointer disabled:opacity-40 transition-colors hover:bg-[var(--surface-hover)]"
             style={{ color: 'var(--text-secondary)' }}
           >
             Отмена
