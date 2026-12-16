@@ -429,7 +429,7 @@ async function runCustomYolo(baseBuf: Buffer, imgW: number, imgH: number): Promi
     const ymin = clamp01((cy - bh / 2 - padY) / nh);
     const xmax = clamp01((cx + bw / 2 - padX) / nw);
     const ymax = clamp01((cy + bh / 2 - padY) / nh);
-    if (xmax - xmin < 0.035 || ymax - ymin < 0.035) continue;
+    if (xmax - xmin < 0.022 || ymax - ymin < 0.022) continue;
 
     results.push({
       label: classNames[bestCls] || 'fursuit_head',
@@ -530,7 +530,7 @@ function refineSubjectBoxes(rawList: RawDetection[]): Array<{ box: Box; score: n
     const y = clamp01(det.box.ymin);
     const w = clamp01(det.box.xmax) - x;
     const h = clamp01(det.box.ymax) - y;
-    if (w < 0.045 || h < 0.045) continue;
+    if (w < 0.025 || h < 0.025) continue;
 
     // Grounding DINO boxes are already accurate; tiny 3% margin avoids clipping ear tips without inflating frames
     const padX = w * 0.03;
@@ -618,7 +618,7 @@ function refineSubjectBoxes(rawList: RawDetection[]): Array<{ box: Box; score: n
     if (!handled) {
       kept.push(cand);
     }
-    if (kept.length >= 10) break;
+    if (kept.length >= 50) break;
   }
 
   return kept.map(({ box, score }) => ({ box, score }));
