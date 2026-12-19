@@ -120,10 +120,6 @@ body {
   contain: layout style;
 }
 
-html {
-  scrollbar-gutter: stable;
-}
-
 /* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 8px;
@@ -148,16 +144,17 @@ html {
   scrollbar-width: none;
 }
 
-/* Hide native browser scrollbar visually without collapsing its gutter width (prevents ResizeObserver feedback loops in Firefox/Zen & Chromium) */
+/* Collapse native browser scrollbar completely while TimelineScrubber is mounted so the rail sits flush at right: 0 with zero gap */
 html.fyr-hide-native-scrollbar,
 body.fyr-hide-native-scrollbar {
-  scrollbar-color: transparent transparent;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
-html.fyr-hide-native-scrollbar::-webkit-scrollbar-thumb,
-body.fyr-hide-native-scrollbar::-webkit-scrollbar-thumb,
-html.fyr-hide-native-scrollbar::-webkit-scrollbar-track,
-body.fyr-hide-native-scrollbar::-webkit-scrollbar-track {
-  background: transparent;
+html.fyr-hide-native-scrollbar::-webkit-scrollbar,
+body.fyr-hide-native-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 /* Leaflet polish — detailed 2GIS street map tiles with crisp dark-mode filter */

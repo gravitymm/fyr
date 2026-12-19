@@ -22,6 +22,8 @@ interface TimelineScrubberProps {
   totalPhotos: number;
 }
 
+let hideNativeScrollbarUsers = 0;
+
 export function TimelineScrubber({
   stops,
   totalGridHeight,
@@ -148,16 +150,19 @@ export function TimelineScrubber({
     }, 1500);
   }, []);
 
-  // Replace native browser scrollbar with our custom timeline/scrubber whenever active
+  // Collapse native browser scrollbar unconditionally while mounted (never toggled by scroll height so viewport width cannot oscillate)
   useEffect(() => {
-    if (!visible) return;
+    hideNativeScrollbarUsers += 1;
     document.documentElement.classList.add('fyr-hide-native-scrollbar');
     document.body.classList.add('fyr-hide-native-scrollbar');
     return () => {
-      document.documentElement.classList.remove('fyr-hide-native-scrollbar');
-      document.body.classList.remove('fyr-hide-native-scrollbar');
+      hideNativeScrollbarUsers = Math.max(0, hideNativeScrollbarUsers - 1);
+      if (hideNativeScrollbarUsers === 0) {
+        document.documentElement.classList.remove('fyr-hide-native-scrollbar');
+        document.body.classList.remove('fyr-hide-native-scrollbar');
+      }
     };
-  }, [visible]);
+  }, []);
 
   // Sync scroll progress & visibility with window scroll and resize (with hysteresis so threshold never flickers)
   useEffect(() => {
