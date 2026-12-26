@@ -60,7 +60,6 @@ interface AppNavProps {
   onOpenHiddenAuth: () => void;
   onLogout: () => void;
   onOpenSearch: () => void;
-  onSubmitWithMe: () => void;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
   showExifOverlay: boolean;
@@ -452,7 +451,6 @@ export function AppNav(props: AppNavProps) {
       {isHome && (
         <QuickActions
           items={[
-            { icon: 'upload', label: 'Прислать фото', onClick: props.onSubmitWithMe },
             { icon: 'search', label: 'Найти себя', onClick: props.onOpenSearch },
             { icon: 'event', label: 'Ближайший ивент', onClick: () => onNavigate('/about/events') },
           ]}

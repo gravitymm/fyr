@@ -425,7 +425,7 @@ function EventsList({
           {name(ev, 'text-[26px] xl:text-[29px]')}
           {facts(ev)}
           <p className="text-base font-medium" style={variantText}>
-            {ev.statusNote || (isPastEvent(ev) ? 'Фото с этого ивента пока нет. Есть свои? Присылай' : 'Фото появятся после ивента')}
+            {ev.statusNote || (isPastEvent(ev) ? 'Фото с этого ивента пока нет' : 'Фото появятся после ивента')}
           </p>
           <button type="button" onClick={() => onSubmit(ev.id)} className={btn} style={tonal}>
             <Icon name="upload" size={20} />

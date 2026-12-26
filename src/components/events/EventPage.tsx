@@ -404,7 +404,7 @@ export function EventPage({
           ) : shots.length === 0 ? (
             <div className="fyrev-in rounded-[28px] p-6 flex flex-col items-start gap-4" style={{ background: 'var(--surface)' }}>
               <p className="text-base font-medium" style={variantText}>
-                Фото с этого ивента пока нет. Есть свои? Присылай
+                Фото с этого ивента пока нет
               </p>
               <button type="button" onClick={onSubmitPhotos} className={btn} style={tonal}>
                 <Icon name="upload" size={20} />

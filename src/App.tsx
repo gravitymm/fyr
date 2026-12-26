@@ -2286,7 +2286,6 @@ export default function App() {
           showExifOverlay={showExifOverlay}
           onToggleExifOverlay={() => setShowExifOverlay((v) => !v)}
           onOpenShortcuts={() => setShortcutsOpen(true)}
-          onSubmitWithMe={() => setSubmitWithMeOpen(true)}
         />
       )}
 
@@ -2608,7 +2607,6 @@ export default function App() {
                   counts={counts}
                   hidePrivate={hidePrivate}
                   onNavigate={(p) => navigate(p)}
-                  onSubmitWithMe={() => setSubmitWithMeOpen(true)}
                 />
                 <section>
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -2817,9 +2815,9 @@ export default function App() {
               onClick: () => setSelectionMode((v) => !v),
             },
             { icon: 'heart', label: 'Избранное', onClick: () => navigate('/favorites') },
-            auth.isOwner
-              ? { icon: 'upload', label: 'Загрузить фото', onClick: () => setUploadOpen(true) }
-              : { icon: 'upload', label: 'Прислать фото', onClick: () => setSubmitWithMeOpen(true) },
+            ...(auth.isOwner
+              ? [{ icon: 'upload' as const, label: 'Загрузить фото', onClick: () => setUploadOpen(true) }]
+              : []),
           ]}
         />
       )}

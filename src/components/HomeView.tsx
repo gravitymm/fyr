@@ -21,7 +21,6 @@ interface HomeViewProps {
   counts: GalleryCounts;
   hidePrivate: boolean;
   onNavigate: (path: string) => void;
-  onSubmitWithMe: () => void;
 }
 
 const dayMonth = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long' });
@@ -490,31 +489,14 @@ function Discover({
   events,
   withMe,
   onNavigate,
-  onSubmitWithMe,
 }: {
   photos: Photo[];
   mapCount: number;
   events: EventItem[];
   withMe: PhotoWithMe[];
   onNavigate: (p: string) => void;
-  onSubmitWithMe: () => void;
 }) {
   const places = useMemo(() => topPlaces(photos), [photos]);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const close = (e: Event) => {
-      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
-    };
-    document.addEventListener('pointerdown', close);
-    document.addEventListener('keydown', close);
-    return () => {
-      document.removeEventListener('pointerdown', close);
-      document.removeEventListener('keydown', close);
-    };
-  }, [menuOpen]);
 
   return (
     <section className="grid md:grid-cols-2 xl:grid-cols-[400fr_448fr_400fr] gap-3 md:gap-4">
@@ -608,59 +590,16 @@ function Discover({
               </div>
             )}
           </div>
-          <div ref={menuRef} className="relative flex gap-0.5">
-            <button
-              type="button"
-              onClick={onSubmitWithMe}
-              className="inline-flex items-center gap-2 h-12 pl-5 pr-4 rounded-l-[24px] rounded-r-lg text-sm font-medium cursor-pointer active:rounded-[14px]"
-              style={filled}
-            >
-              <Icon name="upload" size={20} />
-              Прислать фото
-            </button>
-            <button
-              type="button"
-              aria-label="Ещё про фото со мной"
-              aria-expanded={menuOpen}
-              onClick={() => setMenuOpen((v) => !v)}
-              className={`w-12 h-12 flex items-center justify-center cursor-pointer ${menuOpen ? 'rounded-[24px]' : 'rounded-r-[24px] rounded-l-lg'}`}
-              style={filled}
-            >
-              <span className="fx-chevron inline-flex">
-                <Icon name="down" />
-              </span>
-            </button>
-            {menuOpen && (
-              <div className="fx-menu absolute left-0 bottom-14 w-64 rounded-2xl p-2 shadow-2xl z-10" style={{ ...high, transformOrigin: 'bottom right' }}>
-                {(
-                  [
-                    ['image', 'Смотреть присланные', () => onNavigate('/about/photos')],
-                    ['event', 'Найти свой ивент', () => onNavigate('/about/events')],
-                  ] as const
-                ).map(([icon, label, action]) => (
-                  <button
-                    key={label}
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      action();
-                    }}
-                    className="w-full h-12 px-3 flex items-center gap-3 rounded-xl text-sm text-left cursor-pointer hover:bg-[var(--accent-soft)]"
-                  >
-                    <Icon name={icon} size={20} />
-                    {label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          <button type="button" onClick={() => onNavigate('/about/photos')} className={`relative ${pill}`} style={filled}>
+            Смотреть
+          </button>
         </div>
       </div>
     </section>
   );
 }
 
-export function HomeView({ about, albums, photos, counts, hidePrivate, onNavigate, onSubmitWithMe }: HomeViewProps) {
+export function HomeView({ about, albums, photos, counts, hidePrivate, onNavigate }: HomeViewProps) {
   const [people, setPeople] = useState<SubjectCluster[]>([]);
   const [events, setEvents] = useState<EventItem[]>([]);
   const [withMe, setWithMe] = useState<PhotoWithMe[]>([]);
@@ -698,7 +637,6 @@ export function HomeView({ about, albums, photos, counts, hidePrivate, onNavigat
         events={nextEvents}
         withMe={withMe}
         onNavigate={onNavigate}
-        onSubmitWithMe={onSubmitWithMe}
       />
     </div>
   );
