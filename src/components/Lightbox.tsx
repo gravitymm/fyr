@@ -1,34 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   ArrowUpRight,
   Calendar,
   Camera,
-  ChevronLeft,
-  ChevronRight,
-  Copy,
-  Download,
   FolderOpen,
   Globe,
-  Heart,
   Image as ImageIcon,
-  Info,
   Link2Off,
   Loader2,
   Lock,
   MapPin,
   Maximize2,
-  MoreHorizontal,
   PawPrint,
   Pencil,
   Plus,
-  Share2,
-  Sparkles,
-  ThumbsUp,
-  Trash2,
   X,
 } from 'lucide-react';
 import { api } from '../api';
+import { Icon, type IconName } from './m3/Icon';
 import { CustomSelect } from './CustomSelect';
 import { MapPicker } from './MapPicker';
 import { useConfirm } from './ConfirmDialog';
@@ -135,6 +124,9 @@ export function Lightbox({
   const photo = currentPhoto;
 
   const [infoOpen, setInfoOpen] = useState(false);
+  // Одним нажатием по снимку управление прячется, и фото растёт на весь экран
+  const [chromeHidden, setChromeHidden] = useState(false);
+  const clickTimer = useRef<number | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [detectedSubjects, setDetectedSubjects] = useState<PhotoSubjectDetection[]>([]);
   const [hoveredSubjectId, setHoveredSubjectId] = useState<string | null>(null);
@@ -294,6 +286,7 @@ export function Lightbox({
   useEffect(() => {
     if (!currentPhoto) {
       setInfoOpen(false);
+      setChromeHidden(false);
       resetZoom();
       return;
     }
@@ -394,6 +387,9 @@ export function Lightbox({
       } else if (e.key === 'End' && photos.length > 0 && index >= 0 && index < photos.length - 1) {
         e.preventDefault();
         onNavigate(photos[photos.length - 1].id);
+      } else if (e.code === 'KeyH') {
+        e.preventDefault();
+        setChromeHidden((v) => !v);
       } else if (e.code === 'KeyI' && allowMetadata) {
         e.preventDefault();
         setInfoOpen((v) => !v);
@@ -614,259 +610,161 @@ export function Lightbox({
     setIsDragging(false);
   }
 
+  const iconButton = (
+    icon: IconName,
+    label: string,
+    onClick: () => void,
+    extra: { pressed?: boolean; className?: string } = {}
+  ) => (
+    <button
+      type="button"
+      onClick={onClick}
+      title={label}
+      aria-label={label}
+      aria-pressed={extra.pressed}
+      className={`w-12 h-12 shrink-0 rounded-full flex items-center justify-center cursor-pointer hover:bg-white/15 ${extra.className || ''}`}
+    >
+      <Icon name={icon} />
+    </button>
+  );
+
+  const actions = (
+    <>
+      {onToggleLike &&
+        iconButton(photo.likedByMe ? 'likeFill' : 'like', 'Нравится', () => onToggleLike(photo), {
+          pressed: photo.likedByMe,
+        })}
+      {isOwner &&
+        iconButton(
+          photo.isFavorite ? 'heartFill' : 'heart',
+          photo.isFavorite ? 'Убрать из избранного' : 'В избранное',
+          () => void onUpdatePhoto(photo.id, { isFavorite: !photo.isFavorite }),
+          { pressed: photo.isFavorite }
+        )}
+      {iconButton('share', 'Поделиться', () => void onSharePhoto(photo))}
+      {allowDownload && (
+        <a
+          href={photo.originalUrl}
+          download={`${photo.title}.jpg`}
+          title="Скачать"
+          aria-label="Скачать"
+          className="w-12 h-12 shrink-0 rounded-full flex items-center justify-center hover:bg-white/15"
+        >
+          <Icon name="download" />
+        </a>
+      )}
+      {iconButton('copy', 'Копировать', () => void onCopyPhoto(photo))}
+    </>
+  );
+
+  const infoButton = allowMetadata && (
+    <button
+      type="button"
+      onClick={() => {
+        setMobileMenuOpen(false);
+        setInfoOpen((v) => !v);
+      }}
+      aria-pressed={infoOpen}
+      className="h-10 px-4 shrink-0 rounded-full text-sm font-medium cursor-pointer whitespace-nowrap"
+      style={
+        infoOpen
+          ? { background: 'var(--md-primary)', color: 'var(--md-on-primary)' }
+          : { background: 'rgba(255, 255, 255, 0.16)' }
+      }
+    >
+      О снимке
+    </button>
+  );
+
+  const menuItem = (icon: IconName, label: string, onClick: () => void) => (
+    <button
+      type="button"
+      onClick={() => {
+        setMobileMenuOpen(false);
+        onClick();
+      }}
+      className="w-full flex items-center gap-3 h-12 px-3 rounded-xl text-sm text-left cursor-pointer hover:bg-white/10"
+    >
+      <Icon name={icon} size={20} />
+      <span>{label}</span>
+    </button>
+  );
+
+  const hasMenu = Boolean(onFindSimilar || isOwner);
+  const chromeClass = `transition-opacity duration-300 ${chromeHidden ? 'opacity-0 pointer-events-none invisible' : 'opacity-100'}`;
+
+  // Лента миниатюр: окно вокруг текущего снимка, чтобы не рисовать весь архив
+  const stripStart = Math.max(0, index - 14);
+  const strip = index >= 0 ? photos.slice(stripStart, index + 15) : [];
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-black flex text-zinc-100 overflow-hidden"
+      className="dark fyr-viewer fixed inset-0 z-50 bg-black flex overflow-hidden"
+      style={{ color: 'var(--md-on-surface)' }}
       role="dialog"
       aria-modal="true"
       aria-label={photo.title}
     >
-      {/* Full-Viewport Photo Stage */}
+      {/* Поля залиты цветами самого снимка */}
+      <img
+        key={`bg-${photo.id}`}
+        src={photo.thumbUrl}
+        alt=""
+        aria-hidden="true"
+        className="fyr-viewer-bg pointer-events-none absolute inset-0 w-full h-full object-cover"
+      />
+
       <div className="flex-1 relative flex flex-col min-w-0 min-h-0">
-        {/* Top Floating Controls */}
-        <div className="absolute top-0 inset-x-0 z-30 h-14 px-3.5 md:px-4 flex items-center justify-between gap-2 bg-gradient-to-b from-black/80 via-black/40 to-transparent pointer-events-none">
-          <div className="flex items-center gap-2.5 min-w-0 pointer-events-auto">
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Назад"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 text-xs font-medium text-white cursor-pointer transition-colors shrink-0"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Назад</span>
-            </button>
-            <span className="text-sm font-medium text-white truncate drop-shadow">{photo.title}</span>
+        <div className={`absolute top-0 inset-x-0 z-30 h-16 px-2 md:px-4 flex items-center justify-between gap-2 ${chromeClass}`}>
+          <div className="flex items-center gap-2 min-w-0">
+            {iconButton('arrowBack', 'Назад', onClose)}
+            {index >= 0 && (
+              <span className="text-sm font-medium tabular-nums whitespace-nowrap">
+                {index + 1} из {photos.length}
+              </span>
+            )}
             {isZoomed && (
-              <button
-                type="button"
-                onClick={resetZoom}
-                title="Сбросить масштаб"
-                className="px-2 py-0.5 rounded-full bg-white/15 hover:bg-white/25 text-[11px] font-mono text-white cursor-pointer shrink-0 transition-colors"
-              >
+              <button type="button" onClick={resetZoom} title="Сбросить масштаб" className="px-3 h-8 rounded-full bg-white/15 text-xs cursor-pointer">
                 {Math.round(scale * 100)}%
               </button>
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 pointer-events-auto shrink-0 relative">
-            {/* Guest & owner like button with live counter */}
-            {onToggleLike && (
-              <button
-                type="button"
-                onClick={() => onToggleLike(photo)}
-                title={photo.likedByMe ? 'Убрать лайк' : 'Нравится'}
-                aria-label="Нравится"
-                aria-pressed={photo.likedByMe}
-                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full backdrop-blur-md border text-xs font-medium cursor-pointer transition-colors"
-                style={
-                  photo.likedByMe
-                    ? {
-                        backgroundColor: 'var(--accent)',
-                        borderColor: 'var(--accent)',
-                        color: 'var(--accent-fg)',
-                      }
-                    : {
-                        backgroundColor: 'rgba(0, 0, 0, 0.55)',
-                        borderColor: 'rgba(255, 255, 255, 0.15)',
-                        color: '#e4e4e7',
-                      }
-                }
-              >
-                <ThumbsUp className="w-3.5 h-3.5" fill={photo.likedByMe ? 'currentColor' : 'none'} />
-                {photo.likesCount > 0 && <span className="tabular-nums">{photo.likesCount}</span>}
-              </button>
-            )}
-
-            {/* Desktop full action bar */}
-            <button
-              type="button"
-              onClick={() => void onSharePhoto(photo)}
-              title="Поделиться"
-              aria-label="Поделиться"
-              className="hidden sm:flex w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 items-center justify-center text-zinc-200 cursor-pointer transition-colors"
-            >
-              <Share2 className="w-4 h-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void onCopyPhoto(photo)}
-              title="Копировать"
-              aria-label="Копировать"
-              className="hidden sm:flex w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 items-center justify-center text-zinc-200 cursor-pointer transition-colors"
-            >
-              <Copy className="w-4 h-4" />
-            </button>
-
-            {allowDownload && (
-              <a
-                href={photo.originalUrl}
-                download={`${photo.title}.jpg`}
-                title="Скачать"
-                aria-label="Скачать"
-                className="hidden sm:flex w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 items-center justify-center text-zinc-200 transition-colors"
-              >
-                <Download className="w-4 h-4" />
-              </a>
-            )}
-
-            {isOwner && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => void onUpdatePhoto(photo.id, { isFavorite: !photo.isFavorite })}
-                  title={photo.isFavorite ? 'Убрать из избранного' : 'В избранное'}
-                  aria-label="Избранное"
-                  className="w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 flex items-center justify-center cursor-pointer transition-colors"
-                  style={{ color: photo.isFavorite ? '#f43f5e' : '#e4e4e7' }}
+          <div className="flex items-center gap-1 shrink-0 relative">
+            <div className="hidden md:flex items-center gap-1">
+              {actions}
+              {photo.albumId && photo.albumName && (
+                <a
+                  href={`/albums/${encodeURIComponent(photo.albumId)}`}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                    e.preventDefault();
+                    window.history.pushState(null, '', e.currentTarget.getAttribute('href'));
+                    window.dispatchEvent(new PopStateEvent('popstate'));
+                  }}
+                  title={`Альбом «${photo.albumName}»`}
+                  aria-label={`Открыть альбом ${photo.albumName}`}
+                  className="w-12 h-12 rounded-full flex items-center justify-center hover:bg-white/15"
                 >
-                  <Heart className="w-4 h-4" fill={photo.isFavorite ? 'currentColor' : 'none'} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void onUpdatePhoto(photo.id, { isPrivate: !photo.isPrivate })}
-                  title={photo.isPrivate ? 'Сделать публичным' : 'Перенести в скрытое'}
-                  aria-label={photo.isPrivate ? 'Сделать публичным' : 'Перенести в скрытое'}
-                  className="hidden sm:flex w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 items-center justify-center cursor-pointer transition-colors"
-                  style={{ color: photo.isPrivate ? '#fda4af' : '#e4e4e7' }}
-                >
-                  {photo.isPrivate ? <Lock className="w-4 h-4" /> : <Globe className="w-4 h-4" />}
-                </button>
-              </>
-            )}
-
-            {onFindSimilar && (
-              <button
-                type="button"
-                onClick={() => onFindSimilar(photo)}
-                title="Найти похожие фото и сьюты"
-                aria-label="Найти похожие"
-                className="hidden sm:flex w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 items-center justify-center text-zinc-200 cursor-pointer transition-colors"
-              >
-                <Sparkles className="w-4 h-4" />
-              </button>
-            )}
-
-            {allowMetadata && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setInfoOpen((v) => !v);
-                }}
-                title="Информация"
-                aria-label="Информация о фото"
-                aria-pressed={infoOpen}
-                className={`w-9 h-9 rounded-full backdrop-blur-md border flex items-center justify-center cursor-pointer transition-colors ${
-                  infoOpen
-                    ? 'bg-white text-black border-white'
-                    : 'bg-black/55 hover:bg-black/80 text-zinc-200 border-white/15'
-                }`}
-              >
-                <Info className="w-4 h-4" />
-              </button>
-            )}
-
-            {isOwner && (
-              <button
-                type="button"
-                onClick={() => void handleDelete()}
-                title="В корзину"
-                aria-label="Переместить в корзину"
-                className="hidden sm:flex w-9 h-9 rounded-full bg-black/55 hover:bg-rose-950/90 backdrop-blur-md border border-rose-500/35 items-center justify-center text-rose-300 cursor-pointer transition-colors"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            )}
-
-            {/* Mobile overflow menu button */}
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen((v) => !v)}
-              aria-label="Ещё действия"
-              aria-expanded={mobileMenuOpen}
-              className="sm:hidden w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 flex items-center justify-center text-zinc-200 cursor-pointer transition-colors"
-            >
-              <MoreHorizontal className="w-4 h-4" />
-            </button>
+                  <Icon name="folder" />
+                </a>
+              )}
+              {infoButton}
+            </div>
+            {hasMenu &&
+              iconButton('more', 'Ещё действия', () => setMobileMenuOpen((v) => !v), { pressed: mobileMenuOpen })}
 
             {mobileMenuOpen && (
-              <div className="sm:hidden absolute right-0 top-11 w-56 rounded-2xl border border-white/15 bg-[#14161b]/95 backdrop-blur-xl p-1.5 shadow-2xl z-50 space-y-0.5 animate-fade-in">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    void onSharePhoto(photo);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs text-zinc-100 hover:bg-white/10 cursor-pointer"
-                >
-                  <Share2 className="w-4 h-4 text-zinc-400" />
-                  <span>Поделиться</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    void onCopyPhoto(photo);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs text-zinc-100 hover:bg-white/10 cursor-pointer"
-                >
-                  <Copy className="w-4 h-4 text-zinc-400" />
-                  <span>Копировать</span>
-                </button>
-                {allowDownload && (
-                  <a
-                    href={photo.originalUrl}
-                    download={`${photo.title}.jpg`}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs text-zinc-100 hover:bg-white/10"
-                  >
-                    <Download className="w-4 h-4 text-zinc-400" />
-                    <span>Скачать оригинал</span>
-                  </a>
-                )}
-                {onFindSimilar && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      onFindSimilar(photo);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs text-zinc-100 hover:bg-white/10 cursor-pointer"
-                  >
-                    <Sparkles className="w-4 h-4 text-zinc-400" />
-                    <span>Найти похожие</span>
-                  </button>
-                )}
+              <div className="fyr-pop absolute right-0 top-14 w-64 rounded-2xl p-2 shadow-2xl z-50" style={{ background: 'var(--md-surface-container-high)' }}>
+                {onFindSimilar && menuItem('sparkle', 'Найти похожие', () => onFindSimilar(photo))}
                 {isOwner && (
                   <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileMenuOpen(false);
-                        void onUpdatePhoto(photo.id, { isPrivate: !photo.isPrivate });
-                      }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs text-zinc-100 hover:bg-white/10 cursor-pointer"
-                    >
-                      {photo.isPrivate ? (
-                        <Globe className="w-4 h-4 text-zinc-400" />
-                      ) : (
-                        <Lock className="w-4 h-4 text-zinc-400" />
-                      )}
-                      <span>{photo.isPrivate ? 'Сделать публичным' : 'Перенести в скрытое'}</span>
-                    </button>
-                    <div className="my-1 h-px bg-white/10" />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileMenuOpen(false);
-                        void handleDelete();
-                      }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs text-rose-300 hover:bg-rose-500/15 cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                      <span>Переместить в корзину</span>
-                    </button>
+                    {menuItem(
+                      photo.isPrivate ? 'globe' : 'lock',
+                      photo.isPrivate ? 'Сделать публичным' : 'Перенести в скрытое',
+                      () => void onUpdatePhoto(photo.id, { isPrivate: !photo.isPrivate })
+                    )}
+                    {menuItem('trash', 'Переместить в корзину', () => void handleDelete())}
                   </>
                 )}
               </div>
@@ -874,6 +772,70 @@ export function Lightbox({
           </div>
         </div>
 
+        {/* Действия на телефоне — внизу */}
+        <div className={`md:hidden absolute bottom-0 inset-x-0 z-30 h-20 px-2 flex items-center justify-around pb-safe ${chromeClass}`}>
+          {actions}
+          {infoButton}
+        </div>
+
+        {/* Узкая лента слева, на телефоне её нет */}
+        {strip.length > 1 && (
+          <div className={`hidden md:flex absolute left-0 top-16 bottom-4 w-[88px] z-20 flex-col items-center gap-2 ${chromeClass}`}>
+            <button
+              type="button"
+              aria-label="Предыдущее фото"
+              disabled={!hasPrev}
+              onClick={() => onNavigate(photos[index - 1].id)}
+              className="w-10 h-10 shrink-0 rounded-full bg-white/15 flex items-center justify-center cursor-pointer disabled:opacity-30"
+            >
+              <Icon name="up" />
+            </button>
+            <div className="relative flex-1 w-full overflow-hidden">
+              <div
+                className="absolute left-0 w-full flex flex-col items-center gap-1"
+                style={{
+                  top: '50%',
+                  transform: `translateY(${-((index - stripStart) * 48 + 22)}px)`,
+                  transition: 'transform 320ms var(--ease-emphasized)',
+                }}
+              >
+                {strip.map((p) => {
+                  const active = p.id === photo.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      aria-label={p.title}
+                      aria-current={active}
+                      onClick={() => onNavigate(p.id)}
+                      className={`h-11 shrink-0 rounded-lg overflow-hidden cursor-pointer ${
+                        active ? 'w-16 ring-2 ring-white' : 'w-14 opacity-60 hover:opacity-100'
+                      }`}
+                    >
+                      <img src={p.thumbUrl} alt="" loading="lazy" className="w-full h-full object-cover" />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <button
+              type="button"
+              aria-label="Следующее фото"
+              disabled={!hasNext}
+              onClick={() => onNavigate(photos[index + 1].id)}
+              className="w-10 h-10 shrink-0 rounded-full bg-white/15 flex items-center justify-center cursor-pointer disabled:opacity-30"
+            >
+              <Icon name="down" />
+            </button>
+          </div>
+        )}
+
+        <div
+          className={`relative flex-1 min-h-0 ${
+            chromeHidden ? 'py-0 px-0' : `pt-16 pb-20 md:pb-4 ${strip.length > 1 ? 'md:pl-[88px] md:pr-4' : 'md:px-4'}`
+          }`}
+          style={{ transition: 'padding 320ms var(--ease-emphasized)' }}
+        >
         {/* Full-Area Interactive Photo Canvas */}
         <div
           ref={stageRef}
@@ -929,20 +891,6 @@ export function Lightbox({
             else if (dx < -55 && hasNext) onNavigate(photos[index + 1].id);
           }}
         >
-          {hasPrev && !isZoomed && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onNavigate(photos[index - 1].id);
-              }}
-              aria-label="Предыдущее фото"
-              className="absolute left-3 md:left-5 z-20 w-10 h-10 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 flex items-center justify-center text-white cursor-pointer transition-colors"
-            >
-              <ChevronLeft className="w-5 h-5" />
-            </button>
-          )}
-
           {/* Instant cached thumbnail backdrop while medium image loads */}
           {!mediumLoaded && photo.thumbUrl && (
             <img
@@ -1000,9 +948,18 @@ export function Lightbox({
             onError={() => {
               setLoadedMediumUrl(photo.mediumUrl);
             }}
-            onClick={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (movedDuringDrag.current || isZoomed) {
+                movedDuringDrag.current = false;
+                return;
+              }
+              if (clickTimer.current) window.clearTimeout(clickTimer.current);
+              clickTimer.current = window.setTimeout(() => setChromeHidden((v) => !v), 240);
+            }}
             onDoubleClick={(e) => {
               e.stopPropagation();
+              if (clickTimer.current) window.clearTimeout(clickTimer.current);
               if (isZoomed) resetZoom();
               else zoomToPoint(2.4, e.clientX, e.clientY);
             }}
@@ -1029,7 +986,8 @@ export function Lightbox({
               {detectedSubjects.map((sub) => {
                   const isActive = hoveredSubjectId === sub.id;
                   const anotherActive = hoveredSubjectId !== null && !isActive;
-                  const label = sub.clusterName?.trim() || 'Персонаж';
+                  const name = sub.clusterName?.trim() || '';
+                  const label = name || 'кто это';
                   const canOpen = Boolean(sub.clusterId && onOpenSubject);
                   const placeAbove = sub.box.y + sub.box.h > 0.84;
                   const centerX = sub.box.x + sub.box.w / 2;
@@ -1085,7 +1043,7 @@ export function Lightbox({
                               className="w-5 h-5 rounded-full object-cover shrink-0 ring-1 ring-white/20"
                             />
                           )}
-                          <span className={sub.cropUrl ? '' : 'pl-1.5'}>{label}</span>
+                          {name && <span className={sub.cropUrl ? '' : 'pl-1.5'}>{name}</span>}
                           {canOpen && <ArrowUpRight className="w-3.5 h-3.5 text-sky-300 shrink-0" />}
                         </span>
                       )}
@@ -1095,25 +1053,13 @@ export function Lightbox({
             </div>
           )}
 
-          {hasNext && !isZoomed && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onNavigate(photos[index + 1].id);
-              }}
-              aria-label="Следующее фото"
-              className="absolute right-3 md:right-5 z-20 w-10 h-10 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 flex items-center justify-center text-white cursor-pointer transition-colors"
-            >
-              <ChevronRight className="w-5 h-5" />
-            </button>
-          )}
+        </div>
         </div>
       </div>
 
       {/* Rich Structured Photo Info & Owner Edit Panel */}
       {infoOpen && allowMetadata && (
-        <aside className="fyr-drawer-right fixed inset-x-0 bottom-0 md:static md:w-96 shrink-0 z-40 rounded-t-3xl md:rounded-none border-t md:border-t-0 md:border-l border-zinc-800 bg-[#14161b]/98 backdrop-blur-xl p-5 pb-safe-5 overflow-y-auto space-y-4 max-h-[68vh] md:max-h-none shadow-2xl md:shadow-none">
+        <aside className="fyr-drawer-right fixed inset-x-0 bottom-0 md:static md:w-96 shrink-0 z-40 rounded-t-3xl md:rounded-none border-t md:border-t-0 md:border-l border-[var(--md-outline-variant)] bg-[var(--md-surface-container)] backdrop-blur-xl p-5 pb-safe-5 overflow-y-auto space-y-4 max-h-[68vh] md:max-h-none shadow-2xl md:shadow-none">
           <div className="md:hidden w-10 h-1 rounded-full bg-white/20 mx-auto -mt-1 mb-1" />
           {/* Header */}
           <div className="flex items-start justify-between gap-2">
@@ -1121,15 +1067,15 @@ export function Lightbox({
               <h2 className="text-base font-semibold text-white leading-snug break-words">{photo.title}</h2>
               <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                 {photo.albumName && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-800/90 text-[11px] text-zinc-300">
-                    <FolderOpen className="w-3 h-3 text-zinc-400" />
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--md-surface-container-highest)] text-[11px] text-zinc-300">
+                    <FolderOpen className="w-3 h-3 text-[var(--md-on-surface-variant)]" />
                     <span>{photo.albumName}</span>
                   </span>
                 )}
                 {isOwner && (
                   <span
                     className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] ${
-                      photo.isPrivate ? 'bg-rose-500/15 text-rose-300' : 'bg-zinc-800 text-zinc-300'
+                      photo.isPrivate ? 'bg-rose-500/15 text-rose-300' : 'bg-[var(--md-surface-container-highest)] text-zinc-300'
                     }`}
                   >
                     {photo.isPrivate ? <Lock className="w-3 h-3" /> : <Globe className="w-3 h-3" />}
@@ -1143,7 +1089,7 @@ export function Lightbox({
                 <button
                   type="button"
                   onClick={() => setEditing(true)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--md-surface-container-highest)] hover:bg-[var(--md-surface-container-highest)] text-xs text-zinc-200 cursor-pointer"
                 >
                   <Pencil className="w-3 h-3" />
                   <span>Править</span>
@@ -1153,7 +1099,7 @@ export function Lightbox({
                 type="button"
                 onClick={() => setInfoOpen(false)}
                 aria-label="Скрыть панель информации"
-                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
+                className="p-1.5 rounded-lg text-[var(--md-on-surface-variant)] hover:text-white hover:bg-[var(--md-surface-container-highest)] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1163,29 +1109,29 @@ export function Lightbox({
           {editing && isOwner ? (
             <form onSubmit={handleSaveEdit} className="space-y-3.5">
               <label className="block space-y-1">
-                <span className="text-[11px] text-zinc-400">Название</span>
+                <span className="text-[11px] text-[var(--md-on-surface-variant)]">Название</span>
                 <input
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs text-white focus:outline-none focus:border-zinc-400"
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--md-surface-container-high)] border border-[var(--md-outline-variant)] text-xs text-white focus:outline-none focus:border-zinc-400"
                 />
               </label>
 
               <label className="block space-y-1">
-                <span className="text-[11px] text-zinc-400">Описание</span>
+                <span className="text-[11px] text-[var(--md-on-surface-variant)]">Описание</span>
                 <textarea
                   rows={2}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs text-white focus:outline-none focus:border-zinc-400 resize-none"
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--md-surface-container-high)] border border-[var(--md-outline-variant)] text-xs text-white focus:outline-none focus:border-zinc-400 resize-none"
                 />
               </label>
 
               {/* Album selector + inline new album */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] text-zinc-400">Альбом</span>
+                  <span className="text-[11px] text-[var(--md-on-surface-variant)]">Альбом</span>
                   <button
                     type="button"
                     onClick={() => setCreatingAlbum((v) => !v)}
@@ -1210,7 +1156,7 @@ export function Lightbox({
                         }
                       }}
                       placeholder="Название альбома"
-                      className="flex-1 px-2.5 py-1.5 rounded-xl bg-zinc-900 border border-zinc-700 text-xs text-white focus:outline-none focus:border-zinc-400"
+                      className="flex-1 px-2.5 py-1.5 rounded-xl bg-[var(--md-surface-container-high)] border border-[var(--md-outline-variant)] text-xs text-white focus:outline-none focus:border-zinc-400"
                     />
                     <button
                       type="button"
@@ -1219,7 +1165,7 @@ export function Lightbox({
                       className={`w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer ${
                         newAlbumPrivate
                           ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
-                          : 'bg-zinc-900 border-zinc-700 text-zinc-400'
+                          : 'bg-[var(--md-surface-container-high)] border-[var(--md-outline-variant)] text-[var(--md-on-surface-variant)]'
                       }`}
                     >
                       <Lock className="w-3.5 h-3.5" />
@@ -1228,7 +1174,7 @@ export function Lightbox({
                       type="button"
                       disabled={!newAlbumName.trim()}
                       onClick={() => void handleQuickCreateAlbum()}
-                      className="px-2.5 py-1.5 rounded-xl bg-white text-black text-xs font-medium cursor-pointer disabled:opacity-45"
+                      className="px-2.5 py-1.5 rounded-xl bg-[var(--md-primary)] text-[var(--md-on-primary)] text-xs font-medium cursor-pointer disabled:opacity-45"
                     >
                       Ок
                     </button>
@@ -1255,13 +1201,13 @@ export function Lightbox({
               {/* Place + Interactive Map Picker */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] text-zinc-400">Место съёмки</span>
+                  <span className="text-[11px] text-[var(--md-on-surface-variant)]">Место съёмки</span>
                   <div className="flex items-center gap-2">
                     {coords && (
                       <button
                         type="button"
                         onClick={() => setCoords(null)}
-                        className="text-[11px] font-mono text-zinc-400 hover:text-white cursor-pointer"
+                        className="text-[11px] font-mono text-[var(--md-on-surface-variant)] hover:text-white cursor-pointer"
                       >
                         {coords.lat.toFixed(3)}, {coords.lng.toFixed(3)} ×
                       </button>
@@ -1281,7 +1227,7 @@ export function Lightbox({
                   value={place}
                   onChange={(e) => setPlace(e.target.value)}
                   placeholder="Город или локация"
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs text-white focus:outline-none focus:border-zinc-400"
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--md-surface-container-high)] border border-[var(--md-outline-variant)] text-xs text-white focus:outline-none focus:border-zinc-400"
                 />
                 {editMapOpen && (
                   <MapPicker
@@ -1298,14 +1244,14 @@ export function Lightbox({
                 <button
                   type="button"
                   onClick={() => setEditing(false)}
-                  className="px-3 py-1.5 rounded-xl text-xs text-zinc-400 hover:text-white cursor-pointer"
+                  className="px-3 py-1.5 rounded-xl text-xs text-[var(--md-on-surface-variant)] hover:text-white cursor-pointer"
                 >
                   Отмена
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-1.5 rounded-xl bg-white text-black text-xs font-semibold cursor-pointer disabled:opacity-50"
+                  className="px-4 py-1.5 rounded-xl bg-[var(--md-primary)] text-[var(--md-on-primary)] text-xs font-semibold cursor-pointer disabled:opacity-50"
                 >
                   {saving ? 'Сохраняю...' : 'Сохранить'}
                 </button>
@@ -1319,10 +1265,10 @@ export function Lightbox({
 
               {/* Camera & EXIF Visual Card */}
               {(photo.camera || photo.lens || exifTiles.length > 0) && (
-                <div className="rounded-2xl border border-zinc-800 bg-zinc-900/65 p-3.5 space-y-3">
+                <div className="rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-high)] p-3.5 space-y-3">
                   {(photo.camera || photo.lens) && (
                     <div className="flex items-start gap-2.5">
-                      <div className="w-8 h-8 rounded-xl bg-zinc-800 flex items-center justify-center shrink-0">
+                      <div className="w-8 h-8 rounded-xl bg-[var(--md-surface-container-highest)] flex items-center justify-center shrink-0">
                         <Camera className="w-4 h-4 text-zinc-300" />
                       </div>
                       <div className="min-w-0">
@@ -1330,7 +1276,7 @@ export function Lightbox({
                           <div className="text-xs font-semibold text-white truncate">{photo.camera}</div>
                         )}
                         {photo.lens && (
-                          <div className="text-[11px] text-zinc-400 truncate mt-0.5">{photo.lens}</div>
+                          <div className="text-[11px] text-[var(--md-on-surface-variant)] truncate mt-0.5">{photo.lens}</div>
                         )}
                       </div>
                     </div>
@@ -1341,9 +1287,9 @@ export function Lightbox({
                       {exifTiles.map((tile) => (
                         <div
                           key={tile.label}
-                          className="rounded-xl bg-zinc-950/70 border border-zinc-800/80 px-2.5 py-2"
+                          className="rounded-xl bg-[var(--md-surface-container)] border border-transparent px-2.5 py-2"
                         >
-                          <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                          <div className="text-[10px] uppercase tracking-wider text-[var(--md-outline)]">
                             {tile.label}
                           </div>
                           <div className="text-xs font-mono font-medium text-zinc-100 mt-0.5">
@@ -1358,8 +1304,8 @@ export function Lightbox({
 
               {/* Detected Fursuits / People on this photo */}
               {detectedSubjects.length > 0 && (
-                <div className="rounded-2xl border border-zinc-800 bg-zinc-900/65 p-3 space-y-2">
-                  <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
+                <div className="rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-high)] p-3 space-y-2">
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--md-on-surface-variant)]">
                     <PawPrint className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
                     <span>На фото</span>
                   </div>
@@ -1374,7 +1320,7 @@ export function Lightbox({
                           className={`inline-flex items-center gap-1 rounded-full border transition-colors ${
                             isActive
                               ? 'border-sky-400/80 bg-sky-500/15 text-white'
-                              : 'border-zinc-800 bg-zinc-950/75 hover:border-zinc-600'
+                              : 'border-[var(--md-outline-variant)] bg-[var(--md-surface-container-high)] hover:border-[var(--md-outline)]'
                           }`}
                         >
                           <button
@@ -1391,9 +1337,9 @@ export function Lightbox({
                             }`}
                           >
                             <img src={sub.cropUrl} alt="" className="w-7 h-7 rounded-full object-cover shrink-0" />
-                            <span className="text-xs text-zinc-200 max-w-[120px] truncate">
-                              {sub.clusterName || 'Персонаж'}
-                            </span>
+                            {sub.clusterName && (
+                              <span className="text-xs text-zinc-200 max-w-[120px] truncate">{sub.clusterName}</span>
+                            )}
                           </button>
                           {isOwner && (
                             <button
@@ -1412,7 +1358,7 @@ export function Lightbox({
                                   }
                                 })();
                               }}
-                              className="w-6 h-6 mr-1 rounded-full flex items-center justify-center text-zinc-400 hover:text-red-400 hover:bg-red-500/15 transition-colors cursor-pointer"
+                              className="w-6 h-6 mr-1 rounded-full flex items-center justify-center text-[var(--md-on-surface-variant)] hover:text-red-400 hover:bg-red-500/15 transition-colors cursor-pointer"
                             >
                               <X className="w-3.5 h-3.5" />
                             </button>
@@ -1426,14 +1372,14 @@ export function Lightbox({
 
               {/* Location + Embedded Mini-Map */}
               {(photo.place || (photo.lat !== null && photo.lng !== null)) && (
-                <div className="rounded-2xl border border-zinc-800 bg-zinc-900/65 p-3 space-y-2.5">
+                <div className="rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-high)] p-3 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0 text-xs text-zinc-200">
-                      <MapPin className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                      <MapPin className="w-3.5 h-3.5 text-[var(--md-on-surface-variant)] shrink-0" />
                       <span className="truncate font-medium">{photo.place || 'Координаты съёмки'}</span>
                     </div>
                     {photo.lat !== null && photo.lng !== null && (
-                      <span className="text-[10px] font-mono text-zinc-400 shrink-0">
+                      <span className="text-[10px] font-mono text-[var(--md-on-surface-variant)] shrink-0">
                         {photo.lat.toFixed(4)}, {photo.lng.toFixed(4)}
                       </span>
                     )}
@@ -1451,16 +1397,16 @@ export function Lightbox({
               )}
 
               {/* Date & Image Dimensions */}
-              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/65 p-3.5 space-y-2 text-xs">
+              <div className="rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-high)] p-3.5 space-y-2 text-xs">
                 <div className="flex items-center justify-between gap-2 text-zinc-300">
-                  <span className="inline-flex items-center gap-2 text-zinc-400">
+                  <span className="inline-flex items-center gap-2 text-[var(--md-on-surface-variant)]">
                     <Calendar className="w-3.5 h-3.5" />
                     <span>Дата</span>
                   </span>
                   <span className="text-right text-zinc-100">{formatDate(photo.takenAt || photo.createdAt)}</span>
                 </div>
                 <div className="flex items-center justify-between gap-2 text-zinc-300">
-                  <span className="inline-flex items-center gap-2 text-zinc-400">
+                  <span className="inline-flex items-center gap-2 text-[var(--md-on-surface-variant)]">
                     <Maximize2 className="w-3.5 h-3.5" />
                     <span>Размер</span>
                   </span>
@@ -1478,7 +1424,7 @@ export function Lightbox({
                     <button
                       type="button"
                       onClick={() => void onSetAlbumCover(photo.albumId!, photo.id)}
-                      className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-zinc-700 bg-zinc-800/70 hover:bg-zinc-800 text-zinc-200 text-xs font-medium cursor-pointer transition-colors"
+                      className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--md-outline-variant)] bg-[var(--md-secondary-container)] hover:bg-[var(--md-surface-container-highest)] text-zinc-200 text-xs font-medium cursor-pointer transition-colors"
                     >
                       <ImageIcon className="w-3.5 h-3.5" />
                       <span>Сделать обложкой альбома</span>
@@ -1488,7 +1434,7 @@ export function Lightbox({
                     <button
                       type="button"
                       onClick={() => void onRevokeShare(photo)}
-                      className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-zinc-700 bg-zinc-800/70 hover:bg-zinc-800 text-zinc-200 text-xs font-medium cursor-pointer transition-colors"
+                      className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--md-outline-variant)] bg-[var(--md-secondary-container)] hover:bg-[var(--md-surface-container-highest)] text-zinc-200 text-xs font-medium cursor-pointer transition-colors"
                     >
                       <Link2Off className="w-3.5 h-3.5" />
                       <span>Отозвать ссылку доступа</span>
