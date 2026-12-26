@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../../api';
 import type { Album, Photo } from '../../../shared/types';
-import { useConfirm } from '../ConfirmDialog';
 import { Icon } from '../m3/Icon';
 import { Shape } from '../m3/shapes';
 import { ManagePhotoPicker } from '../owner/ManagePhotoPicker';
@@ -23,21 +22,13 @@ export interface AlbumFormValues {
   isPrivate: boolean;
   /** Снимки, которые надо положить в альбом */
   addPhotoIds?: string[];
-  /** Снимки, которые надо убрать из альбома (сами снимки остаются) */
-  removePhotoIds?: string[];
-  /** Обложка, только если её поменяли */
-  coverPhotoId?: string | null;
+  /** Обложка нового альбома */
+  coverPhotoId?: string;
 }
 
 const COVERS_STEP = 24;
 
-export function AlbumFormDialog({
-  album,
-  hidePrivate = false,
-  initialPhotos = null,
-  onSubmit,
-  onClose,
-}: {
+interface AlbumFormProps {
   /** Редактируемый альбом, null для нового */
   album: Album | null;
   hidePrivate?: boolean;
@@ -45,52 +36,109 @@ export function AlbumFormDialog({
   initialPhotos?: Photo[] | null;
   onSubmit: (values: AlbumFormValues) => Promise<unknown>;
   onClose: () => void;
-}) {
-  const confirm = useConfirm();
+}
+
+export function AlbumFormDialog(props: AlbumFormProps) {
+  return props.album ? <EditAlbum {...props} album={props.album} /> : <NewAlbum {...props} />;
+}
+
+function useAlbumForm(album: Album | null, onSubmit: AlbumFormProps['onSubmit'], onClose: () => void) {
   const [name, setName] = useState(album?.name ?? '');
   const [description, setDescription] = useState(album?.description ?? '');
   const [isPrivate, setIsPrivate] = useState(album?.isPrivate ?? false);
-  const [photos, setPhotos] = useState<Photo[] | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  async function submit(extra?: Pick<AlbumFormValues, 'addPhotoIds' | 'coverPhotoId'>) {
+    if (!name.trim() || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      await onSubmit({ name: name.trim(), description: description.trim(), isPrivate, ...extra });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не получилось сохранить альбом');
+      setSaving(false);
+    }
+  }
+
+  const fields = (
+    <>
+      <ManageField label="Название" value={name} onChange={setName} required placeholder="Например: Ночной город" />
+      <ManageField label="Описание" value={description} onChange={setDescription} multiline maxRows={4} placeholder="Короткая заметка о серии" />
+      <ManageSwitch label="Скрытый альбом" checked={isPrivate} onChange={setIsPrivate} />
+    </>
+  );
+  const actions = (
+    <>
+      <button type="button" onClick={onClose} className={`${pill} hover:bg-[var(--accent-soft)]`} style={{ color: 'var(--md-primary)' }}>
+        Отмена
+      </button>
+      <button type="submit" disabled={saving || !name.trim()} className={`${pill} disabled:opacity-50 disabled:cursor-default`} style={filled}>
+        {saving ? 'Сохраняю...' : album ? 'Сохранить' : 'Создать'}
+      </button>
+    </>
+  );
+  return { name, error, fields, actions, submit };
+}
+
+function EditAlbum({ album, onSubmit, onClose }: AlbumFormProps & { album: Album }) {
+  const { error, fields, actions, submit } = useAlbumForm(album, onSubmit, onClose);
+  return (
+    <div
+      className="manage-scrim fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Редактировать альбом"
+      onClick={onClose}
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+        onClick={(e) => e.stopPropagation()}
+        className="manage-dialog w-full sm:max-w-md max-h-[90dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] p-6 pb-safe-5 sm:pb-6 space-y-4 shadow-2xl"
+        style={{ background: 'var(--surface-2)' }}
+      >
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="font-brand text-[23px] min-w-0">Редактировать альбом</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Закрыть"
+            className="w-11 h-11 -mr-2 shrink-0 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
+          >
+            <Icon name="close" />
+          </button>
+        </div>
+        {fields}
+        <ManageError text={error} />
+        <div className="flex items-center justify-end gap-2">{actions}</div>
+      </form>
+    </div>
+  );
+}
+
+function NewAlbum({ hidePrivate = false, initialPhotos = null, onSubmit, onClose }: AlbumFormProps) {
+  const { name, error, fields, actions, submit } = useAlbumForm(null, onSubmit, onClose);
+  // Пока грузится свежий список, хватает снимков со страницы
+  const [loaded, setLoaded] = useState<Photo[] | null>(null);
+  const photos = loaded ?? (initialPhotos?.length ? initialPhotos : null);
   const [failed, setFailed] = useState(false);
   // Порядок выбора важен: первый снимок становится обложкой
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
-  const [original, setOriginal] = useState<ReadonlySet<string>>(() => new Set());
-  const [cover, setCover] = useState<string | null>(album?.coverPhotoId ?? null);
+  const [cover, setCover] = useState<string | null>(null);
   const [coversShown, setCoversShown] = useState(COVERS_STEP);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [hoverDevice] = useState(() => window.matchMedia('(hover: hover)').matches);
-  const heading = album ? 'Редактировать альбом' : 'Новый альбом';
-  const albumId = album?.id ?? null;
-
-  const ready = useRef(false);
-  const accept = useCallback(
-    (list: Photo[]) => {
-      setPhotos(list);
-      if (ready.current) return;
-      ready.current = true;
-      if (!albumId) return;
-      const own = new Set(list.filter((p) => p.albumId === albumId).map((p) => p.id));
-      setOriginal(own);
-      setPicked(own);
-    },
-    [albumId]
-  );
 
   const load = useCallback(() => {
     setFailed(false);
     api
       .getPhotos({ section: 'all', hidePrivate, sort: 'newest' })
-      .then(accept)
-      .catch(() => setFailed(!ready.current));
-  }, [accept, hidePrivate]);
-
-  const [firstPhotos] = useState(initialPhotos);
-  useEffect(() => {
-    // Для нового альбома хватает снимков со страницы, при правке состав нужен самый свежий
-    if (firstPhotos?.length && !albumId) accept(firstPhotos);
-    load();
-  }, [firstPhotos, albumId, accept, load]);
+      .then(setLoaded)
+      .catch(() => setFailed(true));
+  }, [hidePrivate]);
+  useEffect(load, [load]);
 
   const toggle = useCallback((id: string) => {
     setPicked((prev) => {
@@ -100,76 +148,22 @@ export function AlbumFormDialog({
     });
   }, []);
 
-  const byId = new Map((photos ?? []).map((p) => [p.id, p]));
+  const byId = useMemo(() => new Map((photos ?? []).map((p) => [p.id, p])), [photos]);
   const pickedPhotos = [...picked].map((id) => byId.get(id)).filter((p): p is Photo => Boolean(p));
   const coverPhoto = pickedPhotos.find((p) => p.id === cover) ?? pickedPhotos[0] ?? null;
-  // Пока состав не загрузился, показываем прежнюю обложку
-  const coverSrc = coverPhoto ? mediumUrl(coverPhoto.thumbUrl) : photos ? null : album?.coverUrl ? mediumUrl(album.coverUrl) : null;
-  const count = photos ? picked.size : (album?.photoCount ?? 0);
-
-  const added = [...picked].filter((id) => !original.has(id));
-  const removed = [...original].filter((id) => !picked.has(id));
-  const coverId = coverPhoto?.id ?? null;
-  const coverChanged = photos !== null && coverId !== (album?.coverPhotoId ?? null);
-  const dirty =
-    name !== (album?.name ?? '') ||
-    description !== (album?.description ?? '') ||
-    isPrivate !== (album?.isPrivate ?? false) ||
-    added.length > 0 ||
-    removed.length > 0 ||
-    coverChanged;
-
-  async function close() {
-    if (saving) return;
-    if (dirty) {
-      const ok = await confirm({
-        title: 'Выйти без сохранения?',
-        description: 'Название и выбранные снимки не сохранятся.',
-        confirmLabel: 'Выйти',
-        cancelLabel: 'Остаться',
-      });
-      if (!ok) return;
-    }
-    onClose();
-  }
-
-  async function submit() {
-    if (!name.trim() || saving) return;
-    setSaving(true);
-    setError('');
-    try {
-      await onSubmit({
-        name: name.trim(),
-        description: description.trim(),
-        isPrivate,
-        ...(added.length > 0 ? { addPhotoIds: added } : {}),
-        ...(removed.length > 0 ? { removePhotoIds: removed } : {}),
-        ...(coverChanged ? { coverPhotoId: coverId } : {}),
-      });
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не получилось сохранить альбом');
-      setSaving(false);
-    }
-  }
-
-  const actions = (
-    <>
-      <button type="button" onClick={() => void close()} className={`${pill} hover:bg-[var(--accent-soft)]`} style={{ color: 'var(--md-primary)' }}>
-        Отмена
-      </button>
-      <button type="submit" disabled={saving || !name.trim()} className={`${pill} disabled:opacity-50 disabled:cursor-default`} style={filled}>
-        {saving ? 'Сохраняю...' : album ? 'Сохранить' : 'Создать'}
-      </button>
-    </>
-  );
+  const coverId = coverPhoto?.id;
+  const coverSrc = coverPhoto && mediumUrl(coverPhoto.thumbUrl);
 
   // Выбранная обложка всегда видна, даже если до неё не долистали
   const covers = pickedPhotos.slice(0, coversShown);
   if (coverPhoto && !covers.includes(coverPhoto)) covers.unshift(coverPhoto);
 
   return (
-    <ManageScreen title={heading} onClose={() => void close()} onLeave={onClose} onSubmit={() => void submit()}>
+    <ManageScreen title="Новый альбом"
+      onClose={onClose}
+      onLeave={onClose}
+      onSubmit={() => void submit(pickedPhotos.length > 0 ? { addPhotoIds: pickedPhotos.map((p) => p.id), coverPhotoId: coverId } : undefined)}
+    >
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain lg:overflow-hidden lg:grid lg:grid-cols-[420px_minmax(0,1fr)] lg:gap-6 px-4 md:px-6">
         <div className="lg:h-full lg:min-h-0 lg:flex lg:flex-col">
           <div className="space-y-4 lg:flex-1 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain no-scrollbar lg:rounded-[28px]">
@@ -194,20 +188,11 @@ export function AlbumFormDialog({
                 </Shape>
               </div>
               <div className="relative font-brand text-[29px] break-words line-clamp-2">{name.trim() || 'Без названия'}</div>
-              <div className="relative text-[22px] leading-7 mt-1">{count} фото</div>
+              <div className="relative text-[22px] leading-7 mt-1">{pickedPhotos.length} фото</div>
             </div>
 
             <div className="manage-step rounded-[28px] p-6 pb-4 space-y-4" style={{ ...panelStyle, ...step(1) }}>
-              <ManageField
-                label="Название"
-                value={name}
-                onChange={setName}
-                required
-                autoFocus={!album && hoverDevice}
-                placeholder="Например: Ночной город"
-              />
-              <ManageField label="Описание" value={description} onChange={setDescription} multiline maxRows={4} placeholder="Короткая заметка о серии" />
-              <ManageSwitch label="Скрытый альбом" checked={isPrivate} onChange={setIsPrivate} />
+              {fields}
             </div>
 
             <div className="manage-step rounded-[28px] py-6" style={{ ...panelStyle, ...step(2) }}>
@@ -268,12 +253,13 @@ export function AlbumFormDialog({
           <div className="hidden lg:flex items-center justify-end gap-2 py-5">{actions}</div>
         </div>
 
-        <div className="manage-step mt-8 lg:mt-0 pb-6 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain no-scrollbar" style={step(1)}>
+        {/* Только проявление: сжатие сдвинуло бы очень высокую ленту на тысячи пикселей */}
+
+        <div className="manage-scrim mt-8 lg:mt-0 pb-6 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain no-scrollbar">
           <ManagePhotoPicker
             photos={photos}
             selected={picked}
-            albumId={albumId}
-            failed={failed}
+            failed={failed && !photos}
             onRetry={load}
             onToggle={toggle}
           />

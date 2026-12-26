@@ -1,14 +1,13 @@
 // Выбор снимков для альбома. Рисуются только ряды рядом с экраном, поэтому тысячи снимков не тормозят.
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Photo } from '../../../shared/types';
 import { SegmentedSwitch, plural } from '../albums/shared';
 import { GAP, buildJustifiedRows } from '../events/justified';
-import { useWidth } from '../events/useWidth';
 import { Icon } from '../m3/Icon';
 import { Shape } from '../m3/shapes';
 import { subStyle } from './ManageScreen';
 
-type Filter = 'all' | 'favorites' | 'free' | 'own';
+type Filter = 'all' | 'favorites' | 'free';
 const BUFFER = 600;
 
 const PickTile = memo(function PickTile({
@@ -52,7 +51,7 @@ const PickTile = memo(function PickTile({
       )}
       {note && (
         <span
-          className="absolute left-3 bottom-3 max-w-[calc(100%-24px)] h-7 px-3 rounded-full inline-flex items-center gap-1 text-xs font-medium"
+          className={`absolute ${selected ? 'left-5 bottom-5 max-w-[calc(100%-40px)]' : 'left-3 bottom-3 max-w-[calc(100%-24px)]'} h-7 px-3 rounded-full inline-flex items-center gap-1 text-xs font-medium`}
           style={{ background: 'var(--md-surface)', color: 'var(--md-on-surface)' }}
         >
           <Icon name="folder" size={16} />
@@ -66,7 +65,6 @@ const PickTile = memo(function PickTile({
 export function ManagePhotoPicker({
   photos,
   selected,
-  albumId,
   failed,
   onRetry,
   onToggle,
@@ -74,23 +72,30 @@ export function ManagePhotoPicker({
   /** null, пока снимки загружаются */
   photos: Photo[] | null;
   selected: ReadonlySet<string>;
-  /** Альбом, который сейчас правят */
-  albumId: string | null;
   failed: boolean;
   onRetry: () => void;
   onToggle: (id: string) => void;
 }) {
   const [filter, setFilter] = useState<Filter>('all');
-  const [ref, width] = useWidth<HTMLDivElement>();
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(() => Math.min(836, window.innerWidth - 32));
+  // offsetWidth, а не getBoundingClientRect: лист въезжает с уменьшением, и размер вышел бы меньше
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const measure = () => setWidth(el.offsetWidth);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const [range, setRange] = useState<[number, number]>([0, 1600]);
 
   const list = useMemo(() => {
     const all = photos ?? [];
     if (filter === 'favorites') return all.filter((p) => p.isFavorite);
     if (filter === 'free') return all.filter((p) => !p.albumId);
-    if (filter === 'own') return all.filter((p) => p.albumId === albumId);
     return all;
-  }, [photos, filter, albumId]);
+  }, [photos, filter]);
 
   const { rows, height } = useMemo(() => {
     let top = 0;
@@ -131,11 +136,11 @@ export function ManagePhotoPicker({
       document.removeEventListener('scroll', schedule, true);
       window.removeEventListener('resize', schedule);
     };
-  }, [ref, height]);
+  }, [height]);
 
   const moving = useMemo(
-    () => (photos ?? []).filter((p) => p.albumId && p.albumId !== albumId && selected.has(p.id)).length,
-    [photos, selected, albumId]
+    () => (photos ?? []).filter((p) => p.albumId && selected.has(p.id)).length,
+    [photos, selected]
   );
 
   const filters: Array<{ id: Filter; label: string }> = [
@@ -143,7 +148,6 @@ export function ManagePhotoPicker({
     { id: 'favorites', label: 'Избранное' },
     { id: 'free', label: 'Без альбома' },
   ];
-  if (albumId) filters.push({ id: 'own', label: 'В альбоме' });
 
   return (
     <section aria-label="Выбор фото">
@@ -199,7 +203,7 @@ export function ManagePhotoPicker({
                     left={left}
                     width={w}
                     selected={selected.has(photo.id)}
-                    note={photo.albumId && photo.albumId !== albumId ? photo.albumName || 'другой альбом' : ''}
+                    note={photo.albumId ? photo.albumName || 'другой альбом' : ''}
                     onToggle={onToggle}
                   />
                 ))}

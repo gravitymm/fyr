@@ -17,6 +17,7 @@ import { useWalks } from './components/walks';
 import { withPageTransition } from './components/m3/pageTransition';
 import { PhotoGrid } from './components/PhotoGrid';
 import { SelectionBar } from './components/SelectionBar';
+import { AboutEditorModal } from './components/AboutEditorModal';
 import { AlbumHeader, type AlbumPhotoOrder } from './components/AlbumHeader';
 import { AlbumsView } from './components/AlbumsView';
 import type { AlbumFormValues } from './components/albums/AlbumFormDialog';
@@ -530,6 +531,7 @@ export default function App() {
   const pageDragDepthRef = useRef(0);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [aboutEditorOpen, setAboutEditorOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const pushToast = useCallback((text: string, tone: 'neutral' | 'error' = 'neutral') => {
@@ -600,6 +602,17 @@ export default function App() {
     else if (effectiveSection === 'all') document.title = `${about.siteName} — фото`;
     else document.title = about.siteName;
   }, [about.siteName, route.tab, route.aboutSubTab, effectiveSection]);
+
+  // «Править профиль» в меню владельца
+  useEffect(() => {
+    if (!auth.isOwner) return;
+    const open = () => setAboutEditorOpen(true);
+    window.addEventListener('fyr:edit-profile', open);
+    return () => {
+      window.removeEventListener('fyr:edit-profile', open);
+      setAboutEditorOpen(false);
+    };
+  }, [auth.isOwner]);
 
   // Global keyboard controls across the entire app (works on both RU and EN layouts via e.code)
   useEffect(() => {
@@ -1841,17 +1854,13 @@ export default function App() {
     })();
   }
 
-  /** Состав и обложка альбома: добавить, убрать, назначить обложку. */
+  /** Снимки и обложка, выбранные при создании альбома. */
   async function applyAlbumPhotos(albumId: string, payload: AlbumFormValues) {
-    for (const [ids, target] of [
-      [payload.removePhotoIds ?? [], null],
-      [payload.addPhotoIds ?? [], albumId],
-    ] as const) {
-      for (let i = 0; i < ids.length; i += 500) {
-        await api.batchPhotos({ ids: ids.slice(i, i + 500), action: 'album', albumId: target });
-      }
+    const ids = payload.addPhotoIds ?? [];
+    for (let i = 0; i < ids.length; i += 500) {
+      await api.batchPhotos({ ids: ids.slice(i, i + 500), action: 'album', albumId });
     }
-    if (payload.coverPhotoId !== undefined) await api.updateAlbum(albumId, { coverPhotoId: payload.coverPhotoId });
+    if (payload.coverPhotoId) await api.updateAlbum(albumId, { coverPhotoId: payload.coverPhotoId });
   }
 
   async function handleCreateAlbum(payload: AlbumFormValues): Promise<Album> {
@@ -1871,7 +1880,6 @@ export default function App() {
   async function handleUpdateAlbum(id: string, payload: AlbumFormValues) {
     const { name, description, isPrivate } = payload;
     await api.updateAlbum(id, { name, description, isPrivate });
-    await applyAlbumPhotos(id, payload);
     await loadCountsAndAlbums();
     pushToast('Альбом обновлён');
   }
@@ -2703,6 +2711,7 @@ export default function App() {
                 }}
                 onOpenLink={(token) => navigate(`/share/${token}`)}
                 onDeleteShare={handleDeleteShare}
+                onCreated={() => void loadCountsAndAlbums()}
               />
             ) : effectiveSection === 'search' ? (
               <SearchView
@@ -2908,6 +2917,18 @@ export default function App() {
         onDeletePhoto={handleDeletePhoto}
       />
 
+      <AboutEditorModal
+        open={aboutEditorOpen && auth.isOwner && aboutLoaded}
+        initialTab="profile"
+        profile={about}
+        onClose={() => setAboutEditorOpen(false)}
+        onSaveProfile={handleSaveAbout}
+        onUploadAvatar={handleUploadAvatar}
+        onDeleteAvatar={handleDeleteAvatar}
+        onUploadRefSheet={handleUploadRefSheet}
+        onDeleteRefSheet={handleDeleteRefSheet}
+      />
+
       <ShareModal
         target={shareModalTarget}
         onClose={() => setShareModalTarget(null)}
@@ -2962,7 +2983,6 @@ export default function App() {
 
       <ToastStack
         toasts={toasts}
-        offsetBottom={Boolean(uploadJob)}
         onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
       />
 

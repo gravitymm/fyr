@@ -27,6 +27,8 @@ interface SharesViewProps {
   onCopyLink: (token: string) => void;
   onOpenLink: (token: string) => void;
   onDeleteShare: (share: ShareSummary) => Promise<void>;
+  /** Создана новая ссылка: пора обновить число в меню */
+  onCreated: () => void;
 }
 
 type Filter = 'all' | ShareSummary['kind'];
@@ -220,7 +222,7 @@ function ExpiredCard({ share, onCopy, onOpen, onDelete }: { share: ShareSummary 
   );
 }
 
-export function SharesView({ shares, loading, onCopyLink, onOpenLink, onDeleteShare }: SharesViewProps) {
+export function SharesView({ shares, loading, onCopyLink, onOpenLink, onDeleteShare, onCreated }: SharesViewProps) {
   const confirm = useConfirm();
   const [filter, setFilter] = useState<Filter>('all');
   const [creating, setCreating] = useState(false);
@@ -251,6 +253,7 @@ export function SharesView({ shares, loading, onCopyLink, onOpenLink, onDeleteSh
 
   async function handleCreated(token: string) {
     onCopyLink(token);
+    onCreated();
     const fresh = (await api.listShares()).find((s) => s.token === token);
     if (fresh) setCreated((prev) => [fresh, ...prev]);
     setFilter('all');

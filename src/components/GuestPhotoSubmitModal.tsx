@@ -464,7 +464,7 @@ export function GuestPhotoSubmitModal({
                   variant="field"
                   fullWidth
                   ariaLabel="Ивент"
-                  className="!h-14 !pt-6 !pb-2 !pl-14 !pr-12 !border-0 !bg-transparent !rounded-2xl !text-base [&>span]:!font-normal [&>svg]:!hidden"
+                  className="!h-14 !pt-6 !pb-2 !pl-14 !pr-12 !border-0 !bg-transparent !rounded-2xl !text-base [&>span]:!font-normal [&>.m3-icon]:!hidden"
                   options={[
                     { value: '', label: 'Без ивента' },
                     ...events.map((ev) => ({

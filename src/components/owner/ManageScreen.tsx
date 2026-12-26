@@ -38,14 +38,16 @@ export function ManageIcon({ name, size = 24, className = '' }: { name: keyof ty
 export function ManageScreen({
   title,
   keepBottomNav = false,
+  closeOnEscape = false,
   onClose,
   onLeave,
   onSubmit,
   children,
 }: {
   title: string;
+  closeOnEscape?: boolean;
   keepBottomNav?: boolean;
-  /** Кнопка «Назад» и Escape */
+  /** Кнопка «Назад» и, если включено, Escape */
   onClose: () => void;
   /** Пользователь ушёл на другую страницу через меню */
   onLeave: () => void;
@@ -54,6 +56,8 @@ export function ManageScreen({
 }) {
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const escapeRef = useRef(closeOnEscape);
+  escapeRef.current = closeOnEscape;
   const leaveRef = useRef(onLeave);
   leaveRef.current = onLeave;
 
@@ -70,7 +74,7 @@ export function ManageScreen({
     const onClick = () => window.setTimeout(check);
     const onKey = (e: KeyboardEvent) => {
       // Поверх открыт вопрос: Escape относится к нему
-      if (e.key !== 'Escape' || document.querySelector('[role="alertdialog"]')) return;
+      if (e.key !== 'Escape' || !escapeRef.current || document.querySelector('[role="alertdialog"]')) return;
       closeRef.current();
     };
     document.addEventListener('click', onClick);
@@ -99,7 +103,7 @@ export function ManageScreen({
           e.preventDefault();
           onSubmit();
         }}
-        className="manage-sheet h-full md:h-[calc(100%-32px)] md:my-4 md:mr-4 md:rounded-[32px] overflow-hidden flex flex-col"
+        className="manage-sheet manage-hit h-full md:h-[calc(100%-32px)] md:my-4 md:mr-4 md:rounded-[32px] overflow-hidden flex flex-col"
         style={{ background: 'var(--bg)' }}
       >
         <header className="shrink-0 px-1 md:px-1 pt-2 pb-2 md:pb-3">
@@ -128,7 +132,6 @@ export function ManageField({
   hint,
   multiline = false,
   maxRows = 8,
-  autoFocus,
   required,
   onEnter,
   children,
@@ -140,7 +143,6 @@ export function ManageField({
   hint?: ReactNode;
   multiline?: boolean;
   maxRows?: number;
-  autoFocus?: boolean;
   required?: boolean;
   onEnter?: () => void;
   /** Кнопки справа внутри рамки */
@@ -170,7 +172,6 @@ export function ManageField({
             type="text"
             value={value}
             placeholder={placeholder}
-            autoFocus={autoFocus}
             required={required}
             autoComplete="off"
             onChange={(e) => onChange(e.target.value)}

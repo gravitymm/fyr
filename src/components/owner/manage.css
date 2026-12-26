@@ -158,3 +158,13 @@
     transform: scaleX(0);
   }
 }
+
+/* Переключатели высотой 40 px: область касания добираем до 48 */
+.manage-hit [role='group'] > button {
+  position: relative;
+}
+.manage-hit [role='group'] > button::after {
+  content: '';
+  position: absolute;
+  inset: -4px 0;
+}

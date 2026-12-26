@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Download, Sparkles } from 'lucide-react';
+import { Icon } from './m3/Icon';
 
 interface ZipDownloadButtonProps {
   originalUrl: string;
@@ -52,30 +52,18 @@ export function ZipDownloadButton({
         aria-haspopup="menu"
         aria-label={label}
         title={`Скачать все ${count} фото одним ZIP-архивом`}
-        className={
-          variant === 'icon'
-            ? 'w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)] shrink-0'
-            : variant === 'compact'
-              ? iconOnlyOnMobile
-                ? 'inline-flex items-center justify-center gap-1.5 h-7 w-7 sm:h-8 sm:w-auto sm:px-3 rounded-full border text-xs font-medium cursor-pointer transition-colors hover:bg-[var(--surface-hover)] shrink-0'
-                : 'inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-xs font-medium cursor-pointer transition-colors hover:bg-[var(--surface-hover)]'
-              : 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-medium cursor-pointer transition-colors hover:bg-[var(--surface-hover)]'
-        }
-        style={{
-          backgroundColor: 'var(--surface-2)',
-          borderColor: open ? 'var(--accent-border)' : 'var(--border)',
-          color: open ? 'var(--accent)' : 'var(--text)',
-        }}
+        className={`inline-flex items-center justify-center gap-2 h-10 shrink-0 rounded-full text-sm font-medium cursor-pointer ${
+          variant === 'icon' ? 'w-10' : iconOnlyOnMobile ? 'w-10 sm:w-auto sm:px-4' : 'px-4'
+        }`}
+        style={{ background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }}
       >
-        <Download className={variant === 'icon' ? 'w-4 h-4 shrink-0' : 'w-3.5 h-3.5 shrink-0'} />
+        <Icon name="download" size={20} />
         {variant !== 'icon' && (
           <>
             <span className={iconOnlyOnMobile ? 'hidden sm:inline' : undefined}>{label}</span>
-            <ChevronDown
-              className={`w-3 h-3 shrink-0 transition-transform ${open ? 'rotate-180' : ''} ${
-                iconOnlyOnMobile ? 'hidden sm:inline' : ''
-              }`}
-            />
+            <span className={iconOnlyOnMobile ? 'hidden sm:inline-flex' : 'inline-flex'}>
+              <Icon name="dropDown" size={20} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
+            </span>
           </>
         )}
       </button>
@@ -83,10 +71,10 @@ export function ZipDownloadButton({
       {open && (
         <div
           role="menu"
-          className="absolute right-0 mt-1.5 w-60 rounded-2xl border shadow-2xl p-1.5 z-40 space-y-1 animate-fade-in"
+          className="absolute right-0 mt-1.5 w-72 rounded-2xl shadow-2xl p-2 z-40 fx-menu"
           style={{
-            backgroundColor: 'var(--surface)',
-            borderColor: 'var(--border-strong)',
+            background: 'var(--md-surface-container-high)',
+            transformOrigin: 'top right',
           }}
         >
           <a
@@ -97,15 +85,15 @@ export function ZipDownloadButton({
               setOpen(false);
               onStartDownload?.('original');
             }}
-            className="flex items-start gap-2.5 px-3 py-2 rounded-xl transition-colors hover:bg-[var(--surface-hover)]"
+            className="flex items-center gap-3 min-h-14 px-3 py-2 rounded-xl hover:bg-[var(--surface-hover)]"
           >
-            <Download className="w-4 h-4 mt-0.5 shrink-0" style={{ color: 'var(--accent)' }} />
+            <Icon name="download" size={22} />
             <div className="min-w-0">
-              <div className="text-xs font-semibold" style={{ color: 'var(--text)' }}>
+              <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
                 Оригиналы
               </div>
-              <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                Полное качество · {count} фото
+              <div className="text-sm" style={{ color: 'var(--text-2)' }}>
+                Полное качество, {count} фото
               </div>
             </div>
           </a>
@@ -118,15 +106,15 @@ export function ZipDownloadButton({
               setOpen(false);
               onStartDownload?.('web');
             }}
-            className="flex items-start gap-2.5 px-3 py-2 rounded-xl transition-colors hover:bg-[var(--surface-hover)]"
+            className="flex items-center gap-3 min-h-14 px-3 py-2 rounded-xl hover:bg-[var(--surface-hover)]"
           >
-            <Sparkles className="w-4 h-4 mt-0.5 shrink-0" style={{ color: 'var(--text-2)' }} />
+            <Icon name="image" size={22} />
             <div className="min-w-0">
-              <div className="text-xs font-semibold" style={{ color: 'var(--text)' }}>
+              <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
                 Для соцсетей
               </div>
-              <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                Лёгкий WebP · скачается быстрее
+              <div className="text-sm" style={{ color: 'var(--text-2)' }}>
+                Лёгкий WebP, скачается быстрее
               </div>
             </div>
           </a>

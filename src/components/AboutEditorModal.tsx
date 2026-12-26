@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AboutProfile, FursuiterInfo, GearItem, TalksInSuitRule } from '../../shared/types';
 import { SegmentedSwitch, filled, pill, tonal } from './albums/shared';
-import { useConfirm } from './ConfirmDialog';
 import { Icon } from './m3/Icon';
 import { Shape } from './m3/shapes';
 import { extraContacts, forgetTileAvatar, syncTiles, urlFollows, type ExtraContact } from './owner/ManageProfileLinks';
@@ -67,7 +66,6 @@ function Editor({
   onUploadRefSheet,
   onDeleteRefSheet,
 }: AboutEditorModalProps) {
-  const confirm = useConfirm();
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const refInputRef = useRef<HTMLInputElement>(null);
   const gearRef = useRef<HTMLElement>(null);
@@ -89,23 +87,8 @@ function Editor({
     if (initialTab === 'gear') gearRef.current?.scrollIntoView({ block: 'start' });
   }, [initialTab]);
 
-  const dirty =
-    JSON.stringify({ ...draft, bentoTiles: null }) !== JSON.stringify({ ...start, bentoTiles: null }) ||
-    JSON.stringify(contacts) !== JSON.stringify(startContacts) ||
-    Boolean(newAllowed.trim() || newForbidden.trim());
-
-  async function close() {
-    if (saving) return;
-    if (dirty) {
-      const ok = await confirm({
-        title: 'Выйти без сохранения?',
-        description: 'Правки в профиле не сохранятся.',
-        confirmLabel: 'Выйти',
-        cancelLabel: 'Остаться',
-      });
-      if (!ok) return;
-    }
-    onClose();
+  function close() {
+    if (!saving) onClose();
   }
 
   async function runImage(setBusy: (busy: boolean) => void, action: () => Promise<void>) {
@@ -134,16 +117,6 @@ function Editor({
       await onSaveProfile(fresh);
       setDraft((prev) => ({ ...prev, bentoTiles: fresh.bentoTiles }));
     });
-  }
-
-  async function handleRemoveAvatar() {
-    const ok = await confirm({ title: 'Удалить аватарку?', description: 'Вместо неё будет первая буква ника.', confirmLabel: 'Удалить' });
-    if (ok) await changeAvatar(onDeleteAvatar);
-  }
-
-  async function handleRemoveRef() {
-    const ok = await confirm({ title: 'Удалить референс?', description: 'Картинку придётся загрузить заново.', confirmLabel: 'Удалить' });
-    if (ok) await runImage(setRefBusy, onDeleteRefSheet);
   }
 
   async function handleSave() {
@@ -435,7 +408,7 @@ function Editor({
   };
 
   return (
-    <ManageScreen title="Редактор профиля" keepBottomNav onClose={() => void close()} onLeave={onClose} onSubmit={() => void handleSave()}>
+    <ManageScreen title="Редактор профиля" keepBottomNav closeOnEscape onClose={close} onLeave={onClose} onSubmit={() => void handleSave()}>
       <input
         ref={avatarInputRef}
         type="file"
@@ -480,7 +453,7 @@ function Editor({
                 <section className={card} style={{ ...panelStyle, ...step(0) }}>
                   <h2 className={heading}>Аватар</h2>
                   <div className="group flex flex-wrap items-center gap-4 md:gap-6 mt-4">
-                    {face('max-lg:hidden w-[160px] h-[160px] shrink-0')}
+                    <div className="hidden lg:block shrink-0">{face('w-[160px] h-[160px]')}</div>
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
@@ -496,7 +469,7 @@ function Editor({
                         <button
                           type="button"
                           disabled={avatarBusy}
-                          onClick={() => void handleRemoveAvatar()}
+                          onClick={() => void changeAvatar(onDeleteAvatar)}
                           className={`${small} hover:bg-[var(--accent-soft)] disabled:opacity-50`}
                           style={{ color: 'var(--md-primary)' }}
                         >
@@ -633,7 +606,7 @@ function Editor({
                         <button
                           type="button"
                           disabled={refBusy}
-                          onClick={() => void handleRemoveRef()}
+                          onClick={() => void runImage(setRefBusy, onDeleteRefSheet)}
                           className={`${small} hover:bg-[var(--accent-soft)] disabled:opacity-50`}
                           style={{ color: 'var(--md-primary)' }}
                         >
@@ -749,7 +722,7 @@ function Editor({
         <div className="sticky bottom-0 md:-bottom-6 z-10 mt-1 -mx-4 px-4 md:mx-0 md:px-0 py-3" style={{ background: 'var(--bg)' }}>
           <ManageError text={error} />
           <div className="flex items-center justify-between gap-2 lg:w-[calc((100%-24px)/3)] lg:min-w-[320px] lg:ml-auto">
-            <button type="button" onClick={() => void close()} className={`${pill} hover:bg-[var(--accent-soft)]`} style={{ color: 'var(--md-primary)' }}>
+            <button type="button" onClick={close} className={`${pill} hover:bg-[var(--accent-soft)]`} style={{ color: 'var(--md-primary)' }}>
               Отмена
             </button>
             <button type="submit" disabled={saving} className={`${pill} disabled:opacity-50`} style={filled}>

@@ -177,6 +177,8 @@ export function TrashView({ photos, loading, onRestorePhoto, onRestoreAll, onDel
 
   const tile = (photo: Photo, style: CSSProperties, index: number, src = photo.thumbUrl) => {
     const days = getRemainingDays(photo.deletedAt);
+    // На узком снимке срок не помещается рядом с кнопками, он уходит вниз
+    const chipOnTop = wide && !(typeof style.width === 'number' && style.width < 220);
     return (
       <article
         key={photo.id}
@@ -186,13 +188,13 @@ export function TrashView({ photos, loading, onRestorePhoto, onRestoreAll, onDel
       >
         <img src={src} alt={photo.title} loading="lazy" decoding="async" className="fx-zoom absolute inset-0 w-full h-full object-cover" />
         <span
-          className={`absolute left-3 ${wide ? 'top-3' : 'bottom-3'} h-9 px-3.5 rounded-full inline-flex items-center text-sm font-medium`}
+          className={`absolute left-3 ${chipOnTop ? 'top-3' : 'bottom-3'} h-9 px-3.5 rounded-full inline-flex items-center text-sm font-medium`}
           style={{ background: 'var(--md-surface)', color: 'var(--md-on-surface)' }}
         >
           {days === 0 ? 'Сегодня' : `${days} ${dayWord(days)}`}
         </span>
         <div className="absolute top-2 right-2 flex gap-1.5">{actions(photo)}</div>
-        {photo.title && (
+        {photo.title && chipOnTop && (
           <span
             className="manage-title absolute left-3 bottom-3 max-w-[calc(100%-24px)] h-9 px-3.5 rounded-full inline-flex items-center text-sm"
             style={{ background: 'var(--md-surface)', color: 'var(--md-on-surface)' }}
@@ -227,7 +229,7 @@ export function TrashView({ photos, loading, onRestorePhoto, onRestoreAll, onDel
   };
 
   return (
-    <div ref={ref} className="w-full">
+    <div ref={ref} className="manage-hit w-full">
       <h1 className="font-brand text-[23px] mb-3">Корзина</h1>
 
       {loading && photos.length === 0 ? (
