@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
-  Lock,
   Moon,
   Sun,
   UploadCloud,
@@ -10,6 +9,8 @@ import { api, DuplicateUploadError } from './api';
 import { AppNav, type AboutSubTab, type GallerySection, type MainTab } from './components/AppNav';
 import { HomeView } from './components/HomeView';
 import { Icon } from './components/m3/Icon';
+import { Shape } from './components/m3/shapes';
+import { OutlinedField } from './components/owner/AccessUi';
 import { SiteFooter } from './components/SiteFooter';
 import { FilterRow, matchesFilters, NO_FILTERS, OrderSwitch, type PhotoOrder } from './components/PhotoToolbar';
 import { EarlierWalks, FloatingToolbar } from './components/PhotosExtras';
@@ -2322,11 +2323,8 @@ export default function App() {
           {/* Flat full-width header matching main site style */}
           <div className="sticky top-0 z-40 shrink-0">
             <header
-              className="h-14 border-b backdrop-blur-xl px-2.5 sm:px-4 md:px-5 flex items-center justify-between gap-1.5 sm:gap-3"
-              style={{
-                backgroundColor: 'var(--header-bg)',
-                borderColor: 'var(--border)',
-              }}
+              className="h-16 px-3 sm:px-4 md:px-5 flex items-center justify-between gap-1.5 sm:gap-3"
+              style={{ background: 'var(--bg)' }}
             >
               <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
                 <a
@@ -2336,7 +2334,7 @@ export default function App() {
                     navigate('/');
                   }}
                   title="Перейти на основной сайт"
-                  className="text-[15px] sm:text-lg font-bold tracking-tight px-1 sm:px-2 py-1 rounded-lg mr-0.5 sm:mr-2 shrink-0 max-w-[72px] sm:max-w-none truncate select-none transition-opacity hover:opacity-80"
+                  className="font-brand text-[17px] sm:text-[20px] px-1 sm:px-2 py-1 rounded-lg mr-0.5 sm:mr-2 shrink-0 max-w-[72px] sm:max-w-none truncate select-none transition-opacity hover:opacity-80"
                   style={{ color: 'var(--text)' }}
                 >
                   {about.siteName || 'фыр'}
@@ -2349,22 +2347,14 @@ export default function App() {
                       e.preventDefault();
                       navigate(`/share/${encodeURIComponent(route.shareColToken!)}`);
                     }}
-                    className="px-2 sm:px-3.5 py-1.5 rounded-xl text-[12.5px] sm:text-[13px] font-medium whitespace-nowrap transition-all cursor-pointer border"
+                    className="fx-chip h-10 px-3 sm:px-4 inline-flex items-center text-sm font-medium whitespace-nowrap cursor-pointer shrink-0"
                     style={
                       route.tab === 'gallery'
-                        ? {
-                            backgroundColor: 'var(--nav-pill)',
-                            borderColor: 'var(--nav-pill-border)',
-                            color: 'var(--text)',
-                          }
-                        : {
-                            backgroundColor: 'transparent',
-                            borderColor: 'transparent',
-                            color: 'var(--muted)',
-                          }
+                        ? { background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }
+                        : { color: 'var(--text-2)' }
                     }
                   >
-                    галерея
+                    Галерея
                   </a>
                   <a
                     href={`/share/${encodeURIComponent(route.shareColToken)}/about`}
@@ -2372,22 +2362,14 @@ export default function App() {
                       e.preventDefault();
                       navigate(`/share/${encodeURIComponent(route.shareColToken!)}/about`);
                     }}
-                    className="px-2 sm:px-3.5 py-1.5 rounded-xl text-[12.5px] sm:text-[13px] font-medium whitespace-nowrap transition-all cursor-pointer border"
+                    className="fx-chip h-10 px-3 sm:px-4 inline-flex items-center text-sm font-medium whitespace-nowrap cursor-pointer shrink-0"
                     style={
                       route.tab === 'about'
-                        ? {
-                            backgroundColor: 'var(--nav-pill)',
-                            borderColor: 'var(--nav-pill-border)',
-                            color: 'var(--text)',
-                          }
-                        : {
-                            backgroundColor: 'transparent',
-                            borderColor: 'transparent',
-                            color: 'var(--muted)',
-                          }
+                        ? { background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }
+                        : { color: 'var(--text-2)' }
                     }
                   >
-                    обо мне
+                    Обо мне
                   </a>
                 </nav>
 
@@ -2400,10 +2382,10 @@ export default function App() {
                     <div className="hidden md:flex items-center gap-1 shrink-0 animate-fade">
                       {(
                         [
-                          { id: 'overview', label: 'обзор', suffix: '/about' },
-                          { id: 'fursuit', label: 'персонаж', suffix: '/about/fursuit' },
-                          { id: 'photos', label: 'фото со мной', suffix: '/about/photos' },
-                          { id: 'events', label: 'ивенты', suffix: '/about/events' },
+                          { id: 'overview', label: 'Обзор', suffix: '/about' },
+                          { id: 'fursuit', label: 'Персонаж', suffix: '/about/fursuit' },
+                          { id: 'photos', label: 'Фото со мной', suffix: '/about/photos' },
+                          { id: 'events', label: 'Ивенты', suffix: '/about/events' },
                         ] as Array<{ id: AboutSubTab; label: string; suffix: string }>
                       ).map((item) => {
                         const active = route.aboutSubTab === item.id;
@@ -2416,19 +2398,11 @@ export default function App() {
                               e.preventDefault();
                               navigate(href);
                             }}
-                            className="px-3.5 py-1.5 rounded-xl text-[13px] font-medium whitespace-nowrap transition-all cursor-pointer border"
+                            className="fx-chip h-10 px-3 sm:px-4 inline-flex items-center text-sm font-medium whitespace-nowrap cursor-pointer shrink-0"
                             style={
                               active
-                                ? {
-                                    backgroundColor: 'var(--nav-pill)',
-                                    borderColor: 'var(--nav-pill-border)',
-                                    color: 'var(--text)',
-                                  }
-                                : {
-                                    backgroundColor: 'transparent',
-                                    borderColor: 'transparent',
-                                    color: 'var(--muted)',
-                                  }
+                                ? { background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }
+                                : { color: 'var(--text-2)' }
                             }
                           >
                             {item.label}
@@ -2448,15 +2422,12 @@ export default function App() {
                     navigate('/');
                   }}
                   title="Открыть основной сайт"
-                  className="inline-flex items-center justify-center gap-1 h-7 px-2 sm:h-8 sm:px-3 rounded-full border text-[11.5px] sm:text-xs font-medium whitespace-nowrap transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
-                  style={{
-                    backgroundColor: 'var(--surface)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--text-2)',
-                  }}
+                  aria-label="Открыть основной сайт"
+                  className="inline-flex items-center justify-center gap-1.5 h-10 w-10 sm:w-auto sm:px-4 rounded-full text-sm font-medium whitespace-nowrap hover:bg-[var(--surface-hover)] cursor-pointer"
+                  style={{ color: 'var(--md-primary)' }}
                 >
-                  <span>на сайт</span>
-                  <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">На сайт</span>
+                  <ArrowUpRight className="w-5 h-5 shrink-0" />
                 </a>
 
                 {route.tab === 'gallery' &&
@@ -2481,29 +2452,25 @@ export default function App() {
                   onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
                   title={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
                   aria-label="Сменить тему"
-                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer"
-                  style={{
-                    backgroundColor: 'var(--surface)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--text-2)',
-                  }}
+                  className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
+                  style={{ color: 'var(--md-primary)' }}
                 >
-                  {theme === 'dark' ? <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
+                  {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
                 </button>
               </div>
             </header>
 
             {route.tab === 'about' && (
               <div
-                className="md:hidden border-b px-3 py-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar backdrop-blur-xl"
-                style={{ backgroundColor: 'var(--header-bg)', borderColor: 'var(--border)' }}
+                className="md:hidden px-3 pb-2 flex items-center gap-1 overflow-x-auto no-scrollbar"
+                style={{ background: 'var(--bg)' }}
               >
                 {(
                   [
-                    { id: 'overview', label: 'обзор', suffix: '/about' },
-                    { id: 'fursuit', label: 'персонаж', suffix: '/about/fursuit' },
-                    { id: 'photos', label: 'фото со мной', suffix: '/about/photos' },
-                    { id: 'events', label: 'ивенты', suffix: '/about/events' },
+                    { id: 'overview', label: 'Обзор', suffix: '/about' },
+                    { id: 'fursuit', label: 'Персонаж', suffix: '/about/fursuit' },
+                    { id: 'photos', label: 'Фото со мной', suffix: '/about/photos' },
+                    { id: 'events', label: 'Ивенты', suffix: '/about/events' },
                   ] as Array<{ id: AboutSubTab; label: string; suffix: string }>
                 ).map((item) => {
                   const active = route.aboutSubTab === item.id;
@@ -2516,19 +2483,11 @@ export default function App() {
                         e.preventDefault();
                         navigate(href);
                       }}
-                      className="px-3 py-1 rounded-xl text-xs font-medium border whitespace-nowrap transition-colors cursor-pointer shrink-0"
+                      className="fx-chip h-10 px-3 sm:px-4 inline-flex items-center text-sm font-medium whitespace-nowrap cursor-pointer shrink-0"
                       style={
                         active
-                          ? {
-                              backgroundColor: 'var(--nav-pill)',
-                              borderColor: 'var(--nav-pill-border)',
-                              color: 'var(--text)',
-                            }
-                          : {
-                              backgroundColor: 'transparent',
-                              borderColor: 'transparent',
-                              color: 'var(--muted)',
-                            }
+                          ? { background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }
+                          : { color: 'var(--text-2)' }
                       }
                     >
                       {item.label}
@@ -2544,7 +2503,7 @@ export default function App() {
           ) : (
             <main className="flex-1 w-full px-3 md:px-4 py-3 space-y-3">
               {sharedCollection && !sharedCollection.requiresPassword && sharedCollection.description && (
-                <p className="text-sm px-1" style={{ color: 'var(--text-secondary)' }}>
+                <p className="text-base px-1">
                   {sharedCollection.description}
                 </p>
               )}
@@ -2552,43 +2511,36 @@ export default function App() {
               {sharedCollection?.requiresPassword ? (
                 <form
                   onSubmit={(e) => void handleUnlockShare(e)}
-                  className="max-w-sm mx-auto mt-12 rounded-2xl border p-6 space-y-4"
-                  style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+                  className="max-w-[420px] mx-auto mt-10 md:mt-20 rounded-[28px] p-6 flex flex-col gap-4"
+                  style={{ background: 'var(--surface)' }}
                 >
-                  <div className="flex items-center gap-2.5">
-                    <Lock className="w-5 h-5" style={{ color: 'var(--accent)' }} />
-                    <div className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
-                      Доступ по паролю
-                    </div>
-                  </div>
-                  {sharedCollection.description && (
-                    <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                      {sharedCollection.description}
-                    </p>
-                  )}
-                  <input
-                    type="password"
+                  <Shape shape="cookie12" hover="sunny" className="w-20 h-20" style={{ background: 'var(--md-primary-container)' }}>
+                    <span
+                      className="w-full h-full flex items-center justify-center"
+                      style={{ color: 'var(--md-on-primary-container)' }}
+                    >
+                      <Icon name="lock" size={32} />
+                    </span>
+                  </Shape>
+                  <h1 className="font-brand text-[23px]">Доступ по паролю</h1>
+                  {sharedCollection.description && <p className="text-base">{sharedCollection.description}</p>}
+                  <OutlinedField
+                    label="Пароль"
+                    password
                     autoFocus
                     value={sharePassword}
                     onChange={(e) => setSharePassword(e.target.value)}
-                    placeholder="Пароль"
-                    className="w-full px-3 py-2.5 rounded-xl border text-xs focus:outline-none"
-                    style={{
-                      backgroundColor: 'var(--surface-2)',
-                      borderColor: 'var(--border)',
-                      color: 'var(--text)',
-                    }}
                   />
                   {sharePasswordError && (
-                    <div className="text-xs" style={{ color: 'var(--private-text)' }}>
+                    <div className="text-sm" role="alert" style={{ color: 'var(--danger)' }}>
                       {sharePasswordError}
                     </div>
                   )}
                   <button
                     type="submit"
                     disabled={unlockingShare || !sharePassword.trim()}
-                    className="w-full py-2.5 rounded-full text-xs font-semibold cursor-pointer disabled:opacity-45"
-                    style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                    className="h-12 rounded-full text-base font-medium cursor-pointer disabled:opacity-45"
+                    style={{ background: 'var(--md-primary)', color: 'var(--md-on-primary)' }}
                   >
                     {unlockingShare ? 'Проверяю...' : 'Открыть'}
                   </button>
