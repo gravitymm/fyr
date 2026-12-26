@@ -1,0 +1,105 @@
+/* Страницы альбомов: палитра Orange, фигуры Material 3, веер и переход карточки в альбом */
+
+.fyr-album-theme {
+  --md-surface: #fff8f5;
+  --md-surface-container: #fceae1;
+  --md-surface-container-high: #f6e5db;
+  --md-surface-container-highest: #f0dfd7;
+  --md-on-surface: #221a15;
+  --md-on-surface-variant: #52443c;
+  --md-primary: #8d4f26;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #ffdbc9;
+  --md-on-primary-container: #331200;
+  --md-secondary-container: #ffdbc9;
+  --md-on-secondary-container: #2b160a;
+  --md-tertiary: #636032;
+  --md-outline: #84746a;
+  --md-outline-variant: #d7c2b8;
+  /* Производные считаются там, где объявлены, поэтому повторяем их здесь */
+  --bg: var(--md-surface);
+  --surface: var(--md-surface-container);
+  --surface-2: var(--md-surface-container-high);
+  --surface-hover: var(--md-surface-container-highest);
+  --border: color-mix(in srgb, var(--md-on-surface) 8%, transparent);
+  --border-strong: color-mix(in srgb, var(--md-on-surface) 16%, transparent);
+  --text: var(--md-on-surface);
+  --text-2: var(--md-on-surface-variant);
+  --text-secondary: var(--md-on-surface-variant);
+  --muted: var(--md-outline);
+  --accent: var(--md-primary);
+  --accent-fg: var(--md-on-primary);
+  --accent-soft: color-mix(in srgb, var(--md-primary) 14%, transparent);
+  --accent-border: color-mix(in srgb, var(--md-primary) 42%, transparent);
+  --nav-pill: var(--md-secondary-container);
+  --header-bg: color-mix(in srgb, var(--md-surface) 90%, transparent);
+  background-color: var(--md-surface);
+  color: var(--md-on-surface);
+}
+
+.dark .fyr-album-theme {
+  --md-surface: #1a120d;
+  --md-surface-container: #271e19;
+  --md-surface-container-high: #312823;
+  --md-surface-container-highest: #3d332d;
+  --md-on-surface: #f0dfd7;
+  --md-on-surface-variant: #d7c2b8;
+  --md-primary: #ffb68c;
+  --md-on-primary: #532200;
+  --md-primary-container: #6f3812;
+  --md-on-primary-container: #ffdbc9;
+  --md-secondary-container: #5c4131;
+  --md-on-secondary-container: #ffdbc9;
+  --md-tertiary: #cdc991;
+  --md-outline: #9f8d83;
+  --md-outline-variant: #52443c;
+}
+
+/* Фигуры: у всех одинаковое число вершин, поэтому одна плавно перетекает в другую */
+.fyr-shape {
+  clip-path: var(--shape);
+  transition: clip-path 520ms var(--ease-spring);
+}
+.group:hover .fyr-shape,
+.group:focus-visible .fyr-shape {
+  clip-path: var(--shape-hover, var(--shape));
+}
+
+/* Веер из пяти фото */
+.fyr-album-fan > img {
+  box-shadow: 0 0 0 8px var(--surface-2);
+  transition: transform 460ms var(--ease-spring);
+}
+.fyr-album-fan > [data-fan='-2'] { transform: translate(-123%, 8%) rotate(-16deg); }
+.fyr-album-fan > [data-fan='-1'] { transform: translate(-62%, 2%) rotate(-8deg); }
+.fyr-album-fan > [data-fan='1'] { transform: translate(62%, 2%) rotate(8deg); }
+.fyr-album-fan > [data-fan='2'] { transform: translate(123%, 8%) rotate(16deg); }
+.group:hover .fyr-album-fan > [data-fan='-2'] { transform: translate(-136%, 10%) rotate(-21deg); }
+.group:hover .fyr-album-fan > [data-fan='-1'] { transform: translate(-72%, 1%) rotate(-12deg); }
+.group:hover .fyr-album-fan > [data-fan='1'] { transform: translate(72%, 1%) rotate(12deg); }
+.group:hover .fyr-album-fan > [data-fan='2'] { transform: translate(136%, 10%) rotate(21deg); }
+.group:hover .fyr-album-fan > [data-fan='0'] { transform: scale(1.03); }
+
+/* Кнопки на карточке: где есть мышь, показываются при наведении */
+@media (hover: hover) {
+  .fyr-album-actions {
+    opacity: 0;
+    transition: opacity 200ms var(--ease-emphasized);
+  }
+  .fyr-album-tile:hover .fyr-album-actions,
+  .fyr-album-tile:focus-within .fyr-album-actions,
+  .fyr-album-actions[data-open='true'] {
+    opacity: 1;
+  }
+}
+
+/* Карточка раскрывается в страницу альбома */
+::view-transition-group(fyr-album-cover) {
+  animation-duration: 460ms;
+  animation-timing-function: var(--ease-emphasized);
+}
+::view-transition-old(fyr-album-cover),
+::view-transition-new(fyr-album-cover) {
+  height: 100%;
+  object-fit: cover;
+}

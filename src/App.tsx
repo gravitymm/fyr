@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
-  ArrowLeft,
   ArrowUpRight,
-  Link2Off,
   Lock,
   Moon,
-  Share2,
   Sun,
   UploadCloud,
 } from 'lucide-react';
@@ -17,6 +14,7 @@ import { SiteFooter } from './components/SiteFooter';
 import { FilterRow, NO_FILTERS, OrderSwitch, type PhotoOrder } from './components/PhotoToolbar';
 import { PhotoGrid } from './components/PhotoGrid';
 import { SelectionBar } from './components/SelectionBar';
+import { AlbumHeader, type AlbumPhotoOrder } from './components/AlbumHeader';
 import { AlbumsView } from './components/AlbumsView';
 import { SharesView } from './components/SharesView';
 import { ShareModal, type ShareTarget } from './components/ShareModal';
@@ -1027,6 +1025,10 @@ export default function App() {
   const [subjectPhotoIds, setSubjectPhotoIds] = useState<Set<string> | null>(null);
   const [shuffleSeed] = useState(() => Math.floor(Math.random() * 1e9));
 
+  const [albumOrder, setAlbumOrder] = useState<AlbumPhotoOrder>('date');
+
+  useEffect(() => setAlbumOrder('date'), [route.albumId]);
+
   const isPhotosPage = effectiveSection === 'all' && !route.albumId && route.tab === 'gallery';
 
   useEffect(() => {
@@ -1062,6 +1064,7 @@ export default function App() {
 
   const galleryList = useMemo(() => {
     if (effectiveSection === 'home') return homeOrder === 'random' ? shuffled : photos;
+    if (route.albumId) return albumOrder === 'random' ? shuffled : photos;
     if (!isPhotosPage) return photos;
     const base = photoOrder === 'random' ? shuffled : photos;
     if (!filters.place && !filters.camera && !filters.subjectId) return base;
@@ -1071,7 +1074,7 @@ export default function App() {
         (!filters.camera || p.camera === filters.camera) &&
         (!filters.subjectId || Boolean(subjectPhotoIds?.has(p.id)))
     );
-  }, [effectiveSection, homeOrder, isPhotosPage, photoOrder, photos, shuffled, filters, subjectPhotoIds]);
+  }, [effectiveSection, homeOrder, route.albumId, albumOrder, isPhotosPage, photoOrder, photos, shuffled, filters, subjectPhotoIds]);
 
   const homeFeed = useMemo(() => galleryList.slice(0, 24), [galleryList]);
 
@@ -2535,7 +2538,7 @@ export default function App() {
           <SiteFooter />
         </div>
       ) : (
-        <div className="flex-1 flex flex-col min-w-0 md:ml-24 pb-20 md:pb-0">
+        <div className={`flex-1 flex flex-col min-w-0 md:ml-24 pb-20 md:pb-0 ${activeAlbum ? 'fyr-album-theme' : ''}`}>
           <main className="flex-1 min-w-0 px-3 md:px-6 py-2 md:py-3">
             {effectiveSection === 'home' ? (
               <div className="space-y-10">
@@ -2648,6 +2651,7 @@ export default function App() {
                 albums={albums}
                 loading={loadingAlbums}
                 isOwner={auth.isOwner}
+                hidePrivate={hidePrivate}
                 onOpenAlbum={(album) => navigate(`/albums/${album.id}`)}
                 onShareAlbum={handleShareAlbum}
                 onCreateAlbum={handleCreateAlbum}
@@ -2672,88 +2676,29 @@ export default function App() {
                   </div>
                 )}
                 {activeAlbum && (
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => navigate('/albums', { restoreScroll: true })}
-                        className="w-9 h-9 rounded-full border flex items-center justify-center shrink-0 cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
-                        style={{
-                          backgroundColor: 'var(--surface)',
-                          borderColor: 'var(--border)',
-                          color: 'var(--text)',
-                        }}
-                        aria-label="Назад к альбомам"
-                      >
-                        <ArrowLeft className="w-4 h-4" />
-                      </button>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <h1 className="text-base font-semibold truncate" style={{ color: 'var(--text)' }}>
-                            {activeAlbum.name}
-                          </h1>
-                          {activeAlbum.isPrivate && (
-                            <Lock className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--muted)' }} />
-                          )}
-                        </div>
-                        <p className="text-xs font-mono mt-0.5 truncate" style={{ color: 'var(--muted)' }}>
-                          {activeAlbum.description || `${photos.length} фото`}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 flex-wrap shrink-0">
-                      {photos.length > 0 && (
-                        <ZipDownloadButton
-                          originalUrl={api.getAlbumZipUrl(activeAlbum.id, { quality: 'original', hidePrivate })}
-                          webUrl={api.getAlbumZipUrl(activeAlbum.id, { quality: 'web', hidePrivate })}
-                          count={photos.length}
-                          label="ZIP"
-                          variant="compact"
-                          onStartDownload={() => pushToast('Архив собирается и начинает скачиваться…')}
-                        />
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => void handleShareAlbum(activeAlbum)}
-                        title="Поделиться альбомом"
-                        aria-label="Поделиться альбомом"
-                        className="w-8 h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer hover:bg-[var(--surface-hover)]"
-                        style={{
-                          backgroundColor: 'var(--surface)',
-                          borderColor: 'var(--border)',
-                          color: 'var(--text-2)',
-                        }}
-                      >
-                        <Share2 className="w-3.5 h-3.5" />
-                      </button>
-                      {auth.isOwner && activeAlbum.isPrivate && activeAlbum.shareToken && (
-                        <button
-                          type="button"
-                          onClick={() => void handleRevokeAlbumShare(activeAlbum)}
-                          title="Отозвать ссылку на альбом"
-                          aria-label="Отозвать ссылку на альбом"
-                          className="w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
-                          style={{
-                            backgroundColor: 'var(--surface)',
-                            borderColor: 'var(--border)',
-                            color: 'var(--muted)',
-                          }}
-                        >
-                          <Link2Off className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
+                  <AlbumHeader
+                    key={activeAlbum.id}
+                    album={activeAlbum}
+                    photos={photos}
+                    isOwner={auth.isOwner}
+                    hidePrivate={hidePrivate}
+                    order={albumOrder}
+                    onOrderChange={setAlbumOrder}
+                    onBack={() => navigate('/albums', { restoreScroll: true })}
+                    onShare={(a) => void handleShareAlbum(a)}
+                    onRevokeShare={(a) => void handleRevokeAlbumShare(a)}
+                    onOpenSubject={(id) => navigate(`/search/person/${encodeURIComponent(id)}`)}
+                    onStartDownload={() => pushToast('Архив собирается и начинает скачиваться…')}
+                  />
                 )}
 
                 <PhotoGrid
-                  key={isPhotosPage ? photoOrder : 'list'}
+                  key={isPhotosPage ? photoOrder : route.albumId ? `album-${albumOrder}` : 'list'}
                   photos={galleryList}
                   loading={loadingPhotos || Boolean(isPhotosPage && filters.subjectId && !subjectPhotoIds)}
                   isOwner={auth.isOwner}
                   showExifOverlay={showExifOverlay}
-                  groupMode={isPhotosPage && photoOrder !== 'date' ? 'flat' : 'day'}
+                  groupMode={(isPhotosPage && photoOrder !== 'date') || (route.albumId && albumOrder === 'random') ? 'flat' : 'day'}
                   selectedIds={selectedIds}
                   selectionMode={selectionMode}
                   onOpenPhoto={handleOpenPhoto}
