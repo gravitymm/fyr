@@ -71,7 +71,7 @@ export function AccessNewLink({ onCreated }: { onCreated: (token: string) => Pro
 
   return (
     <>
-      <form onSubmit={submit}>
+      <form onSubmit={submit} onChange={() => setError('')}>
         <button
           type="button"
           onClick={() => setPicking(true)}

@@ -48,6 +48,12 @@ function shareTitle(share: ShareSummary): string {
   return (share.kind !== 'album' && share.description) || share.title;
 }
 
+/** Вторая строка: подпись альбома или исходное имя снимка, если его закрыла подпись. */
+function shareNote(share: ShareSummary): string {
+  if (!share.description) return '';
+  return share.kind === 'album' ? share.description : share.kind === 'photo' ? share.title : '';
+}
+
 function conditions(share: ShareSummary): string {
   const until = share.expiresAt && shortDate(share.expiresAt);
   return [
@@ -108,7 +114,7 @@ function HeroLink({ share, onCopy, onOpen, onDelete }: { share: ShareSummary } &
         <h2 className="font-brand text-[28px] md:text-[36px] break-words line-clamp-3">{shareTitle(share)}</h2>
         <div className="text-[22px] leading-7 mt-1 md:mt-3">{kindLabel(share)}</div>
         <div className="text-base font-medium mt-1">{conditions(share)}</div>
-        {share.kind === 'album' && share.description && <div className="text-sm mt-1 line-clamp-2">{share.description}</div>}
+        {shareNote(share) && <div className="text-sm mt-1 line-clamp-2">{shareNote(share)}</div>}
         <div className="text-sm mt-1 break-all opacity-80">/share/{share.token}</div>
         <div className="flex items-center gap-2 mt-4">
           <button type="button" onClick={() => onCopy(share)} title="Копировать ссылку" className={btnLarge} style={filled}>
@@ -145,9 +151,9 @@ function LinkRow({ share, index, onCopy, onOpen, onDelete }: { share: ShareSumma
               {kindLabel(share)}
             </span>
             <span className="block text-base leading-6 break-words line-clamp-2">{shareTitle(share)}</span>
-            {share.kind === 'album' && share.description && (
+            {shareNote(share) && (
               <span className="block text-sm truncate" style={{ color: 'var(--text-2)' }}>
-                {share.description}
+                {shareNote(share)}
               </span>
             )}
             <span className="block text-sm" style={{ color: 'var(--text-2)' }}>
@@ -205,9 +211,9 @@ function ExpiredCard({ share, onCopy, onOpen, onDelete }: { share: ShareSummary 
       </div>
       {share.coverUrl && (
         <span className="block shrink-0 w-[132px] h-[132px] xl:w-[198px] xl:h-[198px] xl:self-end opacity-55">
-          <Shape shape="arch" hover="cookie4" className="w-full h-full">
+          <span className="fyra-arch w-full h-full">
             <img src={mediumUrl(share.coverUrl)} alt="" loading="lazy" />
-          </Shape>
+          </span>
         </span>
       )}
     </section>

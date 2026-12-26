@@ -277,6 +277,15 @@ export function RingPhoto({
   idle?: 'sway';
   className?: string;
 }) {
+  if (shape === 'arch') {
+    return (
+      <span className={`block ${className}`}>
+        <span className="fyra-arch w-full h-full" style={{ boxShadow: `0 0 0 ${ring}px ${ringColor}` }}>
+          <img src={src} alt="" />
+        </span>
+      </span>
+    );
+  }
   return (
     <span className={`block ${className}`}>
       <span className="relative block w-full h-full">

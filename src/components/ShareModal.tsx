@@ -218,7 +218,7 @@ function ShareDialog({ target, onClose, onCreated, onCopySuccess }: ShareModalPr
               </button>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="flex-1 flex flex-col mt-4 md:mt-3">
+            <form onSubmit={handleSubmit} onChange={() => setError(null)} className="flex-1 flex flex-col mt-4 md:mt-3">
               <div className="space-y-3 md:space-y-4">
                 <OutlinedField
                   label="Адрес ссылки"
