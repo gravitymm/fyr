@@ -6,7 +6,7 @@ import {
 } from './search/icons';
 import { CharacterOverview } from './about/CharacterOverview';
 import { CharacterHero } from './search/CharacterHero';
-import { FindByPhoto, Gear, PeoplePanel, Places, useArchive } from './search/SearchHome';
+import { FindByPhoto, Gear, PeoplePanel, Places, useArchive, usePlaces } from './search/SearchHome';
 import { CountUp, Reveal } from './search/motion';
 import { ShapeStyles } from './search/shapes';
 import { QueryBanner, Segmented, filled, iconBtn, panel, pill, tonal } from './search/ui';
@@ -1537,6 +1537,7 @@ export function SearchView({
 
   const showSubjectsHome = !hasSearched && !activeCluster && !similarSourcePhoto && !queryImagePreview;
   const archive = useArchive(isOwner, hidePrivate, showSubjectsHome);
+  const walkPlaces = usePlaces(facets.placeCards, albums, archive);
   const isIndexingNow = Boolean(status?.isIndexing || (status && status.pendingPhotos > 0 && status.totalPhotos > 0));
 
   const renderAiControls = () =>
@@ -2398,7 +2399,6 @@ export function SearchView({
             : primaryPersonSubjects;
         const totalVisibleSubjects =
           visiblePersonSubjects.length + animalSubjects.length + otherSubjectsList.length;
-        const placeCards = facets.placeCards || [];
 
         const renderPersonCard = (sub: SubjectCluster) => {
           const isPickedForMerge = isOwner && batchMergeMode && selectedPeopleMergeIds.has(sub.id);
@@ -3147,8 +3147,8 @@ export function SearchView({
             )}
 
             <Places
-              places={placeCards}
-              photos={archive}
+              places={walkPlaces.places}
+              photos={walkPlaces.photos}
               showAll={showAllPlaces}
               onToggleAll={() => setShowAllPlaces((v) => !v)}
               onOpen={(pl) => {
@@ -4341,4 +4341,4 @@ export function SearchView({
       )}
     </div>
   );
-}
+}

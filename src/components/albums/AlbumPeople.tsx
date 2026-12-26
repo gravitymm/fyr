@@ -1,43 +1,81 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
 import type { Photo, SubjectCluster } from '../../../shared/types';
 import { pill, shapeStyle, tonal, type ShapeName } from './shared';
 
 const FACE_SHAPES: ShapeName[] = ['cookie9', 'cookie4', 'circle', 'cookie12', 'sunny', 'cookie7', 'clover', 'cookie9'];
 const VISIBLE = 8;
+/** Столько снимков опрашиваем сразу; остальные только по кнопке «Показать всех» */
+const SAMPLE = 24;
 const PARALLEL = 6;
 
-const cache = new Map<string, SubjectCluster[]>();
+interface Found {
+  people: SubjectCluster[];
+  /** Все ли снимки альбома просмотрены */
+  complete: boolean;
+}
+
+// Живут дольше страницы: повторный заход в альбом сервер не трогает
+const cache = new Map<string, Found>();
+const marks = new Map<string, string[]>();
+let subjectsMemo: { hidePrivate: boolean; at: number; list: Promise<SubjectCluster[]> } | null = null;
+
+/** Список персонажей большой, поэтому минуту держим его под рукой. */
+function getSubjects(hidePrivate: boolean) {
+  if (subjectsMemo?.hidePrivate === hidePrivate && Date.now() - subjectsMemo.at < 60_000) return subjectsMemo.list;
+  const list = api.getSubjects({ hidePrivate });
+  const memo = { hidePrivate, at: Date.now(), list };
+  subjectsMemo = memo;
+  list.catch(() => {
+    if (subjectsMemo === memo) subjectsMemo = null;
+  });
+  return list;
+}
+
+/** Сначала снимки равномерно по всему альбому, затем остальные. */
+function spreadFirst(ids: string[]) {
+  if (ids.length <= SAMPLE) return ids;
+  const picked = new Set(Array.from({ length: SAMPLE }, (_, i) => ids[Math.floor((i * ids.length) / SAMPLE)]));
+  return [...picked, ...ids.filter((id) => !picked.has(id))];
+}
 
 /**
  * Отдельного запроса «кто в альбоме» на сервере нет, поэтому собираем ответ
- * из отметок на каждом снимке, по нескольку запросов за раз.
+ * из отметок на снимках: часть сразу, остальное когда попросят показать всех.
  */
-async function loadPeople(ids: string[], hidePrivate: boolean, isCancelled: () => boolean) {
-  const subjects = await api.getSubjects({ hidePrivate });
+async function loadPeople(ids: string[], hidePrivate: boolean, all: boolean, isCancelled: () => boolean): Promise<Found> {
+  const subjects = await getSubjects(hidePrivate);
   const known = new Map(
     subjects.filter((s) => s.name.trim() && !s.isHidden && s.category !== 'other').map((s) => [s.id, s])
   );
+  if (known.size === 0) return { people: [], complete: true };
+  const queue = spreadFirst(ids);
   const seen = new Map<string, number>();
   let next = 0;
-  let complete = true;
-  if (known.size > 0) {
+  let failed = false;
+  // Если в первой порции никого нет, берём следующую
+  while (next < queue.length && !failed && !isCancelled() && (all || seen.size === 0)) {
+    const end = all ? queue.length : Math.min(queue.length, next + SAMPLE);
     await Promise.all(
-      Array.from({ length: Math.min(PARALLEL, ids.length) }, async () => {
-        while (next < ids.length && !isCancelled()) {
-          const id = ids[next++];
+      Array.from({ length: PARALLEL }, async () => {
+        while (next < end && !isCancelled()) {
+          const id = queue[next++];
           try {
-            const found = new Set((await api.getPhotoSubjects(id)).map((d) => d.clusterId));
-            for (const c of found) if (c && known.has(c)) seen.set(c, (seen.get(c) || 0) + 1);
+            let found = marks.get(id);
+            if (!found) {
+              found = [...new Set((await api.getPhotoSubjects(id)).flatMap((d) => d.clusterId || []))];
+              marks.set(id, found);
+            }
+            for (const c of found) if (known.has(c)) seen.set(c, (seen.get(c) || 0) + 1);
           } catch {
-            complete = false;
+            failed = true;
           }
         }
       })
     );
   }
   const people = [...seen.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => known.get(id)!);
-  return { people, complete };
+  return { people, complete: !failed && next >= queue.length };
 }
 
 export function AlbumPeople({
@@ -51,36 +89,58 @@ export function AlbumPeople({
   hidePrivate: boolean;
   onOpenSubject: (id: string) => void;
 }) {
+  // Порядок снимков в ключ не входит, иначе «Случайные» запускали бы поиск заново
   const key = useMemo(() => `${hidePrivate ? 1 : 0}|${photos.map((p) => p.id).sort().join(',')}`, [photos, hidePrivate]);
-  const [loaded, setLoaded] = useState<{ key: string; people: SubjectCluster[] } | null>(null);
+  const [loaded, setLoaded] = useState<{ key: string; found: Found } | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [wantAll, setWantAll] = useState(false);
+  const [near, setNear] = useState(false);
+  const sectionRef = useRef<HTMLElement>(null);
+  const found = cache.get(key) ?? (loaded?.key === key ? loaded.found : null);
+
+  // Запросы уходят, только когда до блока почти долистали
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!el || near) return;
+    const io = new IntersectionObserver(([entry]) => entry.isIntersecting && setNear(true), { rootMargin: '160px 0px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [near, photos.length]);
 
   useEffect(() => {
     const ids = key.slice(2).split(',').filter(Boolean);
-    if (ids.length === 0 || cache.has(key)) return;
+    const before = cache.get(key);
+    if (!near || ids.length === 0 || (before && (before.complete || !wantAll))) return;
     let cancelled = false;
-    loadPeople(ids, hidePrivate, () => cancelled)
+    loadPeople(ids, hidePrivate, wantAll, () => cancelled)
       .then(({ people, complete }) => {
         if (cancelled) return;
-        if (complete) cache.set(key, people);
-        setLoaded({ key, people });
+        // Уже показанные остаются на местах, новые встают следом
+        const shownIds = new Set(before?.people.map((s) => s.id));
+        const merged = { people: [...(before?.people ?? []), ...people.filter((s) => !shownIds.has(s.id))], complete };
+        if (complete || people.length > 0) cache.set(key, merged);
+        setLoaded({ key, found: merged });
+        if (wantAll) setExpanded(true);
+        setWantAll(false);
       })
       .catch(() => {
-        if (!cancelled) setLoaded({ key, people: [] });
+        if (cancelled) return;
+        setLoaded({ key, found: before ?? { people: [], complete: false } });
+        setWantAll(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [key, hidePrivate]);
+  }, [key, hidePrivate, near, wantAll]);
 
-  const people = cache.get(key) ?? (loaded?.key === key ? loaded.people : null);
+  const people = found?.people ?? null;
   if (photos.length === 0 || people?.length === 0) return null;
   const shown = people && (expanded ? people : people.slice(0, VISIBLE));
   const cell = (i: number) => `${i < 2 ? 'col-span-3' : 'col-span-2'} lg:col-span-1`;
   const face = (i: number) => (i < 2 ? 'w-[120px] h-[120px]' : 'w-[88px] h-[88px] sm:w-[120px] sm:h-[120px]');
 
   return (
-    <section aria-busy={!people}>
+    <section ref={sectionRef} aria-busy={!people || wantAll}>
       <h2 className="font-brand text-[23px] md:text-[26px] mb-4">Кто в альбоме</h2>
       <div className="flex flex-col lg:flex-row gap-3 md:gap-4">
         <div className="flex-1 min-w-0 rounded-[28px] p-4 md:p-6" style={{ background: 'var(--surface)' }}>
@@ -114,16 +174,23 @@ export function AlbumPeople({
                   </div>
                 ))}
           </div>
-          {people && people.length > VISIBLE && (
+          {found && (found.people.length > VISIBLE || !found.complete) && (
             <div className="flex justify-center mt-5">
               <button
                 type="button"
                 aria-expanded={expanded}
-                onClick={() => setExpanded((v) => !v)}
+                disabled={wantAll}
+                onClick={() => (found.complete || expanded ? setExpanded((v) => !v) : setWantAll(true))}
                 className={`${pill} !h-10 !px-4 !text-sm`}
                 style={tonal}
               >
-                {expanded ? 'Свернуть' : `Показать всех: ${people.length}`}
+                {wantAll
+                  ? 'Ищем остальных…'
+                  : expanded
+                    ? 'Свернуть'
+                    : found.complete
+                      ? `Показать всех: ${found.people.length}`
+                      : 'Показать всех'}
               </button>
             </div>
           )}
@@ -156,6 +223,9 @@ export function AlbumPeople({
               />
             </div>
             <h3 className="font-brand text-[17px]">Цвета прогулки</h3>
+            <p className="text-base mt-1" style={{ color: 'var(--text-2)' }}>
+              Экран красится от обложки альбома
+            </p>
           </div>
         )}
       </div>

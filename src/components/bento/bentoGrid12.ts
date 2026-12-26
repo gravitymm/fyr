@@ -148,6 +148,28 @@ export function sortTilesVisual(tiles: BentoTile[]): BentoTile[] {
   });
 }
 
+/** Для просмотра: ряд плиток одной высоты растягивается на все 12 колонок, чтобы не было дыр. Раскладка владельца не меняется. */
+export function fillRows(tiles: BentoTile[]): BentoTile[] {
+  const patched = new Map<string, BentoTile>();
+  for (const first of tiles) {
+    if (patched.has(first.id)) continue;
+    const row = tiles.filter((t) => t.row < first.row + first.h && t.row + t.h > first.row);
+    if (row.some((t) => t.row !== first.row || t.h !== first.h)) continue;
+    row.sort((a, b) => a.col - b.col);
+    const used = row.reduce((n, t) => n + t.w, 0);
+    if (used >= COLS_12) continue;
+    let col = 1;
+    let before = 0;
+    for (const t of row) {
+      before += t.w;
+      const end = Math.round((before / used) * COLS_12);
+      patched.set(t.id, { ...t, col, w: end - col + 1 });
+      col = end + 1;
+    }
+  }
+  return patched.size > 0 ? tiles.map((t) => patched.get(t.id) ?? t) : tiles;
+}
+
 /**
  * Smart live collision resolution (zero "Занято" dead-ends!):
  * - When moving a tile onto another single tile and their old spot fits the displaced tile cleanly, swaps them!

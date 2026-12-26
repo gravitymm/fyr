@@ -241,8 +241,8 @@ export function CharacterOverview({
       {others.length > 0 && (
         <section>
           <div className="flex items-center justify-between gap-3 mb-4">
-            <h2 className="font-brand text-[23px] md:text-[26px]">Часто в кадре</h2>
-            <button type="button" onClick={onOpenAll} className={`${pill} hover:bg-[var(--accent-soft)]`} style={{ color: 'var(--md-primary)' }}>
+            <h2 className="font-brand text-[20px] sm:text-[23px] md:text-[26px]">Часто в кадре</h2>
+            <button type="button" onClick={onOpenAll} className={`${pill} max-sm:px-2! shrink-0 whitespace-nowrap hover:bg-[var(--accent-soft)]`} style={{ color: 'var(--md-primary)' }}>
               Все персонажи
             </button>
           </div>

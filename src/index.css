@@ -197,7 +197,7 @@ body.fyr-hide-native-scrollbar::-webkit-scrollbar {
 }
 
 .dark .fyr-dark-map .leaflet-tile-pane {
-  filter: invert(96%) hue-rotate(180deg) brightness(94%) contrast(92%) saturate(75%);
+  filter: grayscale(1) invert(94%) brightness(82%) contrast(86%) sepia(32%) hue-rotate(118deg) saturate(75%);
 }
 
 .dark .leaflet-control-zoom a {

@@ -111,8 +111,7 @@ ${Object.entries(SHAPES)
 .fs-pin-new{animation:fsShapeIn 820ms var(--fs-spring) backwards}
 @keyframes fsHalo{from{opacity:0;transform:scale(.4)}}
 .fs-halo{animation:fsHalo 620ms var(--fs-spring) backwards}
-.fyr-dark-map.fs-map .leaflet-tile-pane{filter:saturate(45%) sepia(14%) hue-rotate(105deg)}
-.dark .fyr-dark-map.fs-map .leaflet-tile-pane{filter:invert(94%) hue-rotate(180deg) brightness(84%) contrast(84%) saturate(35%) sepia(16%) hue-rotate(110deg)}
+html:not(.dark) .fyr-dark-map.fs-map .leaflet-tile-pane{filter:saturate(45%) sepia(14%) hue-rotate(105deg)}
 
 @media (prefers-reduced-motion:reduce){
 .fs-spin,.fs-unspin,.fs-float{animation:none!important}

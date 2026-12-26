@@ -4,6 +4,7 @@ import { useEffect, useState, type CSSProperties, type PointerEvent, type ReactN
 import type { BentoListItem, BentoPhotoFocus, BentoTile } from '../../../shared/types';
 import type { BentoDataset } from '../bento/bentoGrid12';
 import { ArrowRight, ArrowUpRight, Calendar, Camera, Copy, FolderOpen, Image as ImageGlyph, MapPin, Images, Upload, User, type GlyphComponent } from './glyphs';
+import { mainCity } from '../cities';
 import { CountUp, Reveal, SplitButton } from './motion';
 import { resolveLink, type LinkActionContext } from './links';
 import { Shape, type ShapeName } from './shapes';
@@ -46,7 +47,9 @@ export function ProfileHero({ tile, data, isMobile, focus, onPan, ...ctx }: Hero
     .map((label) => ({ key: `t-${label}`, Icon: User, label }));
   const camera = (data.about.gear || []).find((g) => /камер|camera/i.test(g.category));
   if (camera?.name) facts.push({ key: 'camera', Icon: ImageGlyph, label: camera.name });
-  if (data.topPlaces[0]) facts.push({ key: 'place', Icon: MapPin, label: data.topPlaces[0], path: '/map' });
+  const city = data.topPlaces[0] ? null : mainCity(data.photos);
+  const place = data.topPlaces[0] || (city && `Снимаю ${city.where}`);
+  if (place) facts.push({ key: 'place', Icon: MapPin, label: place, path: '/map' });
   // На широком герое рядом нет плитки с числами, поэтому счётчики живут здесь
   if (tile.showStats !== false && !isMobile && tile.w >= 9) {
     const { photosCount: p, albumsCount: a } = data;

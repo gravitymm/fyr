@@ -2,17 +2,19 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import type { Album, Photo } from '../../shared/types';
 import { AlbumPeople } from './albums/AlbumPeople';
+import { useCoverHue } from './albums/coverHue';
 import {
   AlbumIcon,
   COVER_TRANSITION,
   CountBadge,
   SegmentedSwitch,
+  albumDate,
   albumTitle,
   filled,
-  latestDate,
   mediumUrl,
   pill,
   shapeStyle,
+  spread,
   tonal,
   useTransient,
 } from './albums/shared';
@@ -127,10 +129,15 @@ export function AlbumHeader({
   // Имя перехода живёт только во время самого перехода, иначе обложка всплывала бы над просмотром фото
   const [morphing, setMorphing] = useTransient<boolean>(true);
   const own = useMemo(() => photos.filter((p) => p.albumId === album.id), [photos, album.id]);
-  const date = useMemo(() => latestDate(own), [own]);
+  const date = useMemo(() => albumDate(album, own), [album, own]);
   const title = albumTitle(album, date);
   const cover = album.coverUrl ? mediumUrl(album.coverUrl) : null;
-  const accent = own.find((p) => p.id !== album.coverPhotoId) ?? null;
+  // Порядок по id, чтобы снимок не менялся вместе с порядком в ленте
+  const accent = useMemo(
+    () => spread([...own].sort((a, b) => a.id.localeCompare(b.id)), 1, album.coverPhotoId)[0] ?? null,
+    [own, album.coverPhotoId]
+  );
+  useCoverHue(album.coverUrl);
   const count = own.length || album.photoCount;
   const lock = album.isPrivate && (
     <span title="Скрытый альбом" className="inline-flex align-middle ml-2">
@@ -191,11 +198,11 @@ export function AlbumHeader({
               )}
             </div>
             <div className="relative z-10 flex flex-wrap items-center gap-2">
-              {own.length > 0 && (
+              {count > 0 && (
                 <ZipSplitButton
                   originalUrl={api.getAlbumZipUrl(album.id, { quality: 'original', hidePrivate })}
                   webUrl={api.getAlbumZipUrl(album.id, { quality: 'web', hidePrivate })}
-                  count={own.length}
+                  count={count}
                   onStart={onStartDownload}
                 />
               )}

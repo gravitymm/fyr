@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { api } from '../../api';
-import type { Photo, PlaceCard, SubjectCluster } from '../../../shared/types';
+import type { Album, Photo, PlaceCard, SubjectCluster } from '../../../shared/types';
+import { useWalks } from '../walks';
+import { cameraLabel, lensLabel } from './gearNames';
 import { Upload } from './icons';
 import { CountUp, Reveal } from './motion';
 import { Badge, SpinPortrait, type ShapeName } from './shapes';
@@ -194,6 +196,24 @@ export function useArchive(isOwner: boolean, hidePrivate: boolean, enabled: bool
   return (loaded?.key === key ? loaded.photos : archiveCache.get(key)) || [];
 }
 
+/** Если места у снимков не подписаны, собираем их из названий прогулок. */
+export function usePlaces(cards: PlaceCard[], albums: Album[], archive: Photo[]) {
+  const walks = useWalks(albums, archive);
+  return useMemo(() => {
+    if (cards.length > 0) return { places: cards, photos: archive };
+    const byName = new Map<string, PlaceCard>();
+    for (const { album } of walks) {
+      const known = byName.get(album.name);
+      if (known) known.count += album.photoCount;
+      else byName.set(album.name, { name: album.name, count: album.photoCount, coverUrl: album.coverUrl! });
+    }
+    return {
+      places: [...byName.values()].sort((a, b) => b.count - a.count),
+      photos: walks.flatMap((w) => w.photos.map((p) => ({ ...p, place: w.album.name }))),
+    };
+  }, [cards, archive, walks]);
+}
+
 export function Places({
   places,
   photos,
@@ -314,7 +334,7 @@ function tally(values: Array<string | null>, known: string[]) {
 }
 
 function focal(lens: string): string {
-  return (/(\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?)\s*mm/i.exec(lens) || /(\d+(?:-\d+)?)/.exec(lens))?.[1] || '';
+  return (/(\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?)\s*mm/i.exec(lens) || /(\d+(?:-\d+)?)/.exec(lens))?.[1]?.replace(/\.0(?!\d)/g, '') || '';
 }
 
 export function Gear({
@@ -337,7 +357,7 @@ export function Gear({
   return (
     <section>
       <h2 className="font-brand text-[23px] md:text-[26px] mb-4">Чем снято</h2>
-      <Reveal className="grid lg:grid-cols-[1fr_1.63fr] gap-4">
+      <Reveal className="grid grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.63fr)] gap-4">
         {topCameras.length > 0 && (
           <div className="rounded-[28px] p-6" style={panel}>
             <h3 className="font-brand text-[17px] mb-3">Камеры</h3>
@@ -357,7 +377,9 @@ export function Gear({
                       animationDelay: `${150 + i * 110}ms`,
                     }}
                   >
-                    <span className="truncate">{c.name}</span>
+                    <span className="truncate" title={c.name}>
+                      {cameraLabel(c.name)}
+                    </span>
                     {c.count > 0 && (
                       <span className="opacity-80">
                         <CountUp value={c.count} />
@@ -395,7 +417,7 @@ export function Gear({
                       </Badge>
                     </span>
                     <span className="max-w-full text-center">
-                      <span className="block text-sm font-medium truncate">{l.name}</span>
+                      <span className="block text-sm font-medium truncate">{lensLabel(l.name)}</span>
                       {l.count > 0 && (
                         <span className="block text-sm" style={{ color: 'var(--text-2)' }}>
                           <CountUp value={l.count} /> фото

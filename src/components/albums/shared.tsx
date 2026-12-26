@@ -24,14 +24,27 @@ export function plural(n: number, one: string, few: string, many: string) {
   return many;
 }
 
-/** Дата прогулки: самый поздний снимок альбома, 0 если снимков нет. */
-export function latestDate(photos: Photo[]) {
-  return photos.reduce((max, p) => Math.max(max, Date.parse(p.takenAt || p.createdAt) || 0), 0);
+const NAME_DATE = /^(\d{1,2})\.(\d{1,2})(?:\.(\d{2,4}))?\s+/;
+
+/** Дата прогулки: самый поздний снимок альбома, а пока снимков нет, дата из начала названия. 0, если даты нет. */
+export function albumDate(album: Album, photos: Photo[]) {
+  const latest = photos.reduce((max, p) => Math.max(max, Date.parse(p.takenAt || p.createdAt) || 0), 0);
+  if (latest) return latest;
+  const [, day, month, year] = NAME_DATE.exec(album.name) ?? [];
+  if (!year) return 0;
+  return new Date(year.length === 2 ? 2000 + Number(year) : Number(year), Number(month) - 1, Number(day), 12).getTime() || 0;
 }
 
 /** Дата уже есть в подписи, поэтому из начала названия её убираем. */
 export function albumTitle(album: Album, date: number) {
-  return (date && album.name.replace(/^\d{1,2}\.\d{1,2}(\.\d{2,4})?\s+/, '')) || album.name;
+  return (date && album.name.replace(NAME_DATE, '')) || album.name;
+}
+
+/** Снимки из разных мест альбома: соседние кадры часто почти одинаковые. */
+export function spread(photos: Photo[], count: number, skipId?: string | null) {
+  const list = photos.filter((p) => p.id !== skipId);
+  if (list.length <= count) return list;
+  return Array.from({ length: count }, (_, i) => list[Math.floor(((i + 0.5) * list.length) / count)]);
 }
 
 /** Значение, которое само сбрасывается, когда переход между страницами закончился. */

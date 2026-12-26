@@ -7,6 +7,12 @@ export interface Walk {
   photos: Photo[];
 }
 
+/** Место из названия альбома: дата есть в подписи, слово «Прогулка» в заголовке раздела. */
+export function walkPlace(albumName: string) {
+  const place = albumName.replace(/^\d{1,2}\.\d{1,2}(\.\d{2,4})?\s+/, '').replace(/^прогулка\s+/i, '');
+  return place.charAt(0).toUpperCase() + place.slice(1);
+}
+
 /** Прогулки: публичные альбомы с обложкой, от новых к старым. */
 export function useWalks(albums: Album[], photos: Photo[]): Walk[] {
   return useMemo(() => {
@@ -20,9 +26,7 @@ export function useWalks(albums: Album[], photos: Photo[]): Walk[] {
     return albums
       .filter((a) => a.coverUrl && !a.isPrivate && a.photoCount > 0)
       .map((raw): Walk => {
-        // Дата есть в подписи, а слово «Прогулка» в заголовке раздела: оставляем только место
-        const place = raw.name.replace(/^\d{1,2}\.\d{1,2}(\.\d{2,4})?\s+/, '').replace(/^прогулка\s+/i, '');
-        const album = { ...raw, name: place.charAt(0).toUpperCase() + place.slice(1) };
+        const album = { ...raw, name: walkPlace(raw.name) };
         const list = byAlbum.get(album.id) || [];
         const date = list.reduce((max, p) => Math.max(max, Date.parse(p.takenAt || p.createdAt) || 0), 0);
         return { album, date, photos: list };

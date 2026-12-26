@@ -6,6 +6,7 @@ import { ShapeStyles } from './search/shapes';
 import { filled, iconBtn, pill, plural, tonal } from './search/ui';
 import { hasOpenModalDialog, isEditableTarget } from '../utils/keyboard';
 import type { Photo } from '../../shared/types';
+import { mainCity } from './cities';
 
 
 interface MapViewProps {
@@ -92,7 +93,7 @@ function buildPixelClusters(photos: Photo[], map: L.Map, radiusPx = 48): PhotoCl
 const PAGE = 60;
 const isDesktop = () => window.matchMedia('(min-width: 768px)').matches;
 
-/** Самое частое место среди снимков скопления. */
+/** Самое частое место среди снимков скопления; если место не подписано, город по координатам. */
 function placeOf(photos: Photo[]): string {
   const counts = new Map<string, number>();
   for (const p of photos) {
@@ -101,7 +102,7 @@ function placeOf(photos: Photo[]): string {
   }
   let best = '';
   for (const [name, n] of counts) if (!best || n > counts.get(best)!) best = name;
-  return best;
+  return best || mainCity(photos)?.name || '';
 }
 
 function escapeHtml(s: string): string {
@@ -169,7 +170,7 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
 
   const panelPhotos = selectedPhoto ? (selectedClusterPhotos.length > 1 ? selectedClusterPhotos : [selectedPhoto]) : [];
   const panelPlace = useMemo(
-    () => (selectedClusterPhotos.length > 1 ? placeOf(selectedClusterPhotos) : selectedPhoto?.place?.trim() || ''),
+    () => (selectedClusterPhotos.length > 1 ? placeOf(selectedClusterPhotos) : selectedPhoto ? placeOf([selectedPhoto]) : ''),
     [selectedClusterPhotos, selectedPhoto]
   );
 

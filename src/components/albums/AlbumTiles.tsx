@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react';
 import type { Album, Photo } from '../../../shared/types';
 import { Icon } from '../m3/Icon';
-import { AlbumIcon, COVER_TRANSITION, CountBadge, filled, mediumUrl, pill, shapeStyle } from './shared';
+import { rememberHue } from './coverHue';
+import { AlbumIcon, COVER_TRANSITION, CountBadge, filled, mediumUrl, pill, shapeStyle, spread } from './shared';
 
 export interface AlbumEntry {
   album: Album;
@@ -118,6 +119,7 @@ export function AlbumTile({
   span,
   index,
   morphing,
+  instant,
   actions,
   onOpen,
 }: {
@@ -127,16 +129,19 @@ export function AlbumTile({
   span: number;
   index: number;
   morphing: boolean;
+  /** Обложки уже загружены, показать без задержки */
+  instant: boolean;
   actions: TileActions;
   onOpen: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const { album, title } = entry;
   const cover = album.coverUrl ? mediumUrl(album.coverUrl) : null;
+  const learnHue = (e: SyntheticEvent<HTMLImageElement>) => rememberHue(album.coverUrl, e.currentTarget);
   const named: CSSProperties = { viewTransitionName: morphing ? COVER_TRANSITION : undefined };
   const image = (className: string) =>
     cover ? (
-      <img src={cover} alt="" decoding="async" className={`object-cover ${className}`} />
+      <img src={cover} alt="" decoding={instant ? 'sync' : 'async'} onLoad={learnHue} className={`object-cover ${className}`} />
     ) : (
       <span className={`flex items-center justify-center ${className}`} style={{ background: 'var(--surface-hover)', color: 'var(--muted)' }}>
         <Icon name="folder" size={56} />
@@ -150,7 +155,7 @@ export function AlbumTile({
 
   let body;
   if (kind === 'featured') {
-    const side = entry.photos.filter((p) => p.id !== album.coverPhotoId).slice(0, 4);
+    const side = spread(entry.photos, 4, album.coverPhotoId);
     const slots = [-1, 1, -2, 2];
     body = (
       <button type="button" onClick={onOpen} className="group w-full h-full flex flex-col rounded-[28px] p-6 md:p-7 overflow-hidden text-left cursor-pointer" style={{ background: 'var(--surface-2)' }}>
@@ -169,7 +174,16 @@ export function AlbumTile({
               />
             ))}
           {cover ? (
-            <img data-fan="0" src={cover} alt="" className="relative h-full aspect-square rounded-[28px] object-cover" style={named} />
+            <img
+              data-fan="0"
+              src={cover}
+              alt=""
+              decoding={instant ? 'sync' : 'async'}
+              onLoad={learnHue}
+              className="relative h-full aspect-square rounded-[28px] object-cover"
+              // Кольцо вокруг снимка в переход не берём, иначе за ним тянется призрачная рамка
+              style={{ ...named, boxShadow: morphing ? 'none' : undefined }}
+            />
           ) : (
             image('h-full aspect-square rounded-[28px]')
           )}

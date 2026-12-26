@@ -49,6 +49,7 @@ import {
   hasCollision,
   resolveLayoutWithPush,
   sanitizeTiles12,
+  fillRows,
   sortTilesVisual,
 } from './bento/bentoGrid12';
 
@@ -266,7 +267,10 @@ export function AboutPage({
     return () => window.removeEventListener('keydown', onKey);
   }, [isOwner, editMode, addTargetCell, presetsOpen, editingTileId, handleUndo, handleRedo, persistTiles]);
 
-  const displayedTiles = previewTiles ?? tiles;
+  const displayedTiles = useMemo(() => {
+    const shown = previewTiles ?? tiles;
+    return editMode ? shown : fillRows(shown);
+  }, [previewTiles, tiles, editMode]);
   const visualOrderedTiles = useMemo(() => sortTilesVisual(displayedTiles), [displayedTiles]);
 
   const maxRow = useMemo(() => {

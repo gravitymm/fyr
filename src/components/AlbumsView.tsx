@@ -3,7 +3,7 @@ import { api } from '../api';
 import type { Album, Photo } from '../../shared/types';
 import { AlbumFormDialog, type AlbumFormValues } from './albums/AlbumFormDialog';
 import { AlbumTile, CreateTile, type AlbumEntry, type TileKind } from './albums/AlbumTiles';
-import { SegmentedSwitch, albumTitle, latestDate, pill, plural, useTransient } from './albums/shared';
+import { SegmentedSwitch, albumDate, albumTitle, pill, plural, spread, useTransient } from './albums/shared';
 import { useConfirm } from './ConfirmDialog';
 import { Icon } from './m3/Icon';
 
@@ -69,6 +69,8 @@ export function AlbumsView({
   const confirm = useConfirm();
   const [form, setForm] = useState<{ album: Album | null } | null>(null);
   const [sort, setSort] = useState<AlbumSort>(lastSort);
+  // При возврате из альбома обложки уже в памяти: рисуем их сразу, без пустого кадра
+  const [returning] = useState(lastOpenedId !== null);
   const [morphingId, setMorphingId] = useTransient<string>(lastOpenedId);
 
   // Снимки нужны для дат и веера; состав альбомов входит в ключ, чтобы не показать устаревшее
@@ -107,7 +109,7 @@ export function AlbumsView({
     }
     const list = albums.map((album): AlbumEntry => {
       const own = byAlbum.get(album.id) ?? [];
-      const date = latestDate(own);
+      const date = albumDate(album, own);
       return { album, date, photos: own, title: albumTitle(album, date) };
     });
     const when = (e: AlbumEntry) => e.date || Date.parse(e.album.createdAt) || 0;
@@ -123,7 +125,7 @@ export function AlbumsView({
     years.size === 1 && entries.every((e) => e.date) ? ` за ${[...years][0]} год` : ''
   }`;
   const pending = (loading && albums.length === 0) || (total > 0 && !photos);
-  const createPhoto = entries.flatMap((e) => (e.album.isPrivate ? [] : e.photos.slice(1, 2)))[0]?.thumbUrl ?? null;
+  const createPhoto = entries.flatMap((e) => (e.album.isPrivate ? [] : spread(e.photos, 1, e.album.coverPhotoId)))[0]?.thumbUrl ?? null;
 
   function open(album: Album) {
     lastOpenedId = album.id;
@@ -188,6 +190,7 @@ export function AlbumsView({
                   kind={tile.kind}
                   span={tile.span}
                   index={i}
+                  instant={returning}
                   morphing={morphingId === tile.entry.album.id}
                   onOpen={() => open(tile.entry.album)}
                   actions={{
