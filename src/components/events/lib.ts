@@ -14,6 +14,11 @@ export interface EventSavePayload {
   lng: number | null;
 }
 
+/** Имя для показа. Буквы из математических наборов («𝐆𝐋𝐎𝐖𝐘») есть не во всех шрифтах, поэтому приводим их к обычным. */
+export function shownName(raw: string): string {
+  return raw.normalize('NFKC').trim();
+}
+
 export function plural(n: number, one: string, few: string, many: string): string {
   const h = Math.abs(n) % 100;
   const d = h % 10;

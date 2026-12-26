@@ -5,6 +5,7 @@ import type { BentoListItem, BentoPhotoFocus, BentoTile } from '../../../shared/
 import type { BentoDataset } from '../bento/bentoGrid12';
 import { ArrowRight, ArrowUpRight, Calendar, Camera, Copy, FolderOpen, Image as ImageGlyph, MapPin, Images, Upload, User, type GlyphComponent } from './glyphs';
 import { mainCity } from '../cities';
+import { lensLabel } from '../search/gearNames';
 import { CountUp, Reveal, SplitButton } from './motion';
 import { resolveLink, type LinkActionContext } from './links';
 import { Shape, type ShapeName } from './shapes';
@@ -523,7 +524,9 @@ export function GearBento({ title, items, isMobile }: { title: string; items: Be
               style={panel}
             >
               <div className="flex-1 min-h-0 flex items-center justify-center [container-type:size]">{art(it)}</div>
-              <div className="font-brand text-[17px] mt-3 break-words">{it.label}</div>
+              <div className="font-brand text-[17px] mt-3 break-words" title={it.label}>
+                {isLensItem(it) ? lensLabel(it.label) : it.label}
+              </div>
               <div className="text-base font-medium" style={sub}>
                 {[it.value, it.sub].filter(Boolean).join(', ')}
               </div>

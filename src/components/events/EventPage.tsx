@@ -15,6 +15,7 @@ import {
   hasPoint,
   medium,
   ROLE_LABEL,
+  shownName,
 } from './lib';
 import {
   btn,
@@ -128,7 +129,7 @@ export function EventPage({
   const authors = useMemo(() => {
     const map = new Map<string, PhotoWithMe[]>();
     for (const p of withMe) {
-      const name = p.photographer.trim();
+      const name = shownName(p.photographer);
       if (name) map.set(name, [...(map.get(name) || []), p]);
     }
     return Array.from(map).sort((a, b) => b[1].length - a[1].length);
@@ -259,7 +260,7 @@ export function EventPage({
           >
             <img src={fyr.mediumUrl} alt="" className="fyrev-zoom fyrev-drift absolute inset-0 w-full h-full object-cover" />
             <span className="hidden sm:block">
-              <PhotoLabel title="Фыр в кадре" sub={fyr.photographer ? `Фото: ${fyr.photographer}` : undefined} />
+              <PhotoLabel title="Фыр в кадре" sub={fyr.photographer ? `Фото: ${shownName(fyr.photographer)}` : undefined} />
             </span>
           </button>
         )}

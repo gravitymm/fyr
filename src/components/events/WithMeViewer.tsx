@@ -4,7 +4,7 @@ import { CustomSelect } from '../CustomSelect';
 import { isEditableTarget } from '../../utils/keyboard';
 import { Icon } from '../m3/Icon';
 import type { EventItem, PhotoWithMe } from '../../../shared/types';
-import { authorUrl, useEscape } from './lib';
+import { authorUrl, shownName, useEscape } from './lib';
 import { btn, danger, EventIcon, Field, filled, iconBtn, inputClass, tonal, variantText } from './ui';
 
 export type WithMePatch = Partial<{
@@ -305,7 +305,7 @@ export function WithMeViewer({
                 'Автор',
                 author ? (
                   <a href={author} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 font-medium" style={{ color: 'var(--md-primary)' }}>
-                    {photo.photographer || photo.photographerLink}
+                    {shownName(photo.photographer) || photo.photographerLink}
                     <EventIcon name="external" size={18} />
                   </a>
                 ) : (

@@ -40,7 +40,7 @@ export function CharacterHero({ name, subtitle, image, middle, actions }: Charac
           {subtitle && <div className="text-[22px] leading-7 mt-1">{subtitle}</div>}
         </div>
         {middle && <div className="fyr-step lg:my-auto max-w-full" style={{ '--i': 2 } as CSSProperties}>{middle}</div>}
-        {actions && <div className="fyr-step flex flex-wrap items-center gap-2 lg:mt-auto" style={{ '--i': 4 } as CSSProperties}>{actions}</div>}
+        {actions && <div className="fyr-step flex flex-wrap xl:flex-nowrap xl:w-max items-center gap-2 lg:mt-auto" style={{ '--i': 4 } as CSSProperties}>{actions}</div>}
       </div>
     </Reveal>
   );

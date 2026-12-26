@@ -3,7 +3,7 @@ import { useConfirm } from './ConfirmDialog';
 import { CustomSelect } from './CustomSelect';
 import { Icon } from './m3/Icon';
 import { aspectOf, buildJustifiedRows, GAP } from './events/justified';
-import { authorUrl, eventDays, plural, useEscape } from './events/lib';
+import { authorUrl, eventDays, plural, shownName, useEscape } from './events/lib';
 import {
   btn,
   btnLarge,
@@ -193,7 +193,7 @@ export function PhotosWithMeView({
       .filter((p) => (scope === NO_EVENT ? !p.eventId : !scope || p.eventId === scope))
       .filter((p) => {
         if (tokens.length === 0) return true;
-        const hay = norm([p.photographer, p.photographerLink, p.eventTitle || '', p.caption, photoDate(p)].join(' '));
+        const hay = norm([p.photographer, shownName(p.photographer), p.photographerLink, p.eventTitle || '', p.caption, photoDate(p)].join(' '));
         return tokens.every((t) => hay.includes(t));
       })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -202,7 +202,7 @@ export function PhotosWithMeView({
   const authors = useMemo(() => {
     const map = new Map<string, PhotoWithMe[]>();
     for (const p of photos) {
-      const name = p.photographer.trim();
+      const name = shownName(p.photographer);
       if (name) map.set(name, [...(map.get(name) || []), p]);
     }
     return Array.from(map, ([name, list]) => ({ name, list })).sort((a, b) => b.list.length - a.list.length);
@@ -241,7 +241,7 @@ export function PhotosWithMeView({
   }
 
   const tile = (photo: PhotoWithMe, order: number, style: React.CSSProperties, className = '') => {
-    const meta = [photo.photographer, photo.eventTitle].filter(Boolean).join(', ');
+    const meta = [shownName(photo.photographer), photo.eventTitle].filter(Boolean).join(', ');
     return (
       <div
         key={photo.id}
@@ -446,7 +446,7 @@ export function PhotosWithMeView({
             <img src={hero.mediumUrl} alt="" className="fyrev-zoom fyrev-drift absolute inset-0 w-full h-full object-cover" />
             <PhotoLabel
               title={hero.caption || hero.eventTitle || 'Фыр в кадре'}
-              sub={hero.photographer ? `Фото: ${hero.photographer}` : undefined}
+              sub={hero.photographer ? `Фото: ${shownName(hero.photographer)}` : undefined}
             />
           </button>
         )}
@@ -486,7 +486,7 @@ export function PhotosWithMeView({
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="text-base font-medium flex items-center gap-2">
-                        {list[0].photographer || 'Автор не указан'}
+                        {shownName(list[0].photographer) || 'Автор не указан'}
                         {author && (
                           <a href={author} target="_blank" rel="noreferrer" aria-label="Профиль автора" style={{ color: 'var(--md-primary)' }}>
                             <EventIcon name="external" size={18} />
