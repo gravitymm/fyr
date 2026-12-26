@@ -9,7 +9,7 @@ import {
   Trash2,
   User,
   X,
-} from 'lucide-react';
+} from './about/glyphs';
 import type {
   AboutProfile,
   FursuiterInfo,
@@ -277,13 +277,13 @@ export function AboutEditorModal({
       <form
         onSubmit={handleSave}
         onClick={(e) => e.stopPropagation()}
-        className="animate-fade-in w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl border shadow-2xl overflow-hidden"
+        className="animate-fade-in w-full max-w-2xl max-h-[90vh] flex flex-col rounded-[28px] shadow-2xl overflow-hidden"
         style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
       >
         {/* Sticky Header + Tabs */}
         <div className="px-5 pt-4 pb-3 border-b space-y-3 shrink-0" style={{ borderColor: 'var(--border)' }}>
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
+            <h2 className="font-brand text-[23px]" style={{ color: 'var(--text)' }}>
               Редактирование «Обо мне»
             </h2>
             <button
@@ -297,7 +297,7 @@ export function AboutEditorModal({
           </div>
 
           <div
-            className="flex items-center gap-1 p-1 rounded-xl border overflow-x-auto"
+            className="flex items-center gap-1 p-1 rounded-full overflow-x-auto"
             style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
             role="tablist"
           >
@@ -311,7 +311,7 @@ export function AboutEditorModal({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setTab(item.id)}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs whitespace-nowrap transition-colors cursor-pointer"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 h-10 rounded-full text-sm font-medium whitespace-nowrap transition-colors cursor-pointer"
                   style={
                     active
                       ? {
@@ -468,7 +468,7 @@ export function AboutEditorModal({
                     <div className="text-xs font-medium" style={{ color: 'var(--text)' }}>
                       Референс-лист
                     </div>
-                    <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                    <div className="text-xs" style={{ color: 'var(--muted)' }}>
                       {profile.fursuiter.refSheetUrl ? 'Загружен' : 'Не добавлен'}
                     </div>
                   </div>
@@ -544,7 +544,7 @@ export function AboutEditorModal({
                         key={preset}
                         type="button"
                         onClick={() => updateFursuiter({ suitType: preset })}
-                        className="px-2.5 py-1 rounded-full border text-[11px] cursor-pointer transition-colors"
+                        className="px-2.5 py-1 rounded-full border text-xs cursor-pointer transition-colors"
                         style={
                           active
                             ? {

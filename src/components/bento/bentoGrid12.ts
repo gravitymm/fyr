@@ -14,7 +14,7 @@ import {
   Sparkles,
   User,
   Users,
-} from 'lucide-react';
+} from '../about/glyphs';
 import type {
   AboutProfile,
   Album,
@@ -28,8 +28,17 @@ import type {
 import { createDefaultCustomBlock } from '../CustomTileBuilderModal';
 
 export const COLS_12 = 12;
-export const ROW_H_12 = 110;
-export const GAP_12 = 14;
+// Четыре ряда дают высоту героя из макета: 4 * 103 + 3 * 16 = 460
+export const ROW_H_12 = 103;
+export const GAP_12 = 16;
+
+/**
+ * Отметка новой раскладки. Хранится прямо в плитках (сервер сохраняет их как есть).
+ * Сохранения без отметки сделаны до редизайна и при показе раскладываются по макету.
+ */
+const LAYOUT_REV = 2;
+type RevTile = BentoTile & { layoutRev?: number };
+const stamp = (t: BentoTile): RevTile => ({ ...t, layoutRev: LAYOUT_REV });
 
 export interface BentoDataset {
   photos: Photo[];
@@ -132,6 +141,9 @@ export function sortTilesVisual(tiles: BentoTile[]): BentoTile[] {
   return [...tiles].sort((a, b) => {
     const dr = (a.row || 1) - (b.row || 1);
     if (dr !== 0) return dr;
+    // На телефоне по макету «Фото со мной» идёт раньше контактов из того же ряда
+    if (a.type === 'with-me' && b.type === 'links') return -1;
+    if (a.type === 'links' && b.type === 'with-me') return 1;
     return (a.col || 1) - (b.col || 1);
   });
 }
@@ -251,7 +263,7 @@ const LEGACY_SIZE_MAP: Record<string, { w: number; h: number }> = {
  */
 export function sanitizeTiles12(raw: BentoTile[] | undefined, data: BentoDataset): BentoTile[] {
   if (!Array.isArray(raw) || raw.length === 0) {
-    return buildPresetTiles12('compact', data);
+    return buildPresetTiles12('redesign', data);
   }
 
   const looksLikePureFourCol =
@@ -314,7 +326,10 @@ export function sanitizeTiles12(raw: BentoTile[] | undefined, data: BentoDataset
     }
     placed.push({ ...orig, col, row, w, h });
   }
-  return placed;
+  if (raw.some((t) => (t as RevTile).layoutRev === LAYOUT_REV)) return placed;
+  // Недостающим плиткам даём постоянный id, чтобы они не пересоздавались при обновлении данных
+  const known = new Set(placed.map((t) => t.id));
+  return buildPresetTiles12('redesign', data, placed).map((t) => (known.has(t.id) ? t : { ...t, id: `tile-${t.type}-r${LAYOUT_REV}` }));
 }
 
 export function formatEventDateShort(ev: EventItem): string {
@@ -476,7 +491,7 @@ export function createTile12(
       : {}),
     ...(type === 'gear'
       ? {
-          title: 'Техника',
+          title: 'Чем снимаю',
           items:
             gearItems.length > 0
               ? gearItems
@@ -485,7 +500,7 @@ export function createTile12(
       : {}),
     ...(type === 'links'
       ? {
-          title: 'Ссылки',
+          title: 'Контакты',
           links:
             defaultLinks.length > 0
               ? defaultLinks
@@ -501,8 +516,8 @@ export function createTile12(
           statsItems: [
             { id: 's1', label: 'Фото', value: String(data.photosCount), autoKey: 'photos' as const },
             { id: 's2', label: 'Альбомы', value: String(data.albumsCount), autoKey: 'albums' as const },
-            { id: 's3', label: 'Люди', value: String(data.peopleCount), autoKey: 'people' as const },
-            { id: 's4', label: 'Ивенты', value: String(data.events.length), autoKey: 'events' as const },
+            // Ключ people сохранён ради старых плиток, показывает точки на карте
+            { id: 's3', label: 'На карте', value: String(data.mapCount), autoKey: 'people' as const },
           ],
         }
       : {}),
@@ -514,7 +529,7 @@ export function createTile12(
       : {}),
     ...(type === 'random' ? { title: 'Случайный кадр' } : {}),
     ...(type === 'albums' ? { title: 'Альбомы' } : {}),
-    ...(type === 'people' ? { title: 'Люди и сьюты', subjectIds: [] } : {}),
+    ...(type === 'people' ? { title: 'Часто в кадре', subjectIds: [] } : {}),
     ...(type === 'map' ? { title: 'Карта съёмок', text: 'География кадров из архива' } : {}),
     ...(type === 'status'
       ? {
@@ -552,9 +567,10 @@ export function createTile12(
   };
 }
 
-export type BentoPreset12Id = 'compact' | 'photographer' | 'full';
+export type BentoPreset12Id = 'redesign' | 'compact' | 'photographer' | 'full';
 
 export const BENTO_PRESETS_12: Array<{ id: BentoPreset12Id; label: string; desc: string }> = [
+  { id: 'redesign', label: 'Новый дизайн', desc: 'Герой, числа, контакты, фото со мной и «Чем снимаю». Остальные плитки останутся ниже' },
   { id: 'compact', label: 'Компактный', desc: 'Профиль, техника и витрина избранных кадров' },
   { id: 'photographer', label: 'Фотограф', desc: 'Профиль, техника, витрина, ссылки, статус и статистика' },
   { id: 'full', label: 'Полная витрина', desc: 'Профиль, витрина, персонаж, люди, карта, ивенты, фото со мной и ссылки' },
@@ -574,14 +590,53 @@ function mergeExistingContent(fresh: BentoTile, existingTiles?: BentoTile[]): Be
   };
 }
 
+/** Раскладка из макета. Ничего не удаляет: лишние плитки уходят под основные. */
+function buildRedesignTiles(mk: (type: BentoTileType, rect: GridRect) => BentoTile, existing: BentoTile[]): BentoTile[] {
+  const profile = mk('profile', { col: 1, row: 1, w: 8, h: 4 });
+  const stats = mk('stats', { col: 9, row: 1, w: 4, h: 4 });
+  const contacts = mk('links', { col: 1, row: 5, w: 5, h: 4 });
+  const withMe = mk('with-me', { col: 6, row: 5, w: 7, h: 4 });
+  const gear = mk('gear', { col: 1, row: 9, w: 12, h: 4 });
+
+  const key = (l: { label: string; value: string; url: string }) => (l.url && l.url !== '#' ? l.url : `${l.label}:${l.value}`);
+  const had = existing.some((t) => t.type === 'links');
+  const profileLinks = profile.links || [];
+  // Контакты профиля переезжают в свою плитку, в герое остаётся одна кнопка
+  if (profileLinks.length > 0 && profile.showContacts !== false) {
+    const own = had ? contacts.links || [] : [];
+    const seen = new Set(own.map(key));
+    contacts.links = [...own, ...profileLinks.filter((l) => !seen.has(key(l)))];
+    const main = profileLinks.find((l) => /t\.me|telegram/i.test(`${l.url} ${l.label}`)) || profileLinks[0];
+    profile.links = [main];
+  } else if (profileLinks.length === 0 && profile.showContacts !== false) {
+    const main = (contacts.links || []).find((l) => /t\.me|telegram/i.test(`${l.url} ${l.label}`));
+    if (main) profile.links = [main];
+  }
+  // Стандартные заголовки прежних версий заменяем на новые, свои не трогаем
+  if (gear.title === 'Техника') gear.title = 'Чем снимаю';
+  if (contacts.title === 'Ссылки') contacts.title = 'Контакты';
+  gear.gearLayout = 'grid';
+
+  const main = [profile, stats, contacts, withMe, gear];
+  const used = new Set(main.map((t) => t.id));
+  const placed = [...main];
+  for (const t of sortTilesVisual(existing.filter((x) => !used.has(x.id)))) {
+    let row = 13;
+    while (hasCollision(placed, '', { col: t.col, row, w: t.w, h: t.h })) row += 1;
+    placed.push({ ...t, row });
+  }
+  return placed;
+}
+
 export function buildPresetTiles12(
   preset: BentoPreset12Id,
   data: BentoDataset,
   existingTiles?: BentoTile[]
 ): BentoTile[] {
   const mk = (type: BentoTileType, rect: GridRect) =>
-    mergeExistingContent(createTile12(type, data, rect), existingTiles);
+    stamp(mergeExistingContent(createTile12(type, data, rect), existingTiles));
 
+  if (preset === 'redesign') return buildRedesignTiles(mk, existingTiles || []).map(stamp);
   if (preset === 'compact') {
     return [
       mk('profile', { col: 1, row: 1, w: 12, h: 2 }),

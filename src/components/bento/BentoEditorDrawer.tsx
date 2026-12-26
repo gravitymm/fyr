@@ -18,7 +18,7 @@ import {
   Trash2,
   Upload,
   X,
-} from 'lucide-react';
+} from '../about/glyphs';
 import type {
   BentoImagePosition,
   BentoLinkItem,
@@ -37,7 +37,8 @@ import {
   fileToResizedDataUrl,
   getCatalogItem12,
 } from './bentoGrid12';
-import { BentoTileRenderer, getImagePosClass, getLinkVisual } from './BentoTileRenderer';
+import { getLinkVisual } from '../about/links';
+import { BentoTileRenderer, getImagePosClass, getTileFrame } from './BentoTileRenderer';
 import { CustomSelect } from '../CustomSelect';
 
 interface BentoEditorDrawerProps {
@@ -119,7 +120,8 @@ export function BentoEditorDrawer({
     return () => ro.disconnect();
   }, []);
 
-  const isPhotoFullBleed = tile.type === 'showcase' || tile.type === 'random' || tile.type === 'map';
+  const frame = getTileFrame(tile, false);
+  const isPhotoFullBleed = frame.fullBleed;
   const supportsFocus =
     tile.type === 'showcase' ||
     tile.type === 'random' ||
@@ -330,11 +332,6 @@ export function BentoEditorDrawer({
   const scaledW = Math.round(realTileW * previewScale);
   const scaledH = Math.round(realTileH * previewScale);
 
-  const previewToneStyle =
-    tile.tone === 'accent'
-      ? { backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent-border)' }
-      : { backgroundColor: 'var(--surface)', borderColor: 'var(--border)' };
-
   return (
     <div
       className="fixed inset-0 z-50 flex justify-end bg-transparent"
@@ -345,7 +342,7 @@ export function BentoEditorDrawer({
     >
       <aside
         onClick={(e) => e.stopPropagation()}
-        className="fyr-drawer-right w-full max-w-lg h-full border-l shadow-2xl flex flex-col overflow-hidden"
+        className="fyr-drawer-right w-full max-w-lg h-full sm:rounded-l-[28px] shadow-2xl flex flex-col overflow-hidden"
         style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
       >
         {/* Header */}
@@ -354,10 +351,10 @@ export function BentoEditorDrawer({
           style={{ borderColor: 'var(--border)' }}
         >
           <div className="min-w-0">
-            <div className="text-[11px] font-medium uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+            <div className="text-sm" style={{ color: 'var(--text-2)' }}>
               Настройка плитки · {tile.w}×{tile.h}
             </div>
-            <h2 className="text-sm font-semibold truncate" style={{ color: 'var(--text)' }}>
+            <h2 className="font-brand text-[23px] truncate" style={{ color: 'var(--text)' }}>
               {catalogItem.label}
             </h2>
           </div>
@@ -377,12 +374,12 @@ export function BentoEditorDrawer({
           {/* Exact 1:1 Scaled Live Tile Preview */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+              <span className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
                 Предпросмотр ({tile.w}×{tile.h})
               </span>
               <div className="flex items-center gap-2">
                 {canDragPan && (
-                  <span className="inline-flex items-center gap-1 text-[11px]" style={{ color: 'var(--muted)' }}>
+                  <span className="inline-flex items-center gap-1 text-xs" style={{ color: 'var(--muted)' }}>
                     <Move className="w-3 h-3" />
                     <span>Тяни фото для сдвига</span>
                   </span>
@@ -391,7 +388,7 @@ export function BentoEditorDrawer({
                   <button
                     type="button"
                     onClick={() => onUpdate({ photoPositions: {} })}
-                    className="inline-flex items-center gap-1 text-[11px] underline cursor-pointer"
+                    className="inline-flex items-center gap-1 text-xs underline cursor-pointer"
                     style={{ color: 'var(--accent)' }}
                   >
                     <RotateCcw className="w-3 h-3" />
@@ -410,11 +407,9 @@ export function BentoEditorDrawer({
                 style={{ width: `${scaledW}px`, height: `${scaledH}px` }}
               >
                 <div
-                  className={`absolute top-0 left-0 rounded-[20px] border flex flex-col justify-start overflow-hidden ${
-                    isPhotoFullBleed ? 'p-0' : tile.h === 1 ? 'p-3.5' : 'p-4 sm:p-5'
-                  }`}
+                  className={`absolute top-0 left-0 rounded-[28px] flex flex-col justify-start overflow-hidden ${frame.className}`}
                   style={{
-                    ...previewToneStyle,
+                    backgroundColor: frame.background,
                     width: `${realTileW}px`,
                     height: `${realTileH}px`,
                     transform: `scale(${previewScale})`,
@@ -485,7 +480,7 @@ export function BentoEditorDrawer({
                 >
                   <Minus className="w-3 h-3" />
                 </button>
-                <span className="w-6 text-center text-xs font-mono font-semibold" style={{ color: 'var(--text)' }}>
+                <span className="w-6 text-center text-xs tabular-nums font-semibold" style={{ color: 'var(--text)' }}>
                   {tile.w}
                 </span>
                 <button
@@ -519,7 +514,7 @@ export function BentoEditorDrawer({
                 >
                   <Minus className="w-3 h-3" />
                 </button>
-                <span className="w-6 text-center text-xs font-mono font-semibold" style={{ color: 'var(--text)' }}>
+                <span className="w-6 text-center text-xs tabular-nums font-semibold" style={{ color: 'var(--text)' }}>
                   {tile.h}
                 </span>
                 <button
@@ -539,7 +534,7 @@ export function BentoEditorDrawer({
           {/* Tone Picker */}
           {!isPhotoFullBleed && (
             <div className="space-y-2">
-              <div className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+              <div className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
                 Фон карточки
               </div>
               <div className="grid grid-cols-3 gap-1.5">
@@ -568,7 +563,7 @@ export function BentoEditorDrawer({
           {/* Photo Framing Focus */}
           {supportsFocus && (
             <div className="space-y-2">
-              <div className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+              <div className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
                 Фокус кадрирования фото
               </div>
               <div className="grid grid-cols-3 gap-1.5">
@@ -600,10 +595,10 @@ export function BentoEditorDrawer({
               className="rounded-2xl border p-4 space-y-2.5"
               style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
             >
-              <div className="text-xs font-medium" style={{ color: 'var(--text)' }}>
+              <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
                 Модульный конструктор блоков
               </div>
-              <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
+              <p className="text-xs" style={{ color: 'var(--muted)' }}>
                 Заголовки, тексты, фото, кнопки, теги, параметры и своя фоновая картинка.
               </p>
               <button
@@ -621,7 +616,7 @@ export function BentoEditorDrawer({
           {/* Title field */}
           {tile.type !== 'profile' && tile.type !== 'custom' && (
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+              <span className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
                 Заголовок{isPhotoFullBleed ? ' (можно оставить пустым)' : ''}
               </span>
               <input
@@ -692,7 +687,7 @@ export function BentoEditorDrawer({
               </div>
 
               <label className="block space-y-1">
-                <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                <span className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
                   Имя
                 </span>
                 <input
@@ -705,7 +700,7 @@ export function BentoEditorDrawer({
               </label>
 
               <label className="block space-y-1">
-                <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                <span className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
                   Подпись / бейдж (необязательно)
                 </span>
                 <input
@@ -719,7 +714,7 @@ export function BentoEditorDrawer({
               </label>
 
               <label className="block space-y-1">
-                <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                <span className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
                   О себе
                 </span>
                 <textarea
@@ -775,7 +770,7 @@ export function BentoEditorDrawer({
           {/* LINKS */}
           {tile.type === 'links' && (
             <div className="space-y-2">
-              <div className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+              <div className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
                 Список ссылок (иконка подбирается автоматически)
               </div>
               {renderLinksEditor(tile.links || [], (next) => onUpdate({ links: next }))}
@@ -786,7 +781,7 @@ export function BentoEditorDrawer({
           {tile.type === 'status' && (
             <div className="space-y-3">
               <div className="space-y-1.5">
-                <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                <span className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
                   Цвет индикатора
                 </span>
                 <div className="flex flex-wrap gap-1.5">
@@ -813,7 +808,7 @@ export function BentoEditorDrawer({
               </div>
 
               <label className="block space-y-1">
-                <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                <span className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
                   Текст статуса
                 </span>
                 <input
@@ -827,7 +822,7 @@ export function BentoEditorDrawer({
               </label>
 
               <label className="block space-y-1">
-                <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                <span className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
                   Город / локация (необязательно)
                 </span>
                 <input
@@ -841,7 +836,7 @@ export function BentoEditorDrawer({
               </label>
 
               <label className="block space-y-1">
-                <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                <span className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
                   Пояснение (необязательно)
                 </span>
                 <input
@@ -867,7 +862,7 @@ export function BentoEditorDrawer({
                   <button
                     type="button"
                     onClick={() => onUpdate({ subjectIds: [] })}
-                    className="text-[11px] underline cursor-pointer"
+                    className="text-xs underline cursor-pointer"
                     style={{ color: 'var(--muted)' }}
                   >
                     Автовыбор
@@ -908,7 +903,7 @@ export function BentoEditorDrawer({
                     >
                       <img src={sub.coverCropUrl} alt="" className="w-7 h-7 rounded-lg object-cover shrink-0" />
                       <span className="truncate flex-1">{sub.name || 'без имени'}</span>
-                      <span className="text-[11px] font-mono shrink-0" style={{ color: 'var(--muted)' }}>
+                      <span className="text-xs tabular-nums shrink-0" style={{ color: 'var(--muted)' }}>
                         {sub.photoCount}
                       </span>
                     </button>
@@ -922,7 +917,7 @@ export function BentoEditorDrawer({
           {tile.type === 'gear' && (
             <div className="space-y-3">
               <div className="space-y-1.5">
-                <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                <span className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
                   Отображение техники
                 </span>
                 <div className="grid grid-cols-2 gap-1.5">
@@ -954,7 +949,7 @@ export function BentoEditorDrawer({
               </div>
 
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                <span className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
                   Позиции списка
                 </span>
                 <button
@@ -1055,7 +1050,7 @@ export function BentoEditorDrawer({
           {tile.type === 'stats' && (
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                <span className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
                   Счётчики (до 4)
                 </span>
                 {(tile.statsItems || []).length < 4 && (
@@ -1101,7 +1096,7 @@ export function BentoEditorDrawer({
                       options={[
                         { value: 'photos', label: 'Авто: Фото' },
                         { value: 'albums', label: 'Авто: Альбомы' },
-                        { value: 'people', label: 'Авто: Люди' },
+                        { value: 'people', label: 'Авто: На карте' },
                         { value: 'events', label: 'Авто: Ивенты' },
                         { value: 'custom', label: 'Своё значение' },
                       ]}
@@ -1157,7 +1152,7 @@ export function BentoEditorDrawer({
                   <button
                     type="button"
                     onClick={() => onUpdate({ photoIds: [], photoPositions: {} })}
-                    className="text-[11px] underline cursor-pointer"
+                    className="text-xs underline cursor-pointer"
                     style={{ color: 'var(--muted)' }}
                   >
                     Сбросить
@@ -1291,7 +1286,7 @@ export function BentoEditorDrawer({
           {tile.type === 'text' && (
             <div className="space-y-3">
               <label className="block space-y-1">
-                <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                <span className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
                   Текст
                 </span>
                 <textarea
@@ -1303,7 +1298,7 @@ export function BentoEditorDrawer({
                 />
               </label>
               <label className="block space-y-1">
-                <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                <span className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
                   Кнопка (необязательно)
                 </span>
                 <input
@@ -1316,7 +1311,7 @@ export function BentoEditorDrawer({
                 />
               </label>
               <label className="block space-y-1">
-                <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                <span className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
                   Ссылка кнопки
                 </span>
                 <input
@@ -1335,7 +1330,7 @@ export function BentoEditorDrawer({
           {tile.type === 'character' && (
             <div className="space-y-3">
               <label className="block space-y-1">
-                <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                <span className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
                   Подзаголовок
                 </span>
                 <input
@@ -1348,7 +1343,7 @@ export function BentoEditorDrawer({
                 />
               </label>
               <div className="space-y-1.5">
-                <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                <span className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
                   Обложка карточки
                 </span>
                 <div className="flex items-center gap-2">
@@ -1390,7 +1385,7 @@ export function BentoEditorDrawer({
           {/* WITH-ME */}
           {tile.type === 'with-me' && (
             <label className="block space-y-1">
-              <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+              <span className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
                 Текст кнопки
               </span>
               <input

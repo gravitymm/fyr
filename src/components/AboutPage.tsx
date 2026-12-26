@@ -15,7 +15,7 @@ import {
   Trash2,
   Undo2,
   X,
-} from 'lucide-react';
+} from './about/glyphs';
 import { api } from '../api';
 import type {
   AboutProfile,
@@ -31,7 +31,8 @@ import type {
 import { isEditableTarget } from '../utils/keyboard';
 import { CustomTileBuilderModal } from './CustomTileBuilderModal';
 import { BentoEditorDrawer } from './bento/BentoEditorDrawer';
-import { BentoTileRenderer, getImagePosClass } from './bento/BentoTileRenderer';
+import { BentoTileRenderer, getImagePosClass, getTileFrame } from './bento/BentoTileRenderer';
+import { Reveal } from './about/motion';
 import {
   BENTO_CATALOG_12,
   BENTO_PRESETS_12,
@@ -471,11 +472,13 @@ export function AboutPage({
 
   return (
     <div
-      className="w-full px-4 md:px-8 py-4 md:py-5 pb-8 md:pb-6"
+      className="w-full px-4 md:px-6 py-3 pb-8"
       onClick={() => {
         if (presetsOpen) setPresetsOpen(false);
       }}
     >
+      <h1 className={`font-brand text-[23px] ${isOwner ? 'mb-2' : 'mb-3'}`}>Обо мне</h1>
+
       {/* Clean Owner Toolbar */}
       {isOwner && (
         <div className="relative flex items-center justify-end gap-1.5 sm:gap-2 mb-4 flex-wrap">
@@ -501,10 +504,10 @@ export function AboutPage({
                   }}
                   title="Отменить (Ctrl+Z)"
                   aria-label="Отменить"
-                  className="w-8 h-8 flex items-center justify-center cursor-pointer disabled:opacity-30 hover:bg-[var(--surface-hover)]"
+                  className="w-10 h-10 flex items-center justify-center cursor-pointer disabled:opacity-30 hover:bg-[var(--surface-hover)]"
                   style={{ color: 'var(--text-2)' }}
                 >
-                  <Undo2 className="w-3.5 h-3.5" />
+                  <Undo2 className="w-[18px] h-[18px]" />
                 </button>
                 <button
                   type="button"
@@ -515,10 +518,10 @@ export function AboutPage({
                   }}
                   title="Повторить (Ctrl+Y)"
                   aria-label="Повторить"
-                  className="w-8 h-8 flex items-center justify-center cursor-pointer disabled:opacity-30 hover:bg-[var(--surface-hover)]"
+                  className="w-10 h-10 flex items-center justify-center cursor-pointer disabled:opacity-30 hover:bg-[var(--surface-hover)]"
                   style={{ color: 'var(--text-2)' }}
                 >
-                  <Redo2 className="w-3.5 h-3.5" />
+                  <Redo2 className="w-[18px] h-[18px]" />
                 </button>
               </div>
 
@@ -530,10 +533,10 @@ export function AboutPage({
                   handleCompactUp();
                 }}
                 title="Уплотнить сетку вверх и убрать пустые дыры"
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-medium border cursor-pointer hover:border-[var(--accent-border)] transition-colors"
+                className="inline-flex items-center gap-2 h-10 px-4 rounded-full text-sm font-medium border cursor-pointer hover:border-[var(--accent-border)] transition-colors"
                 style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-2)' }}
               >
-                <ArrowUpToLine className="w-3.5 h-3.5" />
+                <ArrowUpToLine className="w-[18px] h-[18px]" />
                 <span className="hidden sm:inline">Уплотнить</span>
               </button>
 
@@ -546,14 +549,14 @@ export function AboutPage({
                     setMobilePreview((v) => !v);
                   }}
                   title={mobilePreview ? 'Вернуться к десктопной сетке' : 'Посмотреть как на телефоне'}
-                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-medium border cursor-pointer transition-colors"
+                  className="inline-flex items-center gap-2 h-10 px-4 rounded-full text-sm font-medium border cursor-pointer transition-colors"
                   style={
                     mobilePreview
                       ? { backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
                       : { backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-2)' }
                   }
                 >
-                  {mobilePreview ? <Monitor className="w-3.5 h-3.5" /> : <Smartphone className="w-3.5 h-3.5" />}
+                  {mobilePreview ? <Monitor className="w-[18px] h-[18px]" /> : <Smartphone className="w-[18px] h-[18px]" />}
                   <span className="hidden sm:inline">{mobilePreview ? 'ПК-вид' : 'Телефон'}</span>
                 </button>
               )}
@@ -563,20 +566,20 @@ export function AboutPage({
                 <button
                   type="button"
                   onClick={() => setPresetsOpen((v) => !v)}
-                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-medium border cursor-pointer hover:border-[var(--accent-border)] transition-colors"
+                  className="inline-flex items-center gap-2 h-10 px-4 rounded-full text-sm font-medium border cursor-pointer hover:border-[var(--accent-border)] transition-colors"
                   style={{
                     backgroundColor: presetsOpen ? 'var(--accent-soft)' : 'var(--surface)',
                     borderColor: presetsOpen ? 'var(--accent-border)' : 'var(--border)',
                     color: presetsOpen ? 'var(--accent)' : 'var(--text-2)',
                   }}
                 >
-                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <LayoutGrid className="w-[18px] h-[18px]" />
                   <span className="hidden sm:inline">Шаблоны</span>
                 </button>
 
                 {presetsOpen && (
                   <div
-                    className="animate-fade-in absolute right-0 mt-2 w-64 rounded-[18px] border p-1.5 shadow-2xl z-40 space-y-0.5 backdrop-blur-xl"
+                    className="fyr-pop absolute right-0 mt-2 w-72 rounded-[20px] p-2 shadow-2xl z-40 space-y-0.5"
                     style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
                   >
                     {BENTO_PRESETS_12.map((p) => (
@@ -586,10 +589,10 @@ export function AboutPage({
                         onClick={() => applyPreset(p.id)}
                         className="w-full text-left px-3 py-2 rounded-[12px] transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
                       >
-                        <div className="text-xs font-semibold" style={{ color: 'var(--text)' }}>
+                        <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
                           {p.label}
                         </div>
-                        <div className="text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>
+                        <div className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
                           {p.desc}
                         </div>
                       </button>
@@ -606,10 +609,10 @@ export function AboutPage({
                   setPresetsOpen(false);
                   setAddTargetCell('top');
                 }}
-                className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-xs font-medium border cursor-pointer hover:border-[var(--accent-border)] transition-colors"
+                className="inline-flex items-center gap-2 h-10 px-4 rounded-full text-sm font-medium border cursor-pointer hover:border-[var(--accent-border)] transition-colors"
                 style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)', color: 'var(--text)' }}
               >
-                <Plus className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                <Plus className="w-[18px] h-[18px]" style={{ color: 'var(--accent)' }} />
                 <span>Добавить</span>
               </button>
             </>
@@ -631,14 +634,14 @@ export function AboutPage({
                 setEditMode(true);
               }
             }}
-            className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-xs font-medium border transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-2 h-10 px-4 rounded-full text-sm font-medium border transition-colors cursor-pointer shrink-0"
             style={
               editMode
                 ? { backgroundColor: 'var(--accent)', borderColor: 'var(--accent)', color: 'var(--accent-fg)' }
                 : { backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-2)' }
             }
           >
-            {editMode ? <Check className="w-3.5 h-3.5" /> : <Pencil className="w-3.5 h-3.5" />}
+            {editMode ? <Check className="w-[18px] h-[18px]" /> : <Pencil className="w-[18px] h-[18px]" />}
             <span>{editMode ? 'Готово' : 'Редактировать'}</span>
           </button>
         </div>
@@ -687,7 +690,7 @@ export function AboutPage({
                     gridRow: `${r} / span 1`,
                     borderColor: 'var(--border)',
                   }}
-                  className="group/cell rounded-2xl border border-dashed opacity-45 hover:opacity-100 hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] flex items-center justify-center transition-colors cursor-pointer"
+                  className="group/cell rounded-[28px] border border-dashed opacity-45 hover:opacity-100 hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <Plus className="w-4 h-4 opacity-0 group-hover/cell:opacity-100" style={{ color: 'var(--accent)' }} />
                 </button>
@@ -703,10 +706,10 @@ export function AboutPage({
                 borderColor: 'var(--accent)',
                 backgroundColor: 'var(--accent-soft)',
               }}
-              className="pointer-events-none z-30 rounded-[20px] border-2 border-dashed flex items-end justify-end p-2"
+              className="pointer-events-none z-30 rounded-[28px] border-2 border-dashed flex items-end justify-end p-2"
             >
               <span
-                className="px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold shadow"
+                className="px-2 py-0.5 rounded-full text-xs tabular-nums font-semibold shadow"
                 style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
               >
                 {activeDrag.w}×{activeDrag.h}
@@ -716,48 +719,34 @@ export function AboutPage({
 
           {/* Render Tiles (strictly sorted by row -> col on mobile so order ALWAYS matches desktop!) */}
           {(isDesktopGrid ? displayedTiles : visualOrderedTiles).map((tile, idx) => {
-            const isFullBleed = tile.type === 'showcase' || tile.type === 'random' || tile.type === 'map';
-            const isCompactH = isDesktopGrid && tile.h === 1;
+            const frame = getTileFrame(tile, !isDesktopGrid);
+            const isFullBleed = frame.fullBleed;
+            const phoneH = tile.type === 'with-me' ? 360 : 280;
             const isDraggedTile = activeDrag?.tileId === tile.id;
             const isEditingThis = editingTileId === tile.id;
             const posCls = getImagePosClass(tile.imagePosition);
 
-            const toneStyle =
-              tile.tone === 'accent'
-                ? {
-                    backgroundColor: 'var(--accent-soft)',
-                    borderColor: isDraggedTile || isEditingThis ? 'var(--accent)' : 'var(--accent-border)',
-                  }
-                : {
-                    backgroundColor: 'var(--surface)',
-                    borderColor: isDraggedTile || isEditingThis ? 'var(--accent)' : 'var(--border)',
-                  };
-
             return (
-              <article
+              <Reveal
+                as="article"
                 key={tile.id}
+                delay={(idx % 3) * 90}
                 onClick={(e) => e.stopPropagation()}
-                className={`group relative rounded-[20px] border flex flex-col justify-start overflow-hidden transition-[border-color,box-shadow] duration-150 ${
-                  isDesktopGrid ? 'h-full' : isFullBleed ? 'h-[280px]' : 'h-auto'
-                } ${
-                  isFullBleed
-                    ? 'p-0'
-                    : isCompactH
-                      ? 'p-3.5'
-                      : 'p-4 sm:p-5'
-                }`}
+                className={`group/tile relative rounded-[28px] flex flex-col justify-start overflow-hidden transition-[box-shadow,background-color] duration-300 ${
+                  isDesktopGrid ? 'h-full' : 'h-auto'
+                } ${frame.className}`}
                 style={{
-                  ...toneStyle,
+                  backgroundColor: frame.background,
                   ...(isDesktopGrid
                     ? {
                         gridColumn: `${tile.col} / span ${tile.w}`,
                         gridRow: `${tile.row} / span ${tile.h}`,
                       }
                     : isFullBleed
-                      ? { height: '280px' }
+                      ? { height: `${phoneH}px` }
                       : {}),
                   zIndex: isDraggedTile ? 25 : isEditingThis ? 20 : 10,
-                  boxShadow: isDraggedTile || isEditingThis ? '0 0 0 1.5px var(--accent)' : undefined,
+                  boxShadow: isDraggedTile || isEditingThis ? '0 0 0 2px var(--accent)' : undefined,
                 }}
               >
                 {/* Custom tile background photo */}
@@ -797,14 +786,13 @@ export function AboutPage({
                     }}
                     title="Настроить плитку"
                     aria-label="Настроить плитку"
-                    className="absolute top-2.5 right-2.5 z-20 w-7 h-7 rounded-full border flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer backdrop-blur-md"
+                    className="absolute top-2.5 right-2.5 z-20 w-10 h-10 rounded-full flex items-center justify-center opacity-0 group-hover/tile:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
                     style={{
-                      backgroundColor: 'rgba(20, 22, 27, 0.72)',
-                      borderColor: 'rgba(255,255,255,0.18)',
-                      color: '#fff',
+                      backgroundColor: 'var(--md-secondary-container)',
+                      color: 'var(--md-on-secondary-container)',
                     }}
                   >
-                    <Pencil className="w-3.5 h-3.5" />
+                    <Pencil className="w-[18px] h-[18px]" />
                   </button>
                 )}
 
@@ -819,11 +807,11 @@ export function AboutPage({
                         type="button"
                         onPointerDown={(e) => startPointerMove(e, tile)}
                         title="Перетащи в любое место (соседи сдвинутся автоматически)"
-                        className="inline-flex items-center gap-1 px-1.5 h-6 rounded-full cursor-grab active:cursor-grabbing hover:bg-[var(--surface-hover)]"
+                        className="inline-flex items-center gap-1 px-2 h-8 rounded-full cursor-grab active:cursor-grabbing hover:bg-[var(--surface-hover)]"
                         style={{ color: 'var(--text-2)' }}
                       >
-                        <GripHorizontal className="w-3.5 h-3.5" />
-                        <span className="text-[10px] font-mono">
+                        <GripHorizontal className="w-[18px] h-[18px]" />
+                        <span className="text-xs tabular-nums">
                           {tile.w}×{tile.h}
                         </span>
                       </button>
@@ -835,10 +823,10 @@ export function AboutPage({
                           onClick={() => swapMobileOrder(tile.id, -1)}
                           title="Выше"
                           aria-label="Переместить выше"
-                          className="w-6 h-6 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-30 hover:bg-[var(--surface-hover)]"
+                          className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-30 hover:bg-[var(--surface-hover)]"
                           style={{ color: 'var(--text-2)' }}
                         >
-                          <ArrowUp className="w-3 h-3" />
+                          <ArrowUp className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
@@ -846,10 +834,10 @@ export function AboutPage({
                           onClick={() => swapMobileOrder(tile.id, 1)}
                           title="Ниже"
                           aria-label="Переместить ниже"
-                          className="w-6 h-6 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-30 hover:bg-[var(--surface-hover)]"
+                          className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-30 hover:bg-[var(--surface-hover)]"
                           style={{ color: 'var(--text-2)' }}
                         >
-                          <ArrowDown className="w-3 h-3" />
+                          <ArrowDown className="w-4 h-4" />
                         </button>
                       </>
                     )}
@@ -862,10 +850,10 @@ export function AboutPage({
                       }}
                       title="Настроить плитку"
                       aria-label="Настроить плитку"
-                      className="w-6 h-6 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
+                      className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
                       style={{ color: 'var(--text)' }}
                     >
-                      <Pencil className="w-3 h-3" />
+                      <Pencil className="w-4 h-4" />
                     </button>
 
                     <button
@@ -873,10 +861,10 @@ export function AboutPage({
                       onClick={() => duplicateTile(tile.id)}
                       title="Дублировать плитку"
                       aria-label="Дублировать плитку"
-                      className="w-6 h-6 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
+                      className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
                       style={{ color: 'var(--text-2)' }}
                     >
-                      <Copy className="w-3 h-3" />
+                      <Copy className="w-4 h-4" />
                     </button>
 
                     <button
@@ -884,10 +872,10 @@ export function AboutPage({
                       onClick={() => removeTile(tile.id)}
                       title="Удалить плитку"
                       aria-label="Удалить плитку"
-                      className="w-6 h-6 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--danger-soft)]"
+                      className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--danger-soft)]"
                       style={{ color: 'var(--danger)' }}
                     >
-                      <Trash2 className="w-3 h-3" />
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 )}
@@ -950,7 +938,7 @@ export function AboutPage({
                     </div>
                   );
                 })()}
-              </article>
+              </Reveal>
             );
           })}
         </div>
@@ -967,7 +955,7 @@ export function AboutPage({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="animate-fade-in w-full sm:max-w-2xl max-h-[85vh] rounded-t-3xl sm:rounded-2xl border shadow-2xl flex flex-col overflow-hidden pb-safe"
+            className="animate-fade-in w-full sm:max-w-2xl max-h-[85vh] rounded-t-[28px] sm:rounded-[28px] shadow-2xl flex flex-col overflow-hidden pb-safe"
             style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
           >
             <div
@@ -975,11 +963,11 @@ export function AboutPage({
               style={{ borderColor: 'var(--border)' }}
             >
               <div>
-                <h2 className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                <h2 className="font-brand text-[23px]" style={{ color: 'var(--text)' }}>
                   Добавить плитку
                 </h2>
                 {addTargetCell !== 'top' && (
-                  <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                  <p className="text-xs" style={{ color: 'var(--muted)' }}>
                     В ячейку ({addTargetCell.col}, {addTargetCell.row})
                   </p>
                 )}
@@ -1014,17 +1002,17 @@ export function AboutPage({
                     </span>
                     <span className="min-w-0">
                       <span className="flex items-center gap-1.5">
-                        <span className="text-xs font-semibold" style={{ color: 'var(--text)' }}>
+                        <span className="text-sm font-medium" style={{ color: 'var(--text)' }}>
                           {item.label}
                         </span>
                         <span
-                          className="text-[10px] font-mono px-1.5 py-0.2 rounded"
+                          className="text-xs tabular-nums px-1.5 py-0.2 rounded"
                           style={{ backgroundColor: 'var(--surface)', color: 'var(--muted)' }}
                         >
                           {item.defaultW}×{item.defaultH}
                         </span>
                       </span>
-                      <span className="block text-[11px] mt-0.5 leading-snug" style={{ color: 'var(--muted)' }}>
+                      <span className="block text-xs mt-0.5 leading-snug" style={{ color: 'var(--muted)' }}>
                         {item.desc}
                       </span>
                     </span>
