@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { MapPicker } from './MapPicker';
 import { plural } from './albums/shared';
-import { useEscape } from './events/lib';
 import { Icon } from './m3/Icon';
 import { reducedMotion, reveal } from './m3/motion';
 import { Shape } from './m3/shapes';
@@ -18,7 +17,7 @@ import {
   UploadThumb,
   WavyProgress,
 } from './owner/UploadParts';
-import type { UploadItemState } from './UploadProgressWidget';
+import type { UploadItemState, UploadJobState } from './UploadProgressWidget';
 import type { Album } from '../../shared/types';
 
 const ARCHIVE_EXT_RE = /\.(zip|7z|rar|tar|tgz|tar\.gz|gz)$/i;
@@ -166,7 +165,6 @@ export function UploadModal({
   const [isPrivate, setIsPrivate] = useState(false);
   const [isFavorite, setIsFavorite] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [rejected, setRejected] = useState(0);
 
   // Inline album creation
   const [creatingAlbum, setCreatingAlbum] = useState(false);
@@ -182,7 +180,11 @@ export function UploadModal({
   // Загрузка, начатая из этого окна: её снимки показываем со знаками состояния
   const { job, dismiss } = useSharedUpload();
   const [runFrom, setRunFrom] = useState<number | null>(null);
-  const ownJob = runFrom !== null && job && job.startedAt >= runFrom ? job : null;
+  // Если одновременно идёт ещё одна загрузка, состояния приходят вперемешку: держим последнее своё
+  const ownJobRef = useRef<UploadJobState | null>(null);
+  if (runFrom === null) ownJobRef.current = null;
+  else if (job && job.startedAt >= runFrom) ownJobRef.current = job;
+  const ownJob = ownJobRef.current;
   const running = Boolean(ownJob?.active);
   const finished = Boolean(ownJob?.finished);
   // Файлы, брошенные прямо на страницу, грузятся без окна
@@ -212,8 +214,6 @@ export function UploadModal({
       }
     };
   }, []);
-
-  useEscape(open, () => (creatingAlbum ? setCreatingAlbum(false) : closeDialog()));
 
   // Альбом, из которого открыли окно, стоит первым
   const orderedAlbums = useMemo(
@@ -254,9 +254,8 @@ export function UploadModal({
 
   function addFiles(fileList: FileList | File[] | null) {
     if (!fileList || running) return;
-    const all = Array.from(fileList);
     const accepted: QueuedFile[] = [];
-    for (const file of all) {
+    for (const file of Array.from(fileList)) {
       const archive = isArchiveFile(file);
       if (!archive && !isUploadableImageFile(file)) continue;
       accepted.push({
@@ -266,7 +265,6 @@ export function UploadModal({
         thumbUrl: null,
       });
     }
-    setRejected(all.length - accepted.length);
     if (accepted.length === 0) return;
 
     if (finished) {
@@ -311,7 +309,6 @@ export function UploadModal({
     clearPreviewUrls(queueRef.current);
     setQueue([]);
     setRunFrom(null);
-    setRejected(0);
     setTitle('');
     setPlace('');
     setIsPrivate(false);
@@ -352,7 +349,7 @@ export function UploadModal({
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (queue.length === 0 || locked || otherJob) return;
+    if (queue.length === 0 || locked) return;
 
     const payload: UploadStartPayload = {
       files: queue.map((q) => q.file),
@@ -415,7 +412,7 @@ export function UploadModal({
             <button type="button" onClick={closeDialog} className={footerText} style={{ color: 'var(--md-primary)' }}>
               Отмена
             </button>
-            <button type="submit" disabled={queue.length === 0 || Boolean(otherJob)} className={footerMain} style={filled}>
+            <button type="submit" disabled={queue.length === 0} className={footerMain} style={filled}>
               <Icon name="upload" size={20} />
               {queue.length > 0 ? `Загрузить ${countLabel}` : 'Загрузить'}
             </button>
@@ -491,12 +488,6 @@ export function UploadModal({
             }}
           />
 
-          {rejected > 0 && (
-            <p className="upl-open text-sm" role="status" style={{ color: 'var(--danger)' }}>
-              Не подошли по формату: {rejected}
-            </p>
-          )}
-
           {/* Снимки и ход загрузки: на телефоне одной карточкой, на компьютере отдельно */}
           {(queue.length > 0 || shownJob) && (
             <div className="upl-open flex flex-col-reverse md:flex-col gap-3 md:gap-4 p-4 md:p-0 rounded-[20px] md:rounded-none bg-[var(--upl-inset)] md:bg-transparent">
@@ -541,11 +532,6 @@ export function UploadModal({
                     <p className="mt-2 text-sm tabular-nums" style={{ color: 'var(--text-2)' }}>
                       {shownJob.finished ? resultLine(shownJob) : transferLine(shownJob)}
                     </p>
-                    {otherJob && (
-                      <p className="mt-1 text-sm" style={{ color: 'var(--text-2)' }}>
-                        Новые файлы можно отправить, когда эта загрузка закончится
-                      </p>
-                    )}
                   </>
                 ) : (
                   <p className="text-sm tabular-nums" style={{ color: 'var(--text-2)' }}>

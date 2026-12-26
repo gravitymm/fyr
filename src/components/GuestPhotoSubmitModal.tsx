@@ -16,7 +16,6 @@ import {
   UploadThumb,
   WavyProgress,
 } from './owner/UploadParts';
-import type { UploadItemStatus } from './UploadProgressWidget';
 import type { EventItem } from '../../shared/types';
 
 interface GuestPhotoSubmitModalProps {
@@ -61,7 +60,6 @@ export function GuestPhotoSubmitModal({
   const [submitting, setSubmitting] = useState(false);
   const [doneCount, setDoneCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [states, setStates] = useState<Record<string, UploadItemStatus>>({});
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
 
   const previewRunId = useRef(0);
@@ -183,7 +181,6 @@ export function GuestPhotoSubmitModal({
     setStripGeo(true);
     setDoneCount(0);
     setError(null);
-    setStates({});
     onClose();
   }
 
@@ -194,21 +191,17 @@ export function GuestPhotoSubmitModal({
     setSubmitting(true);
     setError(null);
     setDoneCount(0);
-    setStates(Object.fromEntries(queue.map((q) => [q.id, 'queued'])));
 
     const batchId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     const snapshot = [...queue];
     let nextIdx = 0;
     let succeeded = 0;
     let firstError: string | null = null;
-    const sentIds = new Set<string>();
-    const mark = (id: string, status: UploadItemStatus) => setStates((prev) => ({ ...prev, [id]: status }));
     const concurrency = Math.min(2, snapshot.length);
 
     async function worker() {
       while (nextIdx < snapshot.length) {
         const entry = snapshot[nextIdx++];
-        mark(entry.id, 'uploading');
         try {
           const fd = new FormData();
           fd.append('file', entry.file);
@@ -221,11 +214,8 @@ export function GuestPhotoSubmitModal({
 
           await api.uploadWithMePhoto(fd);
           succeeded += 1;
-          sentIds.add(entry.id);
-          mark(entry.id, 'done');
           setDoneCount((c) => c + 1);
         } catch (err) {
-          mark(entry.id, 'error');
           if (!firstError) firstError = uploadErrorText(err instanceof Error ? err.message : 'Ошибка загрузки');
         }
       }
@@ -243,15 +233,8 @@ export function GuestPhotoSubmitModal({
       await onSubmitted(succeeded, isOwner);
     }
 
-    if (firstError) {
-      // Отправленные убираем, а неудачные оставляем: их можно послать ещё раз той же кнопкой
-      const left = snapshot.length - succeeded;
-      for (const q of snapshot) {
-        if (sentIds.has(q.id) && q.thumbUrl) URL.revokeObjectURL(q.thumbUrl);
-      }
-      setQueue((prev) => prev.filter((q) => !sentIds.has(q.id)));
-      setDoneCount(0);
-      setError(succeeded > 0 ? `Отправлено ${succeeded}, не получилось ${left}. ${firstError}` : firstError);
+    if (firstError && succeeded === 0) {
+      setError(firstError);
     } else {
       previewRunId.current += 1;
       for (const q of queueRef.current) {
@@ -264,7 +247,6 @@ export function GuestPhotoSubmitModal({
       setCaption('');
       setStripGeo(true);
       setDoneCount(0);
-      setStates({});
       onClose();
     }
   }
@@ -340,6 +322,16 @@ export function GuestPhotoSubmitModal({
         </>
       }
     >
+      <button
+        type="button"
+        disabled={submitting}
+        onClick={resetAndClose}
+        aria-label="Закрыть"
+        className="md:hidden absolute top-0 right-2 w-11 h-10 flex items-center justify-center cursor-pointer disabled:opacity-30"
+        style={{ color: 'var(--text-2)' }}
+      >
+        <Icon name="close" size={20} />
+      </button>
       <div className="md:grid md:grid-cols-[320px_minmax(0,1fr)] md:gap-6">
         <div
           className="group flex md:flex-col items-center md:items-stretch gap-6 md:justify-between rounded-[28px] p-6 md:min-h-[477px]"
@@ -376,7 +368,6 @@ export function GuestPhotoSubmitModal({
                 index={i}
                 name={item.file.name}
                 url={item.thumbUrl}
-                status={states[item.id]}
                 onRemove={submitting ? undefined : () => removeById(item.id)}
                 className="h-28 md:h-32 !rounded-[20px]"
                 style={{ flex: `${item.ratio} 1 ${Math.round(Math.min(1.45, Math.max(0.8, item.ratio)) * 88)}px`, maxWidth: 220 }}
@@ -399,7 +390,11 @@ export function GuestPhotoSubmitModal({
                 </Shape>
                 <span className="text-sm font-medium" style={{ color: 'var(--text-2)' }}>
                   {queue.length === 0 && <span className="hidden md:inline">Перетащи снимки или нажми. </span>}
-                  {isOwner ? 'Добавить фото' : `До ${MAX_GUEST_FILES} фото`}
+                  {isOwner ? (
+                    <span className={queue.length === 0 ? 'md:hidden' : ''}>Добавить фото</span>
+                  ) : (
+                    `До ${MAX_GUEST_FILES} фото`
+                  )}
                 </span>
               </button>
             )}
@@ -454,7 +449,7 @@ export function GuestPhotoSubmitModal({
 
             <UploadField
               label="Ивент"
-              icon={<Icon name="event" />}
+              icon={<Icon name="eventFill" />}
               trailing={
                 <span className="absolute right-4 top-4 pointer-events-none flex" style={{ color: 'var(--text-2)' }}>
                   <Icon name="dropDown" />
