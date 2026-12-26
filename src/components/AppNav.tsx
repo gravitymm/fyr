@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon, type IconName } from './m3/Icon';
 import { reducedMotion } from './m3/motion';
+import { AccessMenu } from './owner/AccessMenu';
 import type { GalleryCounts } from '../../shared/types';
 
 export type MainTab = 'gallery' | 'about';
@@ -43,6 +44,7 @@ function activeNav(tab: MainTab, sub: AboutSubTab, section: GallerySection, mobi
   if (section === 'albums') return 'albums';
   if (section === 'map') return mobile ? 'photos' : 'map';
   if (section === 'all' || section === 'favorites' || section === 'private') return 'photos';
+  if (section === 'shares' || section === 'trash') return 'fyr';
   return null;
 }
 
@@ -178,13 +180,14 @@ export function AppNav(props: AppNavProps) {
   const isHome = tab === 'gallery' && section === 'home';
   // У поиска и карты своя шапка: общую показываем только на телефоне ради меню
   const ownHeader = tab === 'gallery' && (section === 'search' || section === 'map');
-  const back = tab === 'about' && aboutSubTab === 'fursuit' ? '/about' : null;
+  const back = tab === 'about' && aboutSubTab === 'fursuit' ? '/about' : tab === 'gallery' && (section === 'shares' || section === 'trash') ? '/' : null;
   // Скрытый вход владельца: три нажатия подряд по «Главная» или по строке меню.
   const secretClicks = useRef(0);
   const secretTimer = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!menuOpen) return;
+    // У меню владельца своё окно с затемнением
+    if (!menuOpen || isOwner) return;
     function outside(e: PointerEvent) {
       const target = e.target as Element;
       if (menuRef.current?.contains(target) || target.closest?.('[data-menu-toggle]')) return;
@@ -199,7 +202,7 @@ export function AppNav(props: AppNavProps) {
       document.removeEventListener('pointerdown', outside);
       window.removeEventListener('keydown', key);
     };
-  }, [menuOpen]);
+  }, [menuOpen, isOwner]);
 
   function go(e: React.MouseEvent, path: string) {
     if (!plainClick(e)) return;
@@ -414,28 +417,31 @@ export function AppNav(props: AppNavProps) {
         </div>
       )}
 
-      {menuOpen && (
+      {menuOpen && isOwner && (
+        <AccessMenu
+          counts={counts}
+          hidePrivate={hidePrivate}
+          theme={props.theme}
+          showExifOverlay={props.showExifOverlay}
+          onClose={() => setMenuOpen(false)}
+          onNavigate={onNavigate}
+          onToggleHidePrivate={props.onToggleHidePrivate}
+          onToggleTheme={props.onToggleTheme}
+          onToggleExifOverlay={props.onToggleExifOverlay}
+          onOpenUpload={props.onOpenUpload}
+          onOpenShortcuts={props.onOpenShortcuts}
+          onLogout={props.onLogout}
+        />
+      )}
+
+      {menuOpen && !isOwner && (
         <div
           ref={menuRef}
           className="fyr-pop fixed z-50 left-3 md:left-24 top-[72px] md:top-4 w-72 max-h-[calc(100dvh-96px)] overflow-y-auto rounded-2xl p-2 shadow-2xl"
           style={{ background: 'var(--surface-2)', transformOrigin: 'top left' }}
         >
-          {isOwner && menuRow('add', 'Загрузить фото', props.onOpenUpload)}
           {menuRow('heart', 'Избранное', () => onNavigate('/favorites'), counts.favorites || null)}
           {menuRow('pin', 'Карта', () => onNavigate('/map'), counts.map || null)}
-          {isOwner && (
-            <>
-              {!hidePrivate && menuRow('lock', 'Скрытое', () => onNavigate('/private'), counts.private || null)}
-              {menuRow('link', 'Ссылки', () => onNavigate('/shares'), counts.shares || null)}
-              {menuRow('trash', 'Корзина', () => onNavigate('/trash'), counts.trash || null)}
-              {menuRow(
-                hidePrivate ? 'eyeOff' : 'eye',
-                'Скрытые фото',
-                props.onToggleHidePrivate,
-                hidePrivate ? 'спрятаны' : 'видны'
-              )}
-            </>
-          )}
           <div className="my-1 h-px" style={{ background: 'var(--md-outline-variant)' }} />
           {menuRow(
             props.theme === 'dark' ? 'light' : 'dark',
@@ -444,7 +450,6 @@ export function AppNav(props: AppNavProps) {
           )}
           {menuRow('camera', 'Параметры на снимках', props.onToggleExifOverlay, props.showExifOverlay ? 'вкл' : 'выкл')}
           {menuRow('keyboard', 'Горячие клавиши', props.onOpenShortcuts)}
-          {isOwner && menuRow('logout', 'Выйти', props.onLogout)}
         </div>
       )}
 

@@ -25,6 +25,8 @@ type AlbumSort = 'new' | 'name' | 'size';
 let photosCache: { key: string; photos: Photo[] } | null = null;
 let lastOpenedId: string | null = null;
 let lastSort: AlbumSort = 'new';
+// Растёт после правки состава: число снимков могло не измениться, а сами снимки другие
+let photosRevision = 0;
 
 type Tile = { kind: TileKind; entry: AlbumEntry; span: number } | { kind: 'create'; span: number };
 
@@ -75,8 +77,9 @@ export function AlbumsView({
 
   // Снимки нужны для дат и веера; состав альбомов входит в ключ, чтобы не показать устаревшее
   const total = albums.reduce((sum, a) => sum + a.photoCount, 0);
+  const [revision, setRevision] = useState(photosRevision);
   const access = `${isOwner ? 1 : 0}|${hidePrivate ? 1 : 0}|`;
-  const photosKey = `${access}${albums.map((a) => `${a.id}:${a.photoCount}`).join(',')}`;
+  const photosKey = `${access}${revision}|${albums.map((a) => `${a.id}:${a.photoCount}`).join(',')}`;
   const [loaded, setLoaded] = useState(photosCache);
   // Пока подгружается новый состав, показываем прежний, но только с теми же правами доступа
   const photos = loaded?.key.startsWith(access) ? loaded.photos : null;
@@ -126,6 +129,22 @@ export function AlbumsView({
   }`;
   const pending = (loading && albums.length === 0) || (total > 0 && !photos);
   const createPhoto = entries.flatMap((e) => (e.album.isPrivate ? [] : spread(e.photos, 1, e.album.coverPhotoId)))[0]?.thumbUrl ?? null;
+
+  // Меню владельца может открыть создание альбома с любой страницы альбомов
+  useEffect(() => {
+    if (!isOwner) return;
+    const create = () => setForm({ album: null });
+    window.addEventListener('fyr:new-album', create);
+    return () => window.removeEventListener('fyr:new-album', create);
+  }, [isOwner]);
+
+  async function submitForm(album: Album | null, values: AlbumFormValues) {
+    try {
+      await (album ? onUpdateAlbum(album.id, values) : onCreateAlbum(values));
+    } finally {
+      setRevision(++photosRevision);
+    }
+  }
 
   function open(album: Album) {
     lastOpenedId = album.id;
@@ -222,7 +241,9 @@ export function AlbumsView({
         <AlbumFormDialog
           album={form.album}
           onClose={() => setForm(null)}
-          onSubmit={(values) => (form.album ? onUpdateAlbum(form.album.id, values) : onCreateAlbum(values))}
+          hidePrivate={hidePrivate}
+          initialPhotos={photos}
+          onSubmit={(values) => submitForm(form.album, values)}
         />
       )}
     </div>

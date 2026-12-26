@@ -1,0 +1,110 @@
+/* Вход, ссылки доступа и меню владельца */
+.fyra-field {
+  border: 1px solid var(--md-outline-variant);
+  border-radius: 16px;
+  transition: border-color 200ms var(--ease-emphasized), box-shadow 200ms var(--ease-emphasized),
+    border-radius 420ms var(--ease-emphasized);
+}
+.fyra-field:focus-within {
+  border-color: var(--md-primary);
+  border-radius: 20px;
+  box-shadow: inset 0 0 0 1px var(--md-primary);
+}
+.fyra-field input {
+  color-scheme: light;
+}
+.dark .fyra-field input {
+  color-scheme: dark;
+}
+
+.fyra-btn {
+  border-radius: 28px;
+}
+.fyra-btn:active:not(:disabled) {
+  border-radius: 14px;
+}
+
+.fyra-knob {
+  transition: transform 420ms var(--spring), background-color 200ms;
+}
+.fyra-knob .m3-icon {
+  transition: scale 420ms var(--spring), opacity 200ms;
+}
+
+/* Строки одного списка: общий контур, угол растёт при наведении */
+.fyra-row {
+  border-radius: 8px;
+  transition: border-radius 420ms var(--ease-emphasized), background-color 260ms;
+}
+.fyra-row:first-child {
+  border-top-left-radius: 28px;
+  border-top-right-radius: 28px;
+}
+.fyra-row:last-child {
+  border-bottom-left-radius: 28px;
+  border-bottom-right-radius: 28px;
+}
+.fyra-thumb {
+  border-radius: 20px;
+  transition: border-radius 420ms var(--ease-emphasized), scale 480ms var(--spring);
+}
+@media (hover: hover) {
+  .fyra-row:hover {
+    border-radius: 28px;
+  }
+  .fyra-row:hover .fyra-thumb {
+    border-radius: 50%;
+    scale: 1.04;
+  }
+}
+
+/* Веер: крайние кадры выезжают из-под среднего */
+.fyra-fan > * {
+  transition: transform 720ms var(--spring);
+}
+@keyframes fyraFan {
+  from {
+    transform: scale(0.7);
+    opacity: 0;
+  }
+}
+.fyra-fan > [data-side] {
+  animation: fyraFan 760ms var(--spring-soft) 140ms backwards;
+}
+.fyra-fan > [data-side='left'] {
+  transform: translateX(var(--fan-l, -52%)) rotate(-8deg);
+}
+.fyra-fan > [data-side='right'] {
+  transform: translateX(var(--fan-r, 52%)) rotate(8deg);
+}
+@media (hover: hover) {
+  .group:hover .fyra-fan > [data-side='left'] {
+    transform: translateX(calc(var(--fan-l, -52%) - 5%)) rotate(-13deg);
+  }
+  .group:hover .fyra-fan > [data-side='right'] {
+    transform: translateX(calc(var(--fan-r, 52%) + 5%)) rotate(13deg);
+  }
+}
+
+@keyframes fyraScrim {
+  from {
+    opacity: 0;
+  }
+}
+.fyra-scrim {
+  animation: fyraScrim 240ms ease-out;
+}
+@keyframes fyraSpin {
+  to {
+    rotate: 360deg;
+  }
+}
+.fyra-spin {
+  animation: fyraSpin 900ms linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fyra-fan > [data-side] {
+    animation: none !important;
+  }
+}

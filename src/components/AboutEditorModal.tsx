@@ -1,21 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
+import type { AboutProfile, FursuiterInfo, GearItem, TalksInSuitRule } from '../../shared/types';
+import { SegmentedSwitch, filled, pill, tonal } from './albums/shared';
+import { useConfirm } from './ConfirmDialog';
+import { Icon } from './m3/Icon';
+import { Shape } from './m3/shapes';
+import { extraContacts, forgetTileAvatar, syncTiles, urlFollows, type ExtraContact } from './owner/ManageProfileLinks';
 import {
-  ArrowLeftRight,
-  Ban,
-  Camera,
-  Check,
-  PawPrint,
-  Plus,
-  Trash2,
-  User,
-  X,
-} from './about/glyphs';
-import type {
-  AboutProfile,
-  FursuiterInfo,
-  GearItem,
-  TalksInSuitRule,
-} from '../../shared/types';
+  ManageError,
+  ManageField,
+  ManageIcon,
+  ManageScreen,
+  heroStyle,
+  panelStyle,
+  step,
+  subStyle,
+} from './owner/ManageScreen';
 
 export type AboutEditorTab = 'profile' | 'fursuit' | 'rules' | 'gear';
 
@@ -33,16 +32,32 @@ interface AboutEditorModalProps {
 
 const SUIT_TYPE_PRESETS = ['Фуллсьют', 'Паршал', 'Мини-паршал', 'Халфсьют'];
 const GEAR_CATEGORY_PRESETS = ['Камера', 'Объектив', 'Вспышка', 'Свет', 'Другое'];
-
-const EDITOR_TABS: Array<{ id: AboutEditorTab; label: string; icon: typeof User }> = [
-  { id: 'profile', label: 'Профиль', icon: User },
-  { id: 'fursuit', label: 'Персонаж', icon: PawPrint },
-  { id: 'rules', label: 'Можно / Нельзя', icon: Check },
-  { id: 'gear', label: 'Техника', icon: Camera },
+const TALKS: Array<{ id: TalksInSuitRule; label: string }> = [
+  { id: 'yes', label: 'Говорю' },
+  { id: 'quiet', label: 'Редко' },
+  { id: 'no', label: 'Только жесты' },
+  { id: 'hidden', label: 'Не показывать' },
 ];
+const IMAGE_TYPES = 'image/jpeg,image/png,image/webp,image/avif';
 
-export function AboutEditorModal({
-  open,
+const card = 'manage-step rounded-[28px] p-4 md:p-6';
+const heading = 'font-brand text-[17px]';
+const roundBtn =
+  'manage-round w-11 h-11 rounded-[22px] shrink-0 inline-flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)] disabled:opacity-40';
+const small = `${pill} !h-11 !px-4 !text-sm`;
+const faceTone = { background: 'color-mix(in srgb, var(--md-primary) 22%, transparent)' };
+
+function cleanCopy(profile: AboutProfile): AboutProfile {
+  const copy = JSON.parse(JSON.stringify(profile)) as AboutProfile;
+  copy.gear = copy.gear.filter((g) => g.name.trim() !== '' || g.detail.trim() !== '');
+  return copy;
+}
+
+export function AboutEditorModal(props: AboutEditorModalProps) {
+  return props.open ? <Editor {...props} /> : null;
+}
+
+function Editor({
   initialTab,
   profile,
   onClose,
@@ -52,98 +67,91 @@ export function AboutEditorModal({
   onUploadRefSheet,
   onDeleteRefSheet,
 }: AboutEditorModalProps) {
+  const confirm = useConfirm();
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const refInputRef = useRef<HTMLInputElement>(null);
-  const [tab, setTab] = useState<AboutEditorTab>(initialTab);
-  const [draft, setDraft] = useState<AboutProfile>(profile);
+  const gearRef = useRef<HTMLElement>(null);
+  const [tab, setTab] = useState<Exclude<AboutEditorTab, 'gear'>>(initialTab === 'gear' ? 'profile' : initialTab);
+  // Черновик живёт, пока открыт редактор: загрузка аватарки обновляет профиль, но не стирает правки
+  const [start] = useState(() => cleanCopy(profile));
+  const [draft, setDraft] = useState<AboutProfile>(start);
+  const [contacts, setContacts] = useState<ExtraContact[]>(() => extraContacts(start));
+  const [startContacts] = useState(contacts);
   const [newAllowed, setNewAllowed] = useState('');
   const [newForbidden, setNewForbidden] = useState('');
+  const [openGear, setOpenGear] = useState<ReadonlySet<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [refBusy, setRefBusy] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!open) return;
-    setTab(initialTab);
-    const cleanProfile = JSON.parse(JSON.stringify(profile)) as AboutProfile;
-    cleanProfile.gear = cleanProfile.gear.filter((g) => g.name.trim() !== '' || g.detail.trim() !== '');
-    setDraft(cleanProfile);
-    setNewAllowed('');
-    setNewForbidden('');
-  }, [open, initialTab, profile]);
+    if (initialTab === 'gear') gearRef.current?.scrollIntoView({ block: 'start' });
+  }, [initialTab]);
 
-  useEffect(() => {
-    if (!open) return;
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !saving) onClose();
+  const dirty =
+    JSON.stringify({ ...draft, bentoTiles: null }) !== JSON.stringify({ ...start, bentoTiles: null }) ||
+    JSON.stringify(contacts) !== JSON.stringify(startContacts) ||
+    Boolean(newAllowed.trim() || newForbidden.trim());
+
+  async function close() {
+    if (saving) return;
+    if (dirty) {
+      const ok = await confirm({
+        title: 'Выйти без сохранения?',
+        description: 'Правки в профиле не сохранятся.',
+        confirmLabel: 'Выйти',
+        cancelLabel: 'Остаться',
+      });
+      if (!ok) return;
     }
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, saving, onClose]);
+    onClose();
+  }
 
-  if (!open) return null;
+  async function runImage(setBusy: (busy: boolean) => void, action: () => Promise<void>) {
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не получилось обновить картинку');
+    } finally {
+      setBusy(false);
+    }
+  }
 
-  async function handleAvatarSelect(e: React.ChangeEvent<HTMLInputElement>) {
+  function pickedFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
-    setAvatarBusy(true);
-    try {
-      await onUploadAvatar(file);
-    } finally {
-      setAvatarBusy(false);
-    }
+    return file;
+  }
+
+  async function changeAvatar(action: () => Promise<void>) {
+    await runImage(setAvatarBusy, async () => {
+      await action();
+      const fresh = forgetTileAvatar(profile);
+      if (!fresh) return;
+      await onSaveProfile(fresh);
+      setDraft((prev) => ({ ...prev, bentoTiles: fresh.bentoTiles }));
+    });
   }
 
   async function handleRemoveAvatar() {
-    setAvatarBusy(true);
-    try {
-      await onDeleteAvatar();
-    } finally {
-      setAvatarBusy(false);
-    }
-  }
-
-  async function handleRefSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setRefBusy(true);
-    try {
-      await onUploadRefSheet(file);
-    } finally {
-      setRefBusy(false);
-    }
+    const ok = await confirm({ title: 'Удалить аватарку?', description: 'Вместо неё будет первая буква ника.', confirmLabel: 'Удалить' });
+    if (ok) await changeAvatar(onDeleteAvatar);
   }
 
   async function handleRemoveRef() {
-    setRefBusy(true);
-    try {
-      await onDeleteRefSheet();
-    } finally {
-      setRefBusy(false);
-    }
+    const ok = await confirm({ title: 'Удалить референс?', description: 'Картинку придётся загрузить заново.', confirmLabel: 'Удалить' });
+    if (ok) await runImage(setRefBusy, onDeleteRefSheet);
   }
 
-  async function handleSave(e: React.FormEvent) {
-    e.preventDefault();
+  async function handleSave() {
+    if (saving) return;
     setSaving(true);
+    setError('');
     try {
-      const pendingAllowed = newAllowed.trim();
-      const pendingForbidden = newForbidden.trim();
-      const allowedRules = [
-        ...draft.fursuiter.allowedRules,
-        ...(pendingAllowed ? [pendingAllowed] : []),
-      ]
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const forbiddenRules = [
-        ...draft.fursuiter.forbiddenRules,
-        ...(pendingForbidden ? [pendingForbidden] : []),
-      ]
-        .map((s) => s.trim())
-        .filter(Boolean);
-
+      const rules = (list: string[], pending: string) => [...list, pending].map((s) => s.trim()).filter(Boolean);
       const cleaned: AboutProfile = {
         ...draft,
         gear: draft.gear
@@ -156,13 +164,19 @@ export function AboutEditorModal({
           .filter((g) => g.name !== '' || g.detail !== ''),
         fursuiter: {
           ...draft.fursuiter,
-          allowedRules,
-          forbiddenRules,
+          allowedRules: rules(draft.fursuiter.allowedRules, newAllowed),
+          forbiddenRules: rules(draft.fursuiter.forbiddenRules, newForbidden),
         },
       };
+      cleaned.bentoTiles = syncTiles(
+        { ...start, bentoTiles: draft.bentoTiles },
+        cleaned,
+        new Map(contacts.map((c) => [c.key, c.value]))
+      );
       await onSaveProfile(cleaned);
       onClose();
-    } finally {
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не получилось сохранить профиль');
       setSaving(false);
     }
   }
@@ -251,669 +265,501 @@ export function AboutEditorModal({
     setDraft((prev) => ({ ...prev, gear: prev.gear.filter((_, i) => i !== idx) }));
   }
 
-  return (
-    <div
-      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-3 sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Редактирование Обо мне"
-      onClick={onClose}
+  const name = draft.displayName.trim() || profile.displayName;
+  const avatar = profile.avatarUrl;
+  const fur = draft.fursuiter;
+  const refSheet = profile.fursuiter.refSheetUrl;
+  const gearNames = draft.gear.filter((g) => g.name.trim());
+  const camera = gearNames.find((g) => /камер|camera/i.test(g.category)) ?? gearNames[0];
+  const otherGear = gearNames.filter((g) => g !== camera).map((g) => g.name.trim());
+  const chips = [draft.telegramHandle, draft.discordTag, ...contacts.map((c) => c.value || c.label)].map((s) => s.trim()).filter(Boolean);
+
+  const face = (className: string) => (
+    <Shape shape="cookie9" hover="sunny" className={className} style={faceTone}>
+      {avatar ? (
+        <img src={avatar} alt="" />
+      ) : (
+        <span className="w-full h-full flex items-center justify-center font-brand text-[46px]">{name.charAt(0).toUpperCase() || 'Ф'}</span>
+      )}
+    </Shape>
+  );
+
+  const chipRow = (items: string[]) =>
+    items.length > 0 && (
+      <div className="relative flex flex-wrap gap-2 mt-4">
+        {items.map((item, i) => (
+          <span
+            key={`${item}-${i}`}
+            className="h-9 px-3.5 rounded-full inline-flex items-center text-sm font-medium max-w-full"
+            style={{ background: 'var(--md-surface)', color: 'var(--md-on-surface)' }}
+          >
+            <span className="truncate">{item}</span>
+          </span>
+        ))}
+      </div>
+    );
+
+  const nameClass = 'relative font-brand text-[29px] md:text-[36px] break-words';
+  const textClass = 'relative text-base font-medium md:text-[22px] md:leading-7 md:font-normal mt-1 break-words';
+  const suitLine = [fur.species, fur.suitType].map((s) => s.trim()).filter(Boolean).join(', ');
+
+  const preview = (
+    <section
+      aria-label="Так увидят гости"
+      className="manage-step group relative overflow-hidden rounded-[28px] p-5 md:p-7 xl:min-h-[440px] flex flex-col justify-end"
+      style={{ ...heroStyle, ...step(1) }}
     >
+      {tab === 'profile' ? (
+        <>
+          <div className="absolute right-3 top-1 md:right-2 md:top-0">{face('w-[114px] h-[114px] md:w-[190px] md:h-[190px] xl:w-[256px] xl:h-[256px]')}</div>
+          <div className={`${nameClass} mt-[72px] md:mt-[170px] xl:mt-[236px]`}>{name}</div>
+          {draft.bio.trim() && <p className={`${textClass} whitespace-pre-line line-clamp-6`}>{draft.bio.trim()}</p>}
+          {chipRow(chips)}
+        </>
+      ) : (
+        <>
+          <Shape
+            shape="cookie4"
+            hover="cookie7"
+            className="!absolute right-3 top-3 w-[104px] h-[104px] md:w-[180px] md:h-[180px] xl:w-[230px] xl:h-[230px]"
+            style={faceTone}
+          >
+            {refSheet ? (
+              <img src={refSheet} alt="" />
+            ) : (
+              <span className="w-full h-full flex items-center justify-center">
+                <ManageIcon name="pets" size={56} />
+              </span>
+            )}
+          </Shape>
+          <div className={`${nameClass} mt-[92px] md:mt-[170px] xl:mt-[220px]`}>{fur.characterName.trim() || name}</div>
+          {suitLine && <p className={textClass}>{suitLine}</p>}
+          {chipRow(
+            [
+              fur.talksInSuit === 'hidden' ? '' : (TALKS.find((t) => t.id === fur.talksInSuit)?.label ?? ''),
+              `Можно: ${fur.allowedRules.length}`,
+              `Нельзя: ${fur.forbiddenRules.length}`,
+            ].filter(Boolean)
+          )}
+        </>
+      )}
+    </section>
+  );
+
+  const optionStyle = (active: boolean) =>
+    active
+      ? { background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)', borderColor: 'transparent' }
+      : { borderColor: 'var(--md-outline-variant)', color: 'var(--text-2)' };
+
+  const contactsCard = (
+    <section className={card} style={{ ...panelStyle, ...step(3) }}>
+      <h2 className={heading}>Контакты</h2>
+      <div className="grid grid-cols-2 gap-x-3 md:gap-x-4 gap-y-4 mt-4">
+        <ManageField
+          label="Telegram"
+          value={draft.telegramHandle}
+          onChange={(v) => setDraft((prev) => ({ ...prev, telegramHandle: v }))}
+          hint={draft.telegramHandle.trim() ? undefined : 'Пустым не сохранится, останется прежний'}
+        />
+        <ManageField label="Discord" value={draft.discordTag} onChange={(v) => setDraft((prev) => ({ ...prev, discordTag: v }))} />
+        {contacts.map((contact, i) => {
+          const was = startContacts[i];
+          const stays = contact.value !== was.value && was.url && was.url !== '#' && !urlFollows(was.url, was.value);
+          return (
+            <ManageField
+              key={contact.key}
+              label={contact.label}
+              value={contact.value}
+              onChange={(v) => setContacts((prev) => prev.map((c) => (c.key === contact.key ? { ...c, value: v } : c)))}
+              hint={stays ? `Поменяется только подпись, адрес прежний: ${was.url}` : undefined}
+            />
+          );
+        })}
+      </div>
+    </section>
+  );
+
+  const ruleList = (side: 'allowed' | 'forbidden') => {
+    const allowed = side === 'allowed';
+    const items = allowed ? fur.allowedRules : fur.forbiddenRules;
+    const value = allowed ? newAllowed : newForbidden;
+    const tone = allowed ? tonal : { background: 'var(--danger-soft)', color: 'var(--danger)' };
+    return (
+      <section className={card} style={{ ...panelStyle, ...step(allowed ? 0 : 1) }}>
+        <div className="group flex items-center gap-3">
+          <Shape shape={allowed ? 'cookie9' : 'verySunny'} hover={allowed ? 'sunny' : 'cookie12'} className="w-12 h-12 shrink-0" style={tone}>
+            <span className="w-full h-full flex items-center justify-center">
+              {allowed ? <Icon name="check" /> : <ManageIcon name="block" />}
+            </span>
+          </Shape>
+          <h2 className={heading}>{allowed ? 'Можно' : 'Нельзя'}</h2>
+        </div>
+        <div className="space-y-3 mt-4">
+          <ManageField
+            label={allowed ? 'Новый пункт' : 'Новый запрет'}
+            value={value}
+            onChange={allowed ? setNewAllowed : setNewForbidden}
+            onEnter={() => addRule(side, value)}
+            placeholder={allowed ? 'Например: обнимашки' : 'Например: тянуть за хвост'}
+          >
+            <button
+              type="button"
+              onClick={() => addRule(side, value)}
+              disabled={!value.trim()}
+              aria-label={allowed ? 'Добавить в Можно' : 'Добавить в Нельзя'}
+              className="manage-round w-11 h-11 rounded-[22px] inline-flex items-center justify-center cursor-pointer disabled:opacity-40"
+              style={allowed ? filled : tone}
+            >
+              <Icon name="add" />
+            </button>
+          </ManageField>
+          {items.map((item, idx) => (
+            <ManageField key={idx} label={`Пункт ${idx + 1}`} value={item} onChange={(v) => updateRule(side, idx, v)}>
+              <button
+                type="button"
+                onClick={() => moveRule(side, idx)}
+                title={allowed ? 'Перенести в «Нельзя»' : 'Перенести в «Можно»'}
+                aria-label={allowed ? 'Перенести в Нельзя' : 'Перенести в Можно'}
+                className={roundBtn}
+              >
+                <ManageIcon name="swap" size={22} />
+              </button>
+              <button type="button" onClick={() => removeRule(side, idx)} aria-label="Удалить пункт" className={roundBtn}>
+                <Icon name="trash" size={22} />
+              </button>
+            </ManageField>
+          ))}
+        </div>
+      </section>
+    );
+  };
+
+  return (
+    <ManageScreen title="Редактор профиля" keepBottomNav onClose={() => void close()} onLeave={onClose} onSubmit={() => void handleSave()}>
       <input
         ref={avatarInputRef}
         type="file"
-        accept="image/jpeg,image/png,image/webp,image/avif"
+        accept={IMAGE_TYPES}
         className="hidden"
-        onChange={(e) => void handleAvatarSelect(e)}
+        onChange={(e) => {
+          const file = pickedFile(e);
+          if (file) void changeAvatar(() => onUploadAvatar(file));
+        }}
       />
       <input
         ref={refInputRef}
         type="file"
-        accept="image/jpeg,image/png,image/webp,image/avif"
+        accept={IMAGE_TYPES}
         className="hidden"
-        onChange={(e) => void handleRefSelect(e)}
+        onChange={(e) => {
+          const file = pickedFile(e);
+          if (file) void runImage(setRefBusy, () => onUploadRefSheet(file));
+        }}
       />
 
-      <form
-        onSubmit={handleSave}
-        onClick={(e) => e.stopPropagation()}
-        className="animate-fade-in w-full max-w-2xl max-h-[90vh] flex flex-col rounded-[28px] shadow-2xl overflow-hidden"
-        style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
-      >
-        {/* Sticky Header + Tabs */}
-        <div className="px-5 pt-4 pb-3 border-b space-y-3 shrink-0" style={{ borderColor: 'var(--border)' }}>
-          <div className="flex items-center justify-between">
-            <h2 className="font-brand text-[23px]" style={{ color: 'var(--text)' }}>
-              Редактирование «Обо мне»
-            </h2>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Закрыть"
-              className="p-1 rounded-lg opacity-70 hover:opacity-100 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+      <div className="shrink-0 px-4 md:px-6 pb-4 md:pb-5">
+        <SegmentedSwitch
+          value={tab}
+          label="Разделы редактора"
+          onChange={setTab}
+          items={[
+            { id: 'profile', label: 'Профиль' },
+            { id: 'fursuit', label: 'Персонаж' },
+            { id: 'rules', label: 'Можно и нельзя', short: 'Правила' },
+          ]}
+        />
+      </div>
 
-          <div
-            className="flex items-center gap-1 p-1 rounded-full overflow-x-auto"
-            style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-            role="tablist"
-          >
-            {EDITOR_TABS.map((item) => {
-              const Icon = item.icon;
-              const active = tab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setTab(item.id)}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 h-10 rounded-full text-sm font-medium whitespace-nowrap transition-colors cursor-pointer"
-                  style={
-                    active
-                      ? {
-                          backgroundColor: 'var(--accent)',
-                          color: 'var(--accent-fg)',
-                          fontWeight: 600,
-                        }
-                      : { color: 'var(--text-secondary)' }
-                  }
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 md:px-6 md:pb-6">
+        <div key={tab} className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)] lg:gap-6 lg:items-start">
+          <div className="lg:hidden">{preview}</div>
 
-        {/* Scrollable Tab Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          {tab === 'profile' && (
-            <>
-              {/* Avatar */}
-              <div
-                className="flex items-center justify-between gap-3 p-3.5 rounded-xl border"
-                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-              >
-                <div className="flex items-center gap-3">
-                  <div
-                    className="w-12 h-12 rounded-xl border overflow-hidden flex items-center justify-center font-semibold shrink-0"
-                    style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }}
-                  >
-                    {profile.avatarUrl ? (
-                      <img src={profile.avatarUrl} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                      profile.displayName.trim().charAt(0).toUpperCase() || 'Ф'
-                    )}
-                  </div>
-                  <span className="text-xs font-medium" style={{ color: 'var(--text)' }}>
-                    Аватарка
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={avatarBusy}
-                    onClick={() => avatarInputRef.current?.click()}
-                    className="px-3 py-1.5 rounded-lg border text-xs cursor-pointer"
-                    style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)', color: 'var(--text)' }}
-                  >
-                    {avatarBusy ? 'Загрузка...' : 'Загрузить'}
-                  </button>
-                  {profile.avatarUrl && (
-                    <button
-                      type="button"
-                      disabled={avatarBusy}
-                      onClick={() => void handleRemoveAvatar()}
-                      className="p-1.5 rounded-lg text-xs cursor-pointer"
-                      style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
-                      aria-label="Удалить аватарку"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="block space-y-1">
-                  <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Название сайта</span>
-                  <input
-                    type="text"
-                    value={draft.siteName}
-                    onChange={(e) => setDraft({ ...draft, siteName: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border text-sm focus:outline-none"
-                    style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Ник</span>
-                  <input
-                    type="text"
-                    value={draft.displayName}
-                    onChange={(e) => setDraft({ ...draft, displayName: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border text-sm focus:outline-none"
-                    style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Telegram</span>
-                  <input
-                    type="text"
-                    value={draft.telegramHandle}
-                    onChange={(e) => setDraft({ ...draft, telegramHandle: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border text-sm font-mono focus:outline-none"
-                    style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Discord</span>
-                  <input
-                    type="text"
-                    value={draft.discordTag}
-                    onChange={(e) => setDraft({ ...draft, discordTag: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border text-sm font-mono focus:outline-none"
-                    style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
-                  />
-                </label>
-              </div>
-
-              <label className="block space-y-1">
-                <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Подзаголовок</span>
-                <input
-                  type="text"
-                  value={draft.tagline}
-                  onChange={(e) => setDraft({ ...draft, tagline: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border text-sm focus:outline-none"
-                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Коротко обо мне</span>
-                <textarea
-                  rows={3}
-                  value={draft.bio}
-                  onChange={(e) => setDraft({ ...draft, bio: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border text-sm resize-none focus:outline-none"
-                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
-                />
-              </label>
-            </>
-          )}
-
-          {tab === 'fursuit' && (
-            <>
-              {/* Refsheet uploader */}
-              <div
-                className="flex items-center justify-between gap-3 p-3.5 rounded-xl border"
-                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div
-                    className="w-16 h-12 rounded-xl border overflow-hidden flex items-center justify-center shrink-0"
-                    style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--accent)' }}
-                  >
-                    {profile.fursuiter.refSheetUrl ? (
-                      <img src={profile.fursuiter.refSheetUrl} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                      <PawPrint className="w-5 h-5" />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-xs font-medium" style={{ color: 'var(--text)' }}>
-                      Референс-лист
-                    </div>
-                    <div className="text-xs" style={{ color: 'var(--muted)' }}>
-                      {profile.fursuiter.refSheetUrl ? 'Загружен' : 'Не добавлен'}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    disabled={refBusy}
-                    onClick={() => refInputRef.current?.click()}
-                    className="px-3 py-1.5 rounded-lg border text-xs cursor-pointer"
-                    style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)', color: 'var(--text)' }}
-                  >
-                    {refBusy ? 'Загрузка...' : 'Загрузить'}
-                  </button>
-                  {profile.fursuiter.refSheetUrl && (
-                    <button
-                      type="button"
-                      disabled={refBusy}
-                      onClick={() => void handleRemoveRef()}
-                      className="p-1.5 rounded-lg text-xs cursor-pointer"
-                      style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
-                      aria-label="Удалить референс"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="block space-y-1">
-                  <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Имя персонажа</span>
-                  <input
-                    type="text"
-                    value={draft.fursuiter.characterName}
-                    onChange={(e) => updateFursuiter({ characterName: e.target.value })}
-                    placeholder="Фыр Фыр"
-                    className="w-full px-3 py-2 rounded-xl border text-xs focus:outline-none"
-                    style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Вид</span>
-                  <input
-                    type="text"
-                    value={draft.fursuiter.species}
-                    onChange={(e) => updateFursuiter({ species: e.target.value })}
-                    placeholder="Лис / Волк / Гибрид"
-                    className="w-full px-3 py-2 rounded-xl border text-xs focus:outline-none"
-                    style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
-                  />
-                </label>
-              </div>
-
-              {/* Suit type + quick chips */}
-              <div className="space-y-1.5">
-                <label className="block space-y-1">
-                  <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Тип сьюта</span>
-                  <input
-                    type="text"
-                    value={draft.fursuiter.suitType}
-                    onChange={(e) => updateFursuiter({ suitType: e.target.value })}
-                    placeholder="Фуллсьют / Паршал"
-                    className="w-full px-3 py-2 rounded-xl border text-xs focus:outline-none"
-                    style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
-                  />
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {SUIT_TYPE_PRESETS.map((preset) => {
-                    const active = draft.fursuiter.suitType === preset;
-                    return (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => updateFursuiter({ suitType: preset })}
-                        className="px-2.5 py-1 rounded-full border text-xs cursor-pointer transition-colors"
-                        style={
-                          active
-                            ? {
-                                backgroundColor: 'var(--accent-soft)',
-                                borderColor: 'var(--accent-border)',
-                                color: 'var(--accent)',
-                              }
-                            : {
-                                backgroundColor: 'var(--surface-2)',
-                                borderColor: 'var(--border)',
-                                color: 'var(--text-secondary)',
-                              }
-                        }
-                      >
-                        {preset}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Talks in suit */}
-              <div className="space-y-1.5">
-                <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Голос в сьюте</span>
-                <div className="grid grid-cols-3 gap-2">
-                  {(
-                    [
-                      { id: 'yes', label: 'Говорю' },
-                      { id: 'quiet', label: 'Редко' },
-                      { id: 'no', label: 'Только жесты' },
-                    ] as Array<{ id: TalksInSuitRule; label: string }>
-                  ).map((opt) => {
-                    const active = draft.fursuiter.talksInSuit === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => updateFursuiter({ talksInSuit: opt.id })}
-                        className="py-2 rounded-xl border text-xs font-medium cursor-pointer transition-colors"
-                        style={
-                          active
-                            ? {
-                                backgroundColor: 'var(--accent-soft)',
-                                borderColor: 'var(--accent-border)',
-                                color: 'var(--accent)',
-                              }
-                            : {
-                                backgroundColor: 'var(--surface-2)',
-                                borderColor: 'var(--border)',
-                                color: 'var(--text-secondary)',
-                              }
-                        }
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Maker */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="block space-y-1">
-                  <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Мастер (мейкер)</span>
-                  <input
-                    type="text"
-                    value={draft.fursuiter.maker}
-                    onChange={(e) => updateFursuiter({ maker: e.target.value })}
-                    placeholder="Ник или студия"
-                    className="w-full px-3 py-2 rounded-xl border text-xs focus:outline-none"
-                    style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Ссылка на мастера</span>
-                  <input
-                    type="text"
-                    value={draft.fursuiter.makerUrl}
-                    onChange={(e) => updateFursuiter({ makerUrl: e.target.value })}
-                    placeholder="@maker или https://..."
-                    className="w-full px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none"
-                    style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
-                  />
-                </label>
-              </div>
-
-              {/* Extended Note */}
-              <label className="block space-y-1">
-                <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  Подробно о персонаже и сьюте
-                </span>
-                <textarea
-                  rows={5}
-                  value={draft.fursuiter.note}
-                  onChange={(e) => updateFursuiter({ note: e.target.value })}
-                  placeholder="Характер, история персонажа, особенности обзора, любимые позы..."
-                  className="w-full px-3 py-2 rounded-xl border text-xs resize-y leading-relaxed focus:outline-none"
-                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
-                />
-              </label>
-            </>
-          )}
-
-          {tab === 'rules' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
-              {/* Column 1: Можно */}
-              <div
-                className="rounded-xl border p-3.5 space-y-3"
-                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--accent-border)' }}
-              >
-                <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--accent)' }}>
-                  <Check className="w-4 h-4" />
-                  <span>Можно</span>
-                </div>
-
-                {/* Add input */}
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="text"
-                    value={newAllowed}
-                    onChange={(e) => setNewAllowed(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        addRule('allowed', newAllowed);
-                      }
-                    }}
-                    placeholder="Добавить пункт..."
-                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border text-xs focus:outline-none"
-                    style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text)' }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => addRule('allowed', newAllowed)}
-                    disabled={!newAllowed.trim()}
-                    aria-label="Добавить в Можно"
-                    className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40"
-                    style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                  >
-                    <Plus className="w-4 h-4" />
-                  </button>
-                </div>
-
-                {/* Current items */}
-                <div className="space-y-1.5">
-                  {draft.fursuiter.allowedRules.map((item, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center gap-1.5 px-2 py-1 rounded-lg border"
-                      style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-                    >
-                      <input
-                        type="text"
-                        value={item}
-                        onChange={(e) => updateRule('allowed', idx, e.target.value)}
-                        className="flex-1 min-w-0 bg-transparent text-xs focus:outline-none"
-                        style={{ color: 'var(--text)' }}
-                      />
+          <div className="flex flex-col gap-4 min-w-0">
+            {tab === 'profile' && (
+              <>
+                <section className={card} style={{ ...panelStyle, ...step(0) }}>
+                  <h2 className={heading}>Аватар</h2>
+                  <div className="group flex flex-wrap items-center gap-4 md:gap-6 mt-4">
+                    {face('max-lg:hidden w-[160px] h-[160px] shrink-0')}
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => moveRule('allowed', idx)}
-                        title="Перенести в «Нельзя»"
-                        aria-label="Перенести в Нельзя"
-                        className="p-1 rounded opacity-60 hover:opacity-100 cursor-pointer"
-                        style={{ color: 'var(--text-secondary)' }}
+                        disabled={avatarBusy}
+                        onClick={() => avatarInputRef.current?.click()}
+                        className={`${small} disabled:opacity-50`}
+                        style={tonal}
                       >
-                        <ArrowLeftRight className="w-3 h-3" />
+                        <Icon name="upload" size={20} />
+                        {avatarBusy ? 'Загружаю...' : 'Загрузить фото'}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => removeRule('allowed', idx)}
-                        aria-label="Удалить"
-                        className="p-1 rounded opacity-60 hover:opacity-100 cursor-pointer"
-                        style={{ color: 'var(--private-text)' }}
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Column 2: Нельзя */}
-              <div
-                className="rounded-xl border p-3.5 space-y-3"
-                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--private-border)' }}
-              >
-                <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--private-text)' }}>
-                  <Ban className="w-4 h-4" />
-                  <span>Нельзя</span>
-                </div>
-
-                {/* Add input */}
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="text"
-                    value={newForbidden}
-                    onChange={(e) => setNewForbidden(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        addRule('forbidden', newForbidden);
-                      }
-                    }}
-                    placeholder="Добавить запрет..."
-                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border text-xs focus:outline-none"
-                    style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text)' }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => addRule('forbidden', newForbidden)}
-                    disabled={!newForbidden.trim()}
-                    aria-label="Добавить в Нельзя"
-                    className="w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40"
-                    style={{
-                      backgroundColor: 'var(--private-bg)',
-                      borderColor: 'var(--private-border)',
-                      color: 'var(--private-text)',
-                    }}
-                  >
-                    <Plus className="w-4 h-4" />
-                  </button>
-                </div>
-
-                {/* Current items */}
-                <div className="space-y-1.5">
-                  {draft.fursuiter.forbiddenRules.map((item, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center gap-1.5 px-2 py-1 rounded-lg border"
-                      style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-                    >
-                      <input
-                        type="text"
-                        value={item}
-                        onChange={(e) => updateRule('forbidden', idx, e.target.value)}
-                        className="flex-1 min-w-0 bg-transparent text-xs focus:outline-none"
-                        style={{ color: 'var(--text)' }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => moveRule('forbidden', idx)}
-                        title="Перенести в «Можно»"
-                        aria-label="Перенести в Можно"
-                        className="p-1 rounded opacity-60 hover:opacity-100 cursor-pointer"
-                        style={{ color: 'var(--text-secondary)' }}
-                      >
-                        <ArrowLeftRight className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removeRule('forbidden', idx)}
-                        aria-label="Удалить"
-                        className="p-1 rounded opacity-60 hover:opacity-100 cursor-pointer"
-                        style={{ color: 'var(--private-text)' }}
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {tab === 'gear' && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap gap-1.5">
-                  {GEAR_CATEGORY_PRESETS.map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => addGear(cat)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-xs cursor-pointer transition-colors"
-                      style={{
-                        backgroundColor: 'var(--surface-2)',
-                        borderColor: 'var(--border)',
-                        color: 'var(--text-secondary)',
-                      }}
-                    >
-                      <Plus className="w-3 h-3" style={{ color: 'var(--accent)' }} />
-                      <span>{cat}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {draft.gear.length === 0 ? (
-                <div
-                  className="rounded-xl border border-dashed py-8 px-4 text-center text-xs"
-                  style={{ borderColor: 'var(--border-strong)', color: 'var(--muted)' }}
-                >
-                  Нажми на категорию выше, чтобы добавить технику
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {draft.gear.map((item, idx) => (
-                    <div
-                      key={item.id}
-                      className="rounded-xl border p-3 space-y-2"
-                      style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-                    >
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          value={item.category}
-                          onChange={(e) => updateGear(idx, { category: e.target.value })}
-                          placeholder="Категория"
-                          className="w-28 px-2.5 py-1.5 rounded-lg border text-xs focus:outline-none"
-                          style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text)' }}
-                        />
-                        <input
-                          type="text"
-                          value={item.name}
-                          onChange={(e) => updateGear(idx, { name: e.target.value })}
-                          placeholder="Модель (например: Canon EOS R)"
-                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border text-xs focus:outline-none"
-                          style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text)' }}
-                        />
+                      {avatar && (
                         <button
                           type="button"
-                          onClick={() => removeGear(idx)}
-                          aria-label="Удалить"
-                          className="p-1.5 rounded-lg opacity-70 hover:opacity-100 cursor-pointer shrink-0"
-                          style={{ color: 'var(--private-text)' }}
+                          disabled={avatarBusy}
+                          onClick={() => void handleRemoveAvatar()}
+                          className={`${small} hover:bg-[var(--accent-soft)] disabled:opacity-50`}
+                          style={{ color: 'var(--md-primary)' }}
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          Удалить
                         </button>
-                      </div>
-                      <input
-                        type="text"
-                        value={item.detail}
-                        onChange={(e) => updateGear(idx, { detail: e.target.value })}
-                        placeholder="Короткое описание (необязательно)"
-                        className="w-full px-2.5 py-1.5 rounded-lg border text-xs focus:outline-none"
-                        style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
+                      )}
+                    </div>
+                  </div>
+                </section>
+
+                <section className={card} style={{ ...panelStyle, ...step(1) }}>
+                  <h2 className={heading}>О тебе</h2>
+                  <div className="grid md:grid-cols-2 gap-4 mt-4">
+                    <ManageField
+                      label="Ник"
+                      value={draft.displayName}
+                      onChange={(v) => setDraft((prev) => ({ ...prev, displayName: v }))}
+                      hint={draft.displayName.trim() ? undefined : 'Пустым не сохранится, останется прежний'}
+                    />
+                    <ManageField
+                      label="Название сайта"
+                      value={draft.siteName}
+                      onChange={(v) => setDraft((prev) => ({ ...prev, siteName: v }))}
+                      hint={draft.siteName.trim() ? undefined : 'Пустым не сохранится, останется прежнее'}
+                    />
+                    <div className="md:col-span-2">
+                      <ManageField label="Подзаголовок" value={draft.tagline} onChange={(v) => setDraft((prev) => ({ ...prev, tagline: v }))} multiline />
+                    </div>
+                    <div className="md:col-span-2">
+                      <ManageField
+                        label="Коротко обо мне"
+                        value={draft.bio}
+                        onChange={(v) => setDraft((prev) => ({ ...prev, bio: v }))}
+                        multiline
+                        hint="Сразу видно в карточке"
                       />
                     </div>
-                  ))}
-                </div>
-              )}
+                  </div>
+                </section>
+
+                <div className="lg:hidden">{contactsCard}</div>
+
+                <section ref={gearRef} className={card} style={{ ...panelStyle, ...step(2) }}>
+                  <h2 className={heading}>Техника</h2>
+                  {draft.gear.length > 0 && (
+                    <div className="grid md:grid-cols-2 gap-4 mt-4 items-start">
+                      {draft.gear.map((item, idx) => {
+                        const expanded = openGear.has(item.id);
+                        return (
+                          <div key={item.id} className="fyr-rise space-y-3 min-w-0">
+                            <ManageField
+                              label={item.category.trim() || 'Без категории'}
+                              value={item.name}
+                              onChange={(v) => updateGear(idx, { name: v })}
+                              placeholder="Модель"
+                              hint={expanded ? undefined : item.detail.trim()}
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setOpenGear((prev) => {
+                                    const next = new Set(prev);
+                                    if (!next.delete(item.id)) next.add(item.id);
+                                    return next;
+                                  })
+                                }
+                                aria-expanded={expanded}
+                                aria-label="Категория и описание"
+                                title="Категория и описание"
+                                className={roundBtn}
+                              >
+                                <span className="fx-chevron inline-flex">
+                                  <Icon name="down" />
+                                </span>
+                              </button>
+                              <button type="button" onClick={() => removeGear(idx)} aria-label="Удалить технику" title="Удалить" className={roundBtn}>
+                                <Icon name="trash" size={22} />
+                              </button>
+                            </ManageField>
+                            {expanded && (
+                              <div className="fyr-rise space-y-3 pl-4">
+                                <ManageField label="Категория" value={item.category} onChange={(v) => updateGear(idx, { category: v })} />
+                                <ManageField
+                                  label="Описание"
+                                  value={item.detail}
+                                  onChange={(v) => updateGear(idx, { detail: v })}
+                                  placeholder="Необязательно"
+                                  multiline
+                                />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap gap-2 mt-4">
+                    {GEAR_CATEGORY_PRESETS.map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => addGear(cat)}
+                        aria-label={`Добавить: ${cat}`}
+                        className="h-11 md:h-9 pl-2.5 pr-4 rounded-lg hover:rounded-2xl border inline-flex items-center gap-1.5 text-sm font-medium cursor-pointer hover:bg-[var(--surface-hover)]"
+                        style={{ borderColor: 'var(--md-outline-variant)', color: 'var(--text-2)' }}
+                      >
+                        <Icon name="add" size={18} />
+                        {cat}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              </>
+            )}
+
+            {tab === 'fursuit' && (
+              <>
+                <section className={card} style={{ ...panelStyle, ...step(0) }}>
+                  <h2 className={heading}>Референс-лист</h2>
+                  <div className="flex flex-wrap items-center gap-4 md:gap-6 mt-4">
+                    {refSheet && <img src={refSheet} alt="Референс-лист" className="fyr-rise w-full md:w-[240px] max-h-[200px] rounded-2xl object-cover" />}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={refBusy}
+                        onClick={() => refInputRef.current?.click()}
+                        className={`${small} disabled:opacity-50`}
+                        style={tonal}
+                      >
+                        <Icon name="upload" size={20} />
+                        {refBusy ? 'Загружаю...' : 'Загрузить референс'}
+                      </button>
+                      {refSheet ? (
+                        <button
+                          type="button"
+                          disabled={refBusy}
+                          onClick={() => void handleRemoveRef()}
+                          className={`${small} hover:bg-[var(--accent-soft)] disabled:opacity-50`}
+                          style={{ color: 'var(--md-primary)' }}
+                        >
+                          Удалить
+                        </button>
+                      ) : (
+                        <span className="text-sm px-2" style={subStyle}>
+                          Пока не добавлен
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </section>
+
+                <section className={card} style={{ ...panelStyle, ...step(1) }}>
+                  <h2 className={heading}>О персонаже</h2>
+                  <div className="grid md:grid-cols-2 gap-4 mt-4">
+                    <ManageField label="Имя персонажа" value={fur.characterName} onChange={(v) => updateFursuiter({ characterName: v })} placeholder="Фыр Фыр" />
+                    <ManageField label="Вид" value={fur.species} onChange={(v) => updateFursuiter({ species: v })} placeholder="Лис, волк, гибрид" />
+                    <ManageField label="Мастер" value={fur.maker} onChange={(v) => updateFursuiter({ maker: v })} placeholder="Ник или студия" />
+                    <ManageField label="Ссылка на мастера" value={fur.makerUrl} onChange={(v) => updateFursuiter({ makerUrl: v })} placeholder="@maker или https://..." />
+                    <div className="md:col-span-2">
+                      <ManageField
+                        label="Подробно о персонаже и сьюте"
+                        value={fur.note}
+                        onChange={(v) => updateFursuiter({ note: v })}
+                        placeholder="Характер, история, обзор в сьюте, любимые позы"
+                        multiline
+                        maxRows={14}
+                      />
+                    </div>
+                  </div>
+                </section>
+
+                <section className={card} style={{ ...panelStyle, ...step(2) }}>
+                  <h2 className={heading}>Сьют</h2>
+                  <div className="mt-4">
+                    <ManageField label="Тип сьюта" value={fur.suitType} onChange={(v) => updateFursuiter({ suitType: v })} placeholder="Фуллсьют или паршал" />
+                  </div>
+                  <div className="flex flex-wrap gap-2 mt-3">
+                    {SUIT_TYPE_PRESETS.map((preset) => {
+                      const active = fur.suitType === preset;
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          aria-pressed={active}
+                          data-on={active}
+                          onClick={() => updateFursuiter({ suitType: preset })}
+                          className="fx-chip h-11 md:h-9 px-4 border inline-flex items-center text-sm font-medium cursor-pointer"
+                          style={optionStyle(active)}
+                        >
+                          {preset}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <h3 className="text-base font-medium mt-6 mb-3">Голос в сьюте</h3>
+                  <div className="flex flex-wrap gap-2" role="group" aria-label="Голос в сьюте">
+                    {TALKS.map((opt) => {
+                      const active = fur.talksInSuit === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          data-on={active}
+                          onClick={() => updateFursuiter({ talksInSuit: opt.id })}
+                          className="fx-chip h-11 md:h-9 px-4 border inline-flex items-center text-sm font-medium cursor-pointer"
+                          style={optionStyle(active)}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              </>
+            )}
+
+            {tab === 'rules' && (
+              <div className="grid md:grid-cols-2 gap-4 items-start">
+                {ruleList('allowed')}
+                {ruleList('forbidden')}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-4 min-w-0">
+            <div className="hidden lg:block">
+              <p className="text-base font-medium mb-3" style={subStyle}>
+                Так увидят гости
+              </p>
+              {preview}
             </div>
-          )}
+            {tab === 'profile' && camera && (
+              <section className="manage-step hidden lg:block rounded-[28px] p-6" style={{ background: 'var(--md-surface-container-high)', ...step(2) }}>
+                <p className="text-base font-medium" style={subStyle}>
+                  Снимаю на
+                </p>
+                <p className="font-brand text-[17px] mt-1 break-words">{camera.name.trim()}</p>
+                {otherGear.length > 0 && (
+                  <p className="text-base font-medium mt-1 break-words" style={subStyle}>
+                    {otherGear.join(', ')}
+                  </p>
+                )}
+              </section>
+            )}
+            {tab === 'profile' && <div className="hidden lg:block">{contactsCard}</div>}
+          </div>
         </div>
 
-        {/* Sticky Footer */}
-        <div
-          className="px-5 py-3.5 border-t flex items-center justify-end gap-2 shrink-0"
-          style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
-        >
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl text-xs cursor-pointer"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            Отмена
-          </button>
-          <button
-            type="submit"
-            disabled={saving}
-            className="px-5 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
-            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-          >
-            {saving ? 'Сохраняю...' : 'Сохранить'}
-          </button>
+        <div className="sticky bottom-0 md:-bottom-6 z-10 mt-1 -mx-4 px-4 md:mx-0 md:px-0 py-3" style={{ background: 'var(--bg)' }}>
+          <ManageError text={error} />
+          <div className="flex items-center justify-between gap-2 lg:w-[calc((100%-24px)/3)] lg:min-w-[320px] lg:ml-auto">
+            <button type="button" onClick={() => void close()} className={`${pill} hover:bg-[var(--accent-soft)]`} style={{ color: 'var(--md-primary)' }}>
+              Отмена
+            </button>
+            <button type="submit" disabled={saving} className={`${pill} disabled:opacity-50`} style={filled}>
+              <Icon name="check" />
+              {saving ? 'Сохраняю...' : 'Сохранить'}
+            </button>
+          </div>
         </div>
-      </form>
-    </div>
+      </div>
+      <div className="md:hidden shrink-0 h-[calc(64px+env(safe-area-inset-bottom,0px))]" />
+    </ManageScreen>
   );
 }

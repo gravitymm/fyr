@@ -19,6 +19,7 @@ import { PhotoGrid } from './components/PhotoGrid';
 import { SelectionBar } from './components/SelectionBar';
 import { AlbumHeader, type AlbumPhotoOrder } from './components/AlbumHeader';
 import { AlbumsView } from './components/AlbumsView';
+import type { AlbumFormValues } from './components/albums/AlbumFormDialog';
 import { SharesView } from './components/SharesView';
 import { ShareModal, type ShareTarget } from './components/ShareModal';
 import { MapView } from './components/MapView';
@@ -1840,18 +1841,37 @@ export default function App() {
     })();
   }
 
-  async function handleCreateAlbum(payload: { name: string; description: string; isPrivate: boolean }): Promise<Album> {
-    const created = await api.createAlbum(payload);
+  /** Состав и обложка альбома: добавить, убрать, назначить обложку. */
+  async function applyAlbumPhotos(albumId: string, payload: AlbumFormValues) {
+    for (const [ids, target] of [
+      [payload.removePhotoIds ?? [], null],
+      [payload.addPhotoIds ?? [], albumId],
+    ] as const) {
+      for (let i = 0; i < ids.length; i += 500) {
+        await api.batchPhotos({ ids: ids.slice(i, i + 500), action: 'album', albumId: target });
+      }
+    }
+    if (payload.coverPhotoId !== undefined) await api.updateAlbum(albumId, { coverPhotoId: payload.coverPhotoId });
+  }
+
+  async function handleCreateAlbum(payload: AlbumFormValues): Promise<Album> {
+    const { name, description, isPrivate } = payload;
+    const created = await api.createAlbum({ name, description, isPrivate });
+    try {
+      await applyAlbumPhotos(created.id, payload);
+      pushToast(`Альбом «${name}» создан`);
+    } catch {
+      // Альбом уже есть: повторное создание сделало бы второй такой же
+      pushToast(`Альбом «${name}» создан, но не все фото добавились`, 'error');
+    }
     await loadCountsAndAlbums();
-    pushToast(`Альбом «${payload.name}» создан`);
     return created;
   }
 
-  async function handleUpdateAlbum(
-    id: string,
-    payload: { name: string; description: string; isPrivate: boolean }
-  ) {
-    await api.updateAlbum(id, payload);
+  async function handleUpdateAlbum(id: string, payload: AlbumFormValues) {
+    const { name, description, isPrivate } = payload;
+    await api.updateAlbum(id, { name, description, isPrivate });
+    await applyAlbumPhotos(id, payload);
     await loadCountsAndAlbums();
     pushToast('Альбом обновлён');
   }

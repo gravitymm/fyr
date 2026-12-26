@@ -1,0 +1,160 @@
+/* Экраны владельца: новый альбом, редактор профиля, корзина, подтверждение */
+
+.manage-scrim {
+  animation: fxFade 220ms ease-out both;
+}
+.manage-sheet {
+  animation: manageSheet 520ms var(--spring-soft) backwards;
+}
+@keyframes manageSheet {
+  from {
+    opacity: 0;
+    transform: translateY(48px) scale(0.97);
+  }
+}
+.manage-dialog {
+  animation: manageDialog 480ms var(--spring-soft) backwards;
+}
+@keyframes manageDialog {
+  from {
+    opacity: 0;
+    transform: translateY(32px) scale(0.82);
+  }
+}
+.manage-step {
+  animation: fyrRise 480ms var(--ease-emphasized) calc(var(--i, 0) * 60ms + 80ms) backwards;
+}
+
+/* Поле с рамкой и подписью внутри */
+.manage-field {
+  border: 1px solid var(--md-outline-variant);
+  border-radius: 12px;
+  transition: border-color 200ms, box-shadow 200ms, border-radius 320ms var(--ease-emphasized);
+}
+@media (hover: hover) {
+  .manage-field:hover {
+    border-color: var(--md-outline);
+  }
+}
+.manage-field:focus-within {
+  border-color: var(--md-primary);
+  box-shadow: inset 0 0 0 1px var(--md-primary);
+  border-radius: 16px;
+}
+.manage-field:focus-within .manage-label {
+  color: var(--md-primary);
+}
+.manage-field :is(input, textarea) {
+  background: transparent;
+  outline: none;
+  caret-color: var(--md-primary);
+}
+.manage-field ::placeholder {
+  color: var(--md-on-surface-variant);
+  opacity: 0.8;
+}
+.manage-field textarea {
+  field-sizing: content;
+  resize: none;
+}
+
+/* Снимок в выборе: при выборе ужимается в рамку */
+.manage-pick {
+  position: absolute;
+  border-radius: 16px;
+  overflow: hidden;
+  transition: border-radius 420ms var(--ease-emphasized), background-color 260ms, scale 420ms var(--spring);
+}
+.manage-pick > .manage-pick-img {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  transition: inset 420ms var(--spring-soft), border-radius 420ms var(--ease-emphasized);
+}
+.manage-pick[aria-pressed='true'] {
+  border-radius: 28px;
+  background: var(--md-secondary-container);
+}
+.manage-pick[aria-pressed='true'] > .manage-pick-img {
+  inset: 10px;
+  border-radius: 20px;
+}
+@media (hover: hover) {
+  .manage-pick:hover {
+    border-radius: 28px;
+  }
+}
+.manage-pick:focus-visible,
+.manage-cover:focus-visible {
+  outline: 3px solid var(--md-primary);
+  outline-offset: 2px;
+}
+.manage-pop {
+  animation: fxPop 520ms var(--spring);
+}
+
+/* Обложки: выбранная крупнее и другой формы */
+.manage-cover {
+  transition: width 460ms var(--spring-soft), scale 320ms var(--ease-spring);
+}
+
+/* Карточка снимка в корзине */
+.manage-trash-tile {
+  transition: border-radius 420ms var(--ease-emphasized), scale 420ms var(--spring), opacity 420ms, filter 420ms;
+}
+@media (hover: hover) {
+  .manage-trash-tile:hover {
+    border-radius: 32px !important;
+  }
+  .manage-title {
+    opacity: 0;
+    translate: 0 8px;
+    transition: opacity 200ms, translate 420ms var(--spring-soft);
+  }
+  .manage-trash-tile:hover .manage-title,
+  .manage-trash-tile:focus-within .manage-title {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+@media (hover: none) {
+  .manage-title {
+    display: none;
+  }
+}
+.manage-round {
+  transition: border-radius 420ms var(--ease-emphasized), scale 420ms var(--spring), background-color 200ms, opacity 200ms;
+}
+@media (hover: hover) {
+  .manage-round:hover:not(:disabled) {
+    border-radius: 14px;
+    scale: 1.08;
+  }
+}
+.manage-round:hover .m3-icon.manage-undo {
+  animation: manageUndo 560ms var(--spring);
+}
+@keyframes manageUndo {
+  from {
+    rotate: 200deg;
+  }
+}
+
+.manage-snack {
+  animation: manageSnack 520ms var(--spring-soft) backwards;
+}
+@keyframes manageSnack {
+  from {
+    opacity: 0;
+    transform: translateY(80px) scale(0.9);
+  }
+}
+.manage-snack-time {
+  transform-origin: left;
+  animation: manageTime var(--time) linear forwards;
+}
+@keyframes manageTime {
+  to {
+    transform: scaleX(0);
+  }
+}

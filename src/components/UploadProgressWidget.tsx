@@ -1,16 +1,17 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useState, type CSSProperties } from 'react';
+import { Icon } from './m3/Icon';
+import { Shape } from './m3/shapes';
 import {
-  AlertCircle,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Clock,
-  Copy,
-  FileArchive,
-  Image as ImageIcon,
-  Loader2,
-  X,
-} from 'lucide-react';
+  formatBytes,
+  formatSpeed,
+  resultLine,
+  shareUpload,
+  transferLine,
+  uploadErrorText,
+  uploadProgress,
+  useSharedUpload,
+} from './owner/UploadJobStore';
+import { UploadIcon, WavyProgress } from './owner/UploadParts';
 
 export type UploadItemStatus =
   | 'queued'
@@ -58,31 +59,6 @@ interface UploadProgressWidgetProps {
 
 type FilterTab = 'all' | 'active' | 'done' | 'skipped' | 'error';
 
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 КБ';
-  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} ГБ`;
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
-  return `${Math.max(1, Math.round(bytes / 1024))} КБ`;
-}
-
-function formatSpeed(bytesPerSec: number): string {
-  if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return '';
-  if (bytesPerSec >= 1024 * 1024) return `${(bytesPerSec / (1024 * 1024)).toFixed(1)} МБ/с`;
-  return `${Math.max(1, Math.round(bytesPerSec / 1024))} КБ/с`;
-}
-
-function formatEta(remainingBytes: number, bytesPerSec: number): string {
-  if (!Number.isFinite(remainingBytes) || remainingBytes <= 0 || bytesPerSec <= 0) return '';
-  const sec = Math.ceil(remainingBytes / bytesPerSec);
-  if (sec < 60) return `~${sec} с`;
-  const min = Math.floor(sec / 60);
-  const remSec = sec % 60;
-  if (min < 60) return remSec > 0 ? `~${min} мин ${remSec} с` : `~${min} мин`;
-  const hr = Math.floor(min / 60);
-  const remMin = min % 60;
-  return `~${hr} ч ${remMin} мин`;
-}
-
 function itemStatusText(item: UploadItemState): string {
   if (item.stageLabel) return item.stageLabel;
   switch (item.status) {
@@ -119,6 +95,11 @@ export function UploadProgressWidget({ job, onDismiss }: UploadProgressWidgetPro
   const [expanded, setExpanded] = useState(true);
   const [filter, setFilter] = useState<FilterTab>('all');
   const [visibleLimit, setVisibleLimit] = useState(120);
+  const { dialogOpen } = useSharedUpload();
+
+  useLayoutEffect(() => {
+    shareUpload({ job, dismiss: onDismiss });
+  }, [job, onDismiss]);
 
   const stats = useMemo(() => {
     const items = job?.items || [];
@@ -140,12 +121,8 @@ export function UploadProgressWidget({ job, onDismiss }: UploadProgressWidgetPro
     let list = items;
     if (filter === 'active') {
       list = items.filter((it) => it.status !== 'done' && it.status !== 'skipped' && it.status !== 'error');
-    } else if (filter === 'done') {
-      list = items.filter((it) => it.status === 'done');
-    } else if (filter === 'skipped') {
-      list = items.filter((it) => it.status === 'skipped');
-    } else if (filter === 'error') {
-      list = items.filter((it) => it.status === 'error');
+    } else if (filter !== 'all') {
+      list = items.filter((it) => it.status === filter);
     }
 
     if (items.length > 15 && filter === 'all') {
@@ -154,322 +131,229 @@ export function UploadProgressWidget({ job, onDismiss }: UploadProgressWidgetPro
     return list;
   }, [job?.items, filter]);
 
-  if (!job) return null;
+  // Пока открыто окно загрузки, ход виден в нём
+  if (!job || dialogOpen) return null;
 
-  const processed = job.done + job.skipped + job.failed;
-  // Blend byte upload progress when uploading a big archive before its photo count is known
-  const photoPct = job.total > 0 ? Math.round((processed / job.total) * 100) : 0;
-  const bytePct = job.totalBytes > 0 ? Math.round((job.loadedBytes / job.totalBytes) * 100) : 0;
-  const isTransferringArchivesOnly =
-    !job.finished &&
-    job.items.some((i) => i.kind === 'archive' && i.status === 'uploading') &&
-    processed === 0;
-  const pct = job.finished ? 100 : isTransferringArchivesOnly ? Math.min(99, bytePct) : photoPct;
-
-  const remainingBytes = Math.max(0, job.totalBytes - job.loadedBytes);
-  const speedStr = !job.finished && job.bytesPerSec > 0 ? formatSpeed(job.bytesPerSec) : '';
-  const etaStr = !job.finished && remainingBytes > 0 && job.bytesPerSec > 0 ? formatEta(remainingBytes, job.bytesPerSec) : '';
-
+  const { processed, pct } = uploadProgress(job);
+  const failed = job.finished && job.failed > 0;
   const visibleItems = filteredItems.slice(0, visibleLimit);
   const hasMore = filteredItems.length > visibleLimit;
+  const tabs: Array<{ id: FilterTab; label: string; count: number }> = [
+    { id: 'all', label: 'Все', count: stats.total },
+    { id: 'active', label: 'В работе', count: stats.activeCount },
+    { id: 'done', label: 'Готово', count: stats.doneCount },
+    ...(stats.skippedCount > 0 ? [{ id: 'skipped' as const, label: 'Дубликаты', count: stats.skippedCount }] : []),
+    { id: 'error', label: 'Ошибки', count: stats.errorCount },
+  ];
+  const iconButton =
+    'w-11 h-11 shrink-0 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]';
 
   return (
     <div
-      className={`fixed bottom-16 md:bottom-5 right-4 z-[75] rounded-2xl border shadow-2xl animate-fade-in overflow-hidden transition-all duration-200 ${
-        expanded ? 'w-[430px] max-w-[calc(100vw-2rem)]' : 'w-80 max-w-[calc(100vw-2rem)]'
-      }`}
-      style={{
-        backgroundColor: 'var(--surface)',
-        borderColor: job.failed > 0 && job.finished ? 'var(--private-border)' : 'var(--border-strong)',
-        color: 'var(--text)',
-      }}
+      className="upl-widget fixed bottom-[88px] md:bottom-6 left-4 right-4 md:left-auto md:right-6 md:w-[420px] z-[75] rounded-[28px] overflow-hidden shadow-2xl"
+      style={{ background: 'var(--surface-2)', color: 'var(--text)' }}
       role="status"
       aria-live="polite"
     >
       {/* Header */}
-      <div className="px-4 py-3 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            {job.finished ? (
-              job.failed > 0 ? (
-                <AlertCircle className="w-4 h-4 shrink-0" style={{ color: 'var(--private-text)' }} />
-              ) : (
-                <Check className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
-              )
-            ) : (
-              <Loader2 className="w-4 h-4 shrink-0 animate-spin" style={{ color: 'var(--accent)' }} />
-            )}
-            <div className="min-w-0">
-              <div className="text-xs font-semibold truncate">
-                {job.finished
-                  ? [
-                      `Загружено: ${job.done}`,
-                      job.skipped > 0 ? `дубликатов: ${job.skipped}` : '',
-                      job.failed > 0 ? `ошибок: ${job.failed}` : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')
-                  : `Загрузка · ${processed} из ${job.total}`}
-              </div>
-              <div className="text-[11px] truncate flex items-center gap-1.5" style={{ color: 'var(--muted)' }}>
-                {job.totalBytes > 0 && (
-                  <span className="font-mono tabular-nums">
-                    {job.finished
-                      ? formatBytes(job.totalBytes)
-                      : `${formatBytes(Math.min(job.loadedBytes, job.totalBytes))} / ${formatBytes(job.totalBytes)}`}
-                  </span>
+      <div className="p-4">
+        <div className="flex items-center gap-3">
+          <span className={`shrink-0 ${job.finished ? '' : 'upl-spin'}`}>
+            <Shape
+              key={job.finished ? 'end' : 'run'}
+              shape={job.finished ? 'cookie9' : 'sunny'}
+              className="w-12 h-12 upl-badge"
+              style={
+                failed
+                  ? { background: 'var(--danger-soft)', color: 'var(--danger)' }
+                  : { background: 'var(--md-primary-container)', color: 'var(--md-on-primary-container)' }
+              }
+            >
+              <span className="w-full h-full flex items-center justify-center">
+                {failed ? (
+                  <UploadIcon name="priority" size={24} />
+                ) : (
+                  job.finished && <Icon name="check" size={24} />
                 )}
-                {speedStr && <span className="font-mono tabular-nums">· {speedStr}</span>}
-                {etaStr && <span className="font-mono tabular-nums">· {etaStr}</span>}
-              </div>
+              </span>
+            </Shape>
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="font-brand text-[16px]">{job.finished ? 'Загрузили' : 'Загружаем'}</div>
+            <div className="text-sm tabular-nums" style={{ color: 'var(--text-2)' }}>
+              {job.finished ? resultLine(job) : `${processed} из ${job.total}, ${pct}%`}
             </div>
           </div>
-
-          <div className="flex items-center gap-1 shrink-0">
-            <span className="text-xs font-mono font-semibold tabular-nums mr-1" style={{ color: 'var(--text)' }}>
-              {pct}%
-            </span>
-            <button
-              type="button"
-              onClick={() => setExpanded((v) => !v)}
-              aria-label={expanded ? 'Свернуть список' : 'Развернуть список'}
-              title={expanded ? 'Свернуть' : 'Подробнее по файлам'}
-              className="w-7 h-7 rounded-lg flex items-center justify-center transition-opacity opacity-75 hover:opacity-100 cursor-pointer"
-              style={{ backgroundColor: 'var(--surface-2)', color: 'var(--text)' }}
-            >
-              {expanded ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            aria-label={expanded ? 'Свернуть список' : 'Развернуть список'}
+            title={expanded ? 'Свернуть' : 'Подробнее по файлам'}
+            className={iconButton}
+          >
+            <Icon name="up" className="fx-chevron" />
+          </button>
+          {job.finished && (
+            <button type="button" onClick={onDismiss} aria-label="Закрыть" title="Закрыть" className={`${iconButton} -ml-2`}>
+              <Icon name="close" />
             </button>
-            {job.finished && (
-              <button
-                type="button"
-                onClick={onDismiss}
-                aria-label="Закрыть"
-                title="Закрыть"
-                className="w-7 h-7 rounded-lg flex items-center justify-center transition-opacity opacity-75 hover:opacity-100 cursor-pointer"
-                style={{ backgroundColor: 'var(--surface-2)', color: 'var(--text)' }}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
-          </div>
+          )}
         </div>
 
-        {/* Overall progress bar */}
-        <div className="h-2 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--surface-2)' }}>
-          <div
-            className="h-full rounded-full transition-all duration-200"
-            style={{
-              width: `${pct}%`,
-              backgroundColor: job.failed > 0 && job.finished ? 'var(--private-border)' : 'var(--accent)',
-            }}
+        <div className="mt-3">
+          <WavyProgress
+            value={pct}
+            running={!job.finished}
+            tone={failed ? 'var(--danger)' : undefined}
+            label="Ход загрузки"
           />
         </div>
-
+        <div className="mt-1.5 text-sm tabular-nums truncate" style={{ color: 'var(--text-2)' }}>
+          {transferLine(job)}
+        </div>
         {!expanded && !job.finished && job.currentFile && (
-          <div className="text-[11px] truncate" style={{ color: 'var(--muted)' }}>
+          <div className="mt-0.5 text-sm truncate" style={{ color: 'var(--text-2)' }}>
             {job.currentFile}
           </div>
         )}
       </div>
 
-      {/* Expanded Immich-style per-file panel */}
+      {/* Per-file panel */}
       {expanded && (
-        <div className="border-t" style={{ borderColor: 'var(--border)' }}>
-          {/* Status filter pills */}
+        <div className="upl-open">
           {stats.total > 1 && (
-            <div
-              className="px-3 py-2 border-b flex items-center gap-1.5 overflow-x-auto"
-              style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-2)' }}
-            >
-              {(
-                [
-                  { id: 'all' as const, label: 'Все', count: stats.total },
-                  { id: 'active' as const, label: 'В работе', count: stats.activeCount },
-                  { id: 'done' as const, label: 'Готово', count: stats.doneCount },
-                  ...(stats.skippedCount > 0
-                    ? [{ id: 'skipped' as const, label: 'Дубликаты', count: stats.skippedCount }]
-                    : []),
-                  { id: 'error' as const, label: 'Ошибки', count: stats.errorCount },
-                ]
-              ).map((tab) => {
+            <div className="px-4 py-1.5 flex items-center gap-2 overflow-x-auto no-scrollbar" role="group" aria-label="Какие файлы показать">
+              {tabs.map((tab) => {
                 const isSelected = filter === tab.id;
                 const isErr = tab.id === 'error' && tab.count > 0;
                 return (
                   <button
                     key={tab.id}
                     type="button"
+                    aria-pressed={isSelected}
+                    data-on={isSelected}
                     onClick={() => {
                       setFilter(tab.id);
                       setVisibleLimit(120);
                     }}
-                    className="px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer"
-                    style={{
-                      backgroundColor: isSelected ? 'var(--accent)' : 'var(--surface)',
-                      color: isSelected
-                        ? 'var(--accent-fg)'
-                        : isErr
-                          ? 'var(--private-text)'
-                          : 'var(--muted)',
-                      border: `1px solid ${
-                        isSelected ? 'var(--accent)' : isErr ? 'var(--private-border)' : 'var(--border)'
-                      }`,
-                    }}
+                    className="fx-chip upl-hit relative shrink-0 h-8 px-3 border text-sm font-medium whitespace-nowrap tabular-nums cursor-pointer"
+                    style={
+                      isSelected
+                        ? {
+                            background: 'var(--md-secondary-container)',
+                            borderColor: 'transparent',
+                            color: 'var(--md-on-secondary-container)',
+                          }
+                        : {
+                            borderColor: isErr ? 'var(--private-border)' : 'var(--md-outline-variant)',
+                            color: isErr ? 'var(--danger)' : 'var(--text-2)',
+                          }
+                    }
                   >
-                    {tab.label} ({tab.count})
+                    {tab.label} {tab.count}
                   </button>
                 );
               })}
             </div>
           )}
 
-          {/* Per-file scrollable list */}
-          <div className="max-h-[380px] overflow-y-auto divide-y" style={{ borderColor: 'var(--border)' }}>
+          <div className="max-h-[min(380px,45dvh)] overflow-y-auto no-scrollbar px-4 pt-2 pb-4 space-y-0.5">
             {visibleItems.length === 0 ? (
-              <div className="px-4 py-6 text-center text-xs" style={{ color: 'var(--muted)' }}>
+              <div className="py-6 text-center text-sm" style={{ color: 'var(--text-2)' }}>
                 Нет файлов в этой категории
               </div>
             ) : (
-              visibleItems.map((item) => {
-                const isArchive = item.kind === 'archive';
-                const isActive =
-                  item.status === 'uploading' || item.status === 'extracting' || item.status === 'processing';
-                const isDone = item.status === 'done';
-                const isSkipped = item.status === 'skipped';
-                const isError = item.status === 'error';
-
-                return (
-                  <div
-                    key={item.id}
-                    className={`px-3.5 py-2.5 space-y-1.5 ${
-                      item.kind === 'archive-photo' ? 'pl-6' : ''
-                    }`}
-                    style={{
-                      borderColor: 'var(--border)',
-                      backgroundColor: isArchive
-                        ? 'var(--surface-2)'
-                        : isError
-                          ? 'rgba(239, 68, 68, 0.06)'
-                          : 'transparent',
-                    }}
-                  >
-                    <div className="flex items-start justify-between gap-2.5">
-                      <div className="flex items-start gap-2 min-w-0">
-                        <div className="mt-0.5 shrink-0">
-                          {isDone ? (
-                            <Check className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                          ) : isSkipped ? (
-                            <Copy className="w-3.5 h-3.5" style={{ color: 'var(--muted)' }} />
-                          ) : isError ? (
-                            <AlertCircle className="w-3.5 h-3.5" style={{ color: 'var(--private-text)' }} />
-                          ) : isActive ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: 'var(--accent)' }} />
-                          ) : (
-                            <Clock className="w-3.5 h-3.5" style={{ color: 'var(--muted)' }} />
-                          )}
-                        </div>
-
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            {isArchive ? (
-                              <FileArchive className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
-                            ) : (
-                              <ImageIcon className="w-3 h-3 shrink-0 opacity-60" style={{ color: 'var(--muted)' }} />
-                            )}
-                            <span
-                              className={`text-xs truncate ${isArchive ? 'font-semibold' : 'font-medium'}`}
-                              title={item.subtitle ? `${item.subtitle} — ${item.name}` : item.name}
-                            >
-                              {item.name}
-                            </span>
-                          </div>
-
-                          <div
-                            className="text-[11px] flex items-center flex-wrap gap-x-1.5 gap-y-0.5 mt-0.5"
-                            style={{ color: 'var(--muted)' }}
-                          >
-                            {item.sizeBytes > 0 && (
-                              <span className="font-mono tabular-nums">
-                                {item.status === 'uploading' && item.loadedBytes > 0
-                                  ? `${formatBytes(Math.min(item.loadedBytes, item.sizeBytes))} / ${formatBytes(item.sizeBytes)}`
-                                  : formatBytes(item.sizeBytes)}
-                              </span>
-                            )}
-                            {item.status === 'uploading' && item.bytesPerSec && item.bytesPerSec > 0 ? (
-                              <span className="font-mono tabular-nums">· {formatSpeed(item.bytesPerSec)}</span>
-                            ) : null}
-                            {item.subtitle && <span className="truncate max-w-[200px]">· {item.subtitle}</span>}
-                          </div>
-                        </div>
-                      </div>
-
-                      <span
-                        className="text-[11px] font-medium shrink-0 whitespace-nowrap"
-                        style={{
-                          color: isError
-                            ? 'var(--private-text)'
-                            : isDone || isActive
-                              ? 'var(--accent)'
-                              : 'var(--muted)',
-                        }}
-                      >
-                        {itemStatusText(item)}
-                      </span>
-                    </div>
-
-                    {/* Per-item progress bar while active */}
-                    {isActive && (
-                      <div
-                        className="h-1 rounded-full overflow-hidden"
-                        style={{ backgroundColor: isArchive ? 'var(--surface)' : 'var(--surface-2)' }}
-                      >
-                        <div
-                          className="h-full rounded-full transition-all duration-200"
-                          style={{
-                            width: `${
-                              item.status === 'extracting'
-                                ? 100
-                                : Math.max(item.pct > 0 ? item.pct : 12, 8)
-                            }%`,
-                            backgroundColor: 'var(--accent)',
-                            opacity: item.status === 'extracting' || item.status === 'processing' ? 0.7 : 1,
-                          }}
-                        />
-                      </div>
-                    )}
-
-                    {/* Error or duplicate detail */}
-                    {isError && item.error && (
-                      <div className="text-[11px] leading-snug break-words" style={{ color: 'var(--private-text)' }}>
-                        {item.error}
-                      </div>
-                    )}
-                    {isSkipped && item.error && (
-                      <div className="text-[11px] leading-snug break-words" style={{ color: 'var(--muted)' }}>
-                        {item.error}
-                      </div>
-                    )}
-                  </div>
-                );
-              })
+              visibleItems.map((item, i) => <UploadRow key={item.id} item={item} index={i} />)
             )}
 
             {hasMore && (
-              <div className="p-2.5 text-center">
-                <button
-                  type="button"
-                  onClick={() => setVisibleLimit((n) => n + 120)}
-                  className="text-xs font-medium px-3 py-1.5 rounded-lg border cursor-pointer"
-                  style={{
-                    backgroundColor: 'var(--surface-2)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--text)',
-                  }}
-                >
-                  Показать ещё ({filteredItems.length - visibleLimit})
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setVisibleLimit((n) => n + 120)}
+                className="upl-btn w-full h-11 mt-2 text-sm font-medium cursor-pointer"
+                style={{ background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }}
+              >
+                Показать ещё ({filteredItems.length - visibleLimit})
+              </button>
             )}
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function UploadRow({ item, index }: { item: UploadItemState; index: number }) {
+  const isArchive = item.kind === 'archive';
+  const isActive = item.status === 'uploading' || item.status === 'extracting' || item.status === 'processing';
+  const isError = item.status === 'error';
+  const isDone = item.status === 'done';
+  const color = isError ? 'var(--danger)' : isDone || isActive ? 'var(--md-primary)' : 'var(--text-2)';
+  const details = [
+    item.sizeBytes > 0 &&
+      (item.status === 'uploading' && item.loadedBytes > 0
+        ? `${formatBytes(Math.min(item.loadedBytes, item.sizeBytes))} / ${formatBytes(item.sizeBytes)}`
+        : formatBytes(item.sizeBytes)),
+    item.status === 'uploading' && item.bytesPerSec ? formatSpeed(item.bytesPerSec) : '',
+    item.subtitle,
+  ].filter(Boolean);
+
+  return (
+    <div
+      className={`upl-row rounded-[4px] first:rounded-t-[20px] last:rounded-b-[20px] px-3 py-2.5 ${
+        item.kind === 'archive-photo' ? 'ml-4' : ''
+      }`}
+      style={{ '--i': Math.min(index, 10), background: isError ? 'var(--danger-soft)' : 'var(--surface)' } as CSSProperties}
+    >
+      <div className="flex items-center gap-3">
+        <span className="shrink-0 w-6 h-6 flex items-center justify-center" style={{ color }}>
+          {isActive ? (
+            <span className="upl-spin">
+              <Shape shape="burst" className="w-5 h-5" style={{ background: 'var(--md-primary)' }} />
+            </span>
+          ) : isArchive && !isError ? (
+            <UploadIcon name="folderZip" size={22} />
+          ) : isError ? (
+            <UploadIcon name="priority" size={20} />
+          ) : isDone ? (
+            <Icon name="check" size={20} className="upl-badge" />
+          ) : item.status === 'skipped' ? (
+            <Icon name="copy" size={18} className="upl-badge" />
+          ) : (
+            <UploadIcon name="schedule" size={20} />
+          )}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-medium truncate" title={item.subtitle ? `${item.subtitle}, ${item.name}` : item.name}>
+            {item.name}
+          </div>
+          {details.length > 0 && (
+            <div className="text-xs truncate tabular-nums" style={{ color: 'var(--text-2)' }}>
+              {details.join(' · ')}
+            </div>
+          )}
+        </div>
+        <span className="shrink-0 max-w-[45%] text-xs font-medium text-right tabular-nums" style={{ color }}>
+          {itemStatusText(item)}
+        </span>
+      </div>
+
+      {isActive && (
+        <div className="mt-2 h-1 rounded-full overflow-hidden" style={{ background: 'var(--md-secondary-container)' }}>
+          <div
+            className="h-full rounded-full transition-[width] duration-300"
+            style={{
+              width: `${item.status === 'extracting' ? 100 : Math.max(item.pct > 0 ? item.pct : 12, 8)}%`,
+              background: 'var(--md-primary)',
+              opacity: item.status === 'uploading' ? 1 : 0.7,
+            }}
+          />
+        </div>
+      )}
+      {(isError || item.status === 'skipped') && item.error && (
+        <div className="mt-1 pl-9 text-xs break-words" style={{ color }}>
+          {uploadErrorText(item.error)}
         </div>
       )}
     </div>
