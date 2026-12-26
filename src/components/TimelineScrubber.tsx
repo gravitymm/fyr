@@ -454,7 +454,9 @@ export function TimelineScrubber({
           style={{
             top: `clamp(22px, ${progress * 100}%, calc(100% - 22px))`,
             width: draggingMobile ? '34px' : '28px',
-            opacity: draggingMobile || mobileAwake ? 1 : 0.72,
+            // В самом верху ручка легла бы на кнопки шапки; она появляется с началом прокрутки
+            opacity: draggingMobile || mobileAwake ? 1 : progress < 0.005 ? 0 : 0.72,
+            pointerEvents: !draggingMobile && !mobileAwake && progress < 0.005 ? 'none' : undefined,
             backgroundColor: draggingMobile ? 'var(--accent)' : 'var(--surface)',
             borderColor: draggingMobile ? 'var(--accent)' : 'var(--border-strong)',
             color: draggingMobile ? 'var(--accent-fg)' : 'var(--text-2)',

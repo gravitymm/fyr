@@ -115,7 +115,7 @@ function Hero({
   };
 
   const dots = (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center -mx-1">
       {walks.map((w, i) => (
         <button
           key={w.album.id}
@@ -123,23 +123,27 @@ function Hero({
           aria-label={w.album.name}
           aria-current={i === index}
           onClick={() => goTo(i, i > index ? 'next' : 'prev')}
-          className="relative h-2 rounded-full overflow-hidden cursor-pointer"
-          style={{
-            width: i === index ? 24 : 8,
-            background: i === index ? 'var(--md-secondary-container)' : 'var(--md-outline)',
-            transition: 'width 520ms var(--spring), background-color 300ms',
-          }}
+          className="h-11 -my-[18px] px-1 flex items-center cursor-pointer"
         >
-          {i === index && count > 1 && (
-            <span
-              key={slide.index}
-              className="fx-fill absolute inset-0"
-              style={{ background: 'var(--md-primary)' }}
-              onAnimationEnd={() => {
-                if (!reducedMotion()) goTo(index + 1, 'next');
-              }}
-            />
-          )}
+          <span
+            className="relative block h-2 rounded-full overflow-hidden"
+            style={{
+              width: i === index ? 24 : 8,
+              background: i === index ? 'var(--md-secondary-container)' : 'var(--md-outline)',
+              transition: 'width 520ms var(--spring), background-color 300ms',
+            }}
+          >
+            {i === index && count > 1 && (
+              <span
+                key={slide.index}
+                className="fx-fill absolute inset-0"
+                style={{ background: 'var(--md-primary)' }}
+                onAnimationEnd={() => {
+                  if (!reducedMotion()) goTo(index + 1, 'next');
+                }}
+              />
+            )}
+          </span>
         </button>
       ))}
     </div>

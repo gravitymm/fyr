@@ -102,6 +102,11 @@ body,
   color: var(--text);
 }
 
+/* Крутящиеся фигуры выходят за край своей рамки и не должны растягивать страницу */
+#root {
+  overflow-x: clip;
+}
+
 body {
   font-family: "Roboto Variable", Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;

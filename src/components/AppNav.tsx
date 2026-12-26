@@ -171,6 +171,14 @@ function QuickActions({ items }: { items: Array<{ icon: IconName; label: string;
   );
 }
 
+/** Вкладка, на которой мы сейчас, видна целиком, даже если ряд не помещается на телефоне. */
+const showWholeTab = (el: HTMLElement | null) => {
+  const row = el?.parentElement;
+  if (!el || !row) return;
+  const right = el.offsetLeft - row.offsetLeft + el.offsetWidth + 12;
+  if (right > row.scrollLeft + row.clientWidth) row.scrollLeft = right - row.clientWidth;
+};
+
 export function AppNav(props: AppNavProps) {
   const { tab, aboutSubTab, section, counts, isOwner, hidePrivate, onNavigate } = props;
   const [menuOpen, setMenuOpen] = useState(false);
@@ -393,6 +401,7 @@ export function AppNav(props: AppNavProps) {
                 key={item.id}
                 href={item.path}
                 onClick={(e) => go(e, item.path)}
+                ref={active ? showWholeTab : undefined}
                 data-on={active}
                 aria-current={active ? 'page' : undefined}
                 className={`fx-chip h-8 px-4 shrink-0 inline-flex items-center gap-2 text-sm font-medium border ${active ? 'border-transparent' : ''}`}
