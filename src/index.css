@@ -1,56 +1,88 @@
 @import "tailwindcss";
 @import "leaflet/dist/leaflet.css";
+@import "@fontsource-variable/roboto/wght.css";
+@import "@fontsource-variable/unbounded/wght.css";
 
-/* Светлая тема */
+/* Material 3, палитра Teal: светлая */
 :root {
-  --bg: #f6f7f9;
-  --surface: #ffffff;
-  --surface-2: #eef0f4;
-  --surface-hover: #e5e8ef;
-  --border: rgba(15, 23, 42, 0.08);
-  --border-strong: rgba(15, 23, 42, 0.16);
-  --text: #111318;
-  --text-2: #3d4352;
-  --text-secondary: #3d4352;
-  --muted: #6e7585;
-  --accent: #3868e8;
-  --accent-fg: #ffffff;
-  --accent-soft: rgba(56, 104, 232, 0.1);
-  --accent-border: rgba(56, 104, 232, 0.35);
-  --danger: #dc3545;
-  --danger-soft: rgba(220, 53, 69, 0.1);
-  --private-bg: rgba(220, 53, 69, 0.09);
-  --private-border: rgba(220, 53, 69, 0.45);
-  --private-text: #be123c;
-  --nav-pill: rgba(15, 23, 42, 0.07);
-  --nav-pill-border: rgba(15, 23, 42, 0.14);
-  --header-bg: rgba(246, 247, 249, 0.9);
+  --md-surface: #f4fbf8;
+  --md-surface-container: #e9efec;
+  --md-surface-container-high: #e3eae7;
+  --md-surface-container-highest: #dde4e1;
+  --md-on-surface: #161d1b;
+  --md-on-surface-variant: #3f4946;
+  --md-primary: #006b5f;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #9ef2e3;
+  --md-on-primary-container: #00201c;
+  --md-secondary-container: #cce8e2;
+  --md-on-secondary-container: #05201c;
+  --md-tertiary: #436278;
+  --md-outline: #6f7976;
+  --md-outline-variant: #bec9c5;
+  --bg: var(--md-surface);
+  --surface: var(--md-surface-container);
+  --surface-2: var(--md-surface-container-high);
+  --surface-hover: var(--md-surface-container-highest);
+  --border: color-mix(in srgb, var(--md-on-surface) 8%, transparent);
+  --border-strong: color-mix(in srgb, var(--md-on-surface) 16%, transparent);
+  --text: var(--md-on-surface);
+  --text-2: var(--md-on-surface-variant);
+  --text-secondary: var(--md-on-surface-variant);
+  --muted: var(--md-outline);
+  --accent: var(--md-primary);
+  --accent-fg: var(--md-on-primary);
+  --accent-soft: color-mix(in srgb, var(--md-primary) 14%, transparent);
+  --accent-border: color-mix(in srgb, var(--md-primary) 42%, transparent);
+  --nav-pill: var(--md-secondary-container);
+  --nav-pill-border: transparent;
+  --header-bg: color-mix(in srgb, var(--md-surface) 90%, transparent);
+  --danger: #ba1a1a;
+  --danger-soft: rgba(186, 26, 26, 0.1);
+  --private-bg: rgba(186, 26, 26, 0.09);
+  --private-border: rgba(186, 26, 26, 0.45);
+  --private-text: #93000a;
 }
 
-/* Тёмная тема */
+/* Тёмная */
 .dark {
-  --bg: #0c0d10;
-  --surface: #14161b;
-  --surface-2: #1b1e25;
-  --surface-hover: #222630;
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --text: #f3f4f6;
-  --text-2: #c5cad4;
-  --text-secondary: #c5cad4;
-  --muted: #7f8694;
-  --accent: #5e8eff;
-  --accent-fg: #ffffff;
-  --accent-soft: rgba(94, 142, 255, 0.14);
-  --accent-border: rgba(94, 142, 255, 0.42);
-  --danger: #f45c6c;
-  --danger-soft: rgba(244, 92, 108, 0.14);
-  --private-bg: rgba(244, 92, 108, 0.14);
-  --private-border: rgba(244, 92, 108, 0.48);
-  --private-text: #fda4af;
-  --nav-pill: rgba(255, 255, 255, 0.09);
-  --nav-pill-border: rgba(255, 255, 255, 0.15);
-  --header-bg: rgba(12, 13, 16, 0.88);
+  --md-surface: #0e1513;
+  --md-surface-container: #1a211f;
+  --md-surface-container-high: #252b2a;
+  --md-surface-container-highest: #303634;
+  --md-on-surface: #dde4e1;
+  --md-on-surface-variant: #bec9c5;
+  --md-primary: #82d5c7;
+  --md-on-primary: #003731;
+  --md-primary-container: #006b5f;
+  --md-on-primary-container: #ffffff;
+  --md-secondary-container: #334b47;
+  --md-on-secondary-container: #cce8e2;
+  --md-tertiary: #accae5;
+  --md-outline: #899390;
+  --md-outline-variant: #3f4946;
+  --bg: var(--md-surface);
+  --surface: var(--md-surface-container);
+  --surface-2: var(--md-surface-container-high);
+  --surface-hover: var(--md-surface-container-highest);
+  --border: color-mix(in srgb, var(--md-on-surface) 8%, transparent);
+  --border-strong: color-mix(in srgb, var(--md-on-surface) 16%, transparent);
+  --text: var(--md-on-surface);
+  --text-2: var(--md-on-surface-variant);
+  --text-secondary: var(--md-on-surface-variant);
+  --muted: var(--md-outline);
+  --accent: var(--md-primary);
+  --accent-fg: var(--md-on-primary);
+  --accent-soft: color-mix(in srgb, var(--md-primary) 14%, transparent);
+  --accent-border: color-mix(in srgb, var(--md-primary) 42%, transparent);
+  --nav-pill: var(--md-secondary-container);
+  --nav-pill-border: transparent;
+  --header-bg: color-mix(in srgb, var(--md-surface) 90%, transparent);
+  --danger: #ffb4ab;
+  --danger-soft: rgba(255, 180, 171, 0.14);
+  --private-bg: rgba(255, 180, 171, 0.14);
+  --private-border: rgba(255, 180, 171, 0.48);
+  --private-text: #ffb4ab;
 }
 
 /* Мгновенное синхронное переключение темы без рассинхрона transition */
@@ -70,19 +102,19 @@ body,
 }
 
 body {
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: "Roboto Variable", Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior-y: none;
 }
 
 ::selection {
-  background-color: rgba(56, 104, 232, 0.22);
+  background-color: rgba(0, 107, 95, 0.22);
   color: var(--text);
 }
 
 .dark ::selection {
-  background-color: rgba(94, 142, 255, 0.34);
+  background-color: rgba(130, 213, 199, 0.34);
   color: #ffffff;
 }
 
@@ -223,5 +255,136 @@ body.fyr-hide-native-scrollbar::-webkit-scrollbar {
   .animate-fade,
   .fyr-drawer-right {
     animation: none !important;
+  }
+}
+
+/* ---- Шрифт бренда ---- */
+.font-brand {
+  font-family: "Unbounded Variable", "Roboto Variable", sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.18;
+}
+
+/* ---- Значки ---- */
+.m3-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.m3-icon svg {
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+}
+
+/* ---- Движение: общие кривые и длительности ---- */
+:root {
+  --ease-emphasized: cubic-bezier(0.2, 0, 0, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* Пружинка при нажатии и плавные состояния у всех кнопок и ссылок */
+:where(button, a, [role="button"]) {
+  transition: background-color 200ms var(--ease-emphasized), color 200ms var(--ease-emphasized),
+    border-color 200ms var(--ease-emphasized), opacity 200ms var(--ease-emphasized), scale 320ms var(--ease-spring),
+    border-radius 320ms var(--ease-emphasized);
+}
+:where(button, a, [role="button"]):active:not(:disabled) {
+  scale: 0.96;
+}
+
+/* Переходы между страницами (View Transitions) */
+::view-transition-old(root) {
+  animation: fyrPageOut 140ms var(--ease-emphasized) both;
+}
+::view-transition-new(root) {
+  animation: fyrPageIn 320ms var(--ease-emphasized) both;
+}
+::view-transition-group(fyr-nav-pill) {
+  animation-duration: 320ms;
+  animation-timing-function: var(--ease-spring);
+}
+@keyframes fyrPageOut {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes fyrPageIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+/* Появление блоков и снимков */
+@keyframes fyrRise {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.98);
+  }
+}
+.fyr-rise {
+  animation: fyrRise 420ms var(--ease-emphasized) both;
+}
+@keyframes fyrPhotoIn {
+  from {
+    opacity: 0;
+  }
+}
+.fyr-photo-tile img {
+  animation: fyrPhotoIn 360ms var(--ease-emphasized) both;
+}
+.fyr-photo-tile {
+  border-radius: 12px;
+}
+
+/* Меню и выпадающие панели */
+@keyframes fyrPop {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.94);
+  }
+}
+.fyr-pop {
+  animation: fyrPop 260ms var(--ease-emphasized) both;
+  transform-origin: top right;
+}
+
+/* Морфинг фигуры при наведении */
+.fyr-morph {
+  transition: border-radius 420ms var(--ease-spring), scale 420ms var(--ease-spring);
+}
+.group:hover .fyr-morph {
+  border-radius: 28% !important;
+  scale: 1.04;
+}
+
+/* Веер фото у альбомов */
+.fyr-fan > * {
+  transition: transform 460ms var(--ease-spring);
+}
+.fyr-fan-left {
+  transform: translateX(-56%) rotate(-10deg) scale(0.86);
+}
+.fyr-fan-right {
+  transform: translateX(56%) rotate(10deg) scale(0.86);
+}
+.group:hover .fyr-fan-left {
+  transform: translateX(-74%) rotate(-16deg) scale(0.88);
+}
+.group:hover .fyr-fan-right {
+  transform: translateX(74%) rotate(16deg) scale(0.88);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 1ms !important;
   }
 }

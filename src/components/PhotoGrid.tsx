@@ -22,6 +22,8 @@ interface PhotoGridProps {
   onToggleLike?: (photo: Photo) => void;
   emptyTitle: string;
   emptySubtitle: string;
+  /** Полоса с датами справа; на главной не нужна */
+  scrubber?: boolean;
 }
 
 interface LayoutRow {
@@ -430,6 +432,7 @@ export function PhotoGrid({
   canSelect = true,
   showExifOverlay,
   groupMode,
+  scrubber = true,
   selectedIds,
   selectionMode,
   onOpenPhoto,
@@ -971,13 +974,13 @@ export function PhotoGrid({
           );
         })}
 
-        <TimelineScrubber
+        {scrubber && <TimelineScrubber
           stops={timelineStops}
           totalGridHeight={totalGridHeight}
           containerRef={containerRef}
           isDateGrouped={groupMode !== 'flat'}
           totalPhotos={photos.length}
-        />
+        />}
       </div>
     </div>
   );

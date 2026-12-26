@@ -12,10 +12,14 @@
     "build:server": "tsc -p tsconfig.server.json",
     "start": "node dist/server/server/index.js",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
-    "seed": "tsx server/seed.ts"
+    "seed": "tsx server/seed.ts",
+    "look": "vite build --mode live && vite preview --mode live --host"
   },
   "dependencies": {
+    "@fontsource-variable/roboto": "^6.0.0",
+    "@fontsource-variable/unbounded": "^6.0.0",
     "@huggingface/transformers": "^4.3.2",
+    "@material-symbols/svg-400": "^0.51.0",
     "cookie-parser": "^1.4.7",
     "dotenv": "^16.4.7",
     "exifr": "^7.1.3",

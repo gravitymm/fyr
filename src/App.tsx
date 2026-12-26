@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -10,8 +11,10 @@ import {
   UploadCloud,
 } from 'lucide-react';
 import { api, DuplicateUploadError } from './api';
-import { Header, type AboutSubTab, type MainTab } from './components/Header';
-import { Sidebar, type GallerySection } from './components/Sidebar';
+import { AppNav, type AboutSubTab, type GallerySection, type MainTab } from './components/AppNav';
+import { HomeView } from './components/HomeView';
+import { SiteFooter } from './components/SiteFooter';
+import { FilterRow, NO_FILTERS, OrderSwitch, type PhotoOrder } from './components/PhotoToolbar';
 import { PhotoGrid } from './components/PhotoGrid';
 import { SelectionBar } from './components/SelectionBar';
 import { AlbumsView } from './components/AlbumsView';
@@ -56,6 +59,7 @@ import type {
   PhotoWithMe,
   SharedCollection,
   ShareSummary,
+  SubjectCluster,
 } from '../shared/types';
 
 const FALLBACK_ABOUT: AboutProfile = {
@@ -108,7 +112,7 @@ function parsePathname(pathname: string): ParsedRoute {
     shareColToken: null,
   };
   if (clean === '/') {
-    return { ...base, isRoot: true };
+    return { ...base, section: 'home', isRoot: true };
   }
   if (clean === '/photos') {
     return { ...base, section: 'all' };
@@ -186,24 +190,23 @@ function parsePathname(pathname: string): ParsedRoute {
   return base;
 }
 
-function sectionToPath(section: GallerySection): string {
-  if (section === 'favorites') return '/favorites';
-  if (section === 'albums') return '/albums';
-  if (section === 'map') return '/map';
-  if (section === 'search') return '/search';
-  if (section === 'private') return '/private';
-  if (section === 'shares') return '/shares';
-  if (section === 'trash') return '/trash';
-  return '/photos';
-}
-
 function isPhotoOverlayPath(p: string): boolean {
   return p.startsWith('/photo/') || p.startsWith('/s/');
 }
 
 function normalizeScrollKey(p: string): string {
   const clean = (p || '/').replace(/\/+$/, '') || '/';
-  return clean === '/photos' ? '/' : clean;
+  return clean;
+}
+
+/** Плавная смена страницы там, где браузер это умеет. */
+function withPageTransition(apply: () => void) {
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
+  if (!doc.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    apply();
+    return;
+  }
+  doc.startViewTransition(() => flushSync(apply));
 }
 
 export default function App() {
@@ -266,35 +269,41 @@ export default function App() {
         scrollPositionsRef.current.set(curBgKey, window.scrollY);
       }
 
-      if (nextIsPhoto) {
-        if (!curIsPhoto) {
-          openedPhotoInAppRef.current = true;
-        }
-      } else {
-        openedPhotoInAppRef.current = false;
-        returnPathRef.current = normalized;
-        const nextKey = normalizeScrollKey(normalized);
-        if (nextKey !== curBgKey) {
-          const isReturningUpToParent =
-            (curBgKey.startsWith('/search/person/') && nextKey === '/search') ||
-            (curBgKey.startsWith('/albums/') && nextKey === '/albums');
-          if (restoreScroll || isReturningUpToParent) {
-            scheduleScrollRestore(normalized);
-          } else {
-            pendingScrollRestoreRef.current = null;
-            pendingScrollToTopRef.current = true;
+      const apply = () => {
+        if (nextIsPhoto) {
+          if (!curIsPhoto) {
+            openedPhotoInAppRef.current = true;
           }
-          setBgPathname(normalized);
-        } else if (restoreScroll) {
-          scheduleScrollRestore(normalized);
+        } else {
+          openedPhotoInAppRef.current = false;
+          returnPathRef.current = normalized;
+          const nextKey = normalizeScrollKey(normalized);
+          if (nextKey !== curBgKey) {
+            const isReturningUpToParent =
+              (curBgKey.startsWith('/search/person/') && nextKey === '/search') ||
+              (curBgKey.startsWith('/albums/') && nextKey === '/albums');
+            if (restoreScroll || isReturningUpToParent) {
+              scheduleScrollRestore(normalized);
+            } else {
+              pendingScrollRestoreRef.current = null;
+              pendingScrollToTopRef.current = true;
+            }
+            setBgPathname(normalized);
+          } else if (restoreScroll) {
+            scheduleScrollRestore(normalized);
+          }
         }
-      }
 
-      if (window.location.pathname !== normalized) {
-        if (replace) window.history.replaceState(null, '', normalized);
-        else window.history.pushState(null, '', normalized);
-      }
-      setPathname(normalized);
+        if (window.location.pathname !== normalized) {
+          if (replace) window.history.replaceState(null, '', normalized);
+          else window.history.pushState(null, '', normalized);
+        }
+        setPathname(normalized);
+      };
+
+      const changesView = normalizeScrollKey(normalized) !== (curIsPhoto ? normalizeScrollKey(curPath) : curBgKey);
+      if (changesView && !replace && !(curIsPhoto && nextIsPhoto)) withPageTransition(apply);
+      else apply();
     },
     [scheduleScrollRestore]
   );
@@ -564,6 +573,7 @@ export default function App() {
     else if (effectiveSection === 'private') document.title = `${about.siteName} — скрытое`;
     else if (effectiveSection === 'shares') document.title = `${about.siteName} — ссылки`;
     else if (effectiveSection === 'trash') document.title = `${about.siteName} — корзина`;
+    else if (effectiveSection === 'all') document.title = `${about.siteName} — фото`;
     else document.title = about.siteName;
   }, [about.siteName, route.tab, route.aboutSubTab, effectiveSection]);
 
@@ -594,7 +604,7 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyA') {
         if (isEditableTarget(e.target) || hasOpenModalDialog()) return;
         const list = activePhotoListRef.current;
-        if (route.tab === 'gallery' && list.length > 0 && effectiveSection !== 'map' && effectiveSection !== 'albums') {
+        if (route.tab === 'gallery' && list.length > 0 && effectiveSection !== 'map' && effectiveSection !== 'albums' && effectiveSection !== 'home') {
           e.preventDefault();
           setSelectionMode(true);
           setSelectedIds(new Set(list.map((p) => p.id)));
@@ -779,7 +789,7 @@ export default function App() {
   const loadPhotos = useCallback(async () => {
     const reqSection = route.albumId
       ? 'all'
-      : effectiveSection === 'albums' || effectiveSection === 'search'
+      : effectiveSection === 'albums' || effectiveSection === 'search' || effectiveSection === 'home'
         ? 'all'
         : effectiveSection;
     const cacheKey = `${reqSection}|${route.albumId || ''}|${hidePrivate ? '1' : '0'}`;
@@ -993,10 +1003,6 @@ export default function App() {
     return null;
   }, [route.photoId, route.shareToken, route.shareColToken, sharedColLightboxId, sharedCollection, searchActivePhotos, photos, directPhoto]);
 
-  function handleSelectSection(next: GallerySection) {
-    navigate(sectionToPath(next));
-  }
-
   const handleOpenPhoto = useCallback(
     (photo: Photo) => {
       navigate(`/photo/${photo.id}`);
@@ -1013,13 +1019,69 @@ export default function App() {
     navigate(returnPathRef.current || '/', { restoreScroll: true });
   }
 
+  // Порядок и фильтры: на главной и на странице «Фото» они свои
+  const [homeOrder, setHomeOrder] = useState<PhotoOrder>('new');
+  const [photoOrder, setPhotoOrder] = useState<PhotoOrder>('date');
+  const [filters, setFilters] = useState(NO_FILTERS);
+  const [people, setPeople] = useState<SubjectCluster[]>([]);
+  const [subjectPhotoIds, setSubjectPhotoIds] = useState<Set<string> | null>(null);
+  const [shuffleSeed] = useState(() => Math.floor(Math.random() * 1e9));
+
+  const isPhotosPage = effectiveSection === 'all' && !route.albumId && route.tab === 'gallery';
+
+  useEffect(() => {
+    if (!isPhotosPage) return;
+    void api.getSubjects({ hidePrivate }).then(setPeople).catch(() => undefined);
+  }, [isPhotosPage, hidePrivate]);
+
+  useEffect(() => {
+    setSubjectPhotoIds(null);
+    if (!filters.subjectId) return;
+    let cancelled = false;
+    api
+      .getSubjectPhotos(filters.subjectId, hidePrivate)
+      .then((list) => {
+        if (!cancelled) setSubjectPhotoIds(new Set(list.map((p) => p.id)));
+      })
+      .catch(() => {
+        if (!cancelled) pushToast('Не удалось отфильтровать по персонажу', 'error');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [filters.subjectId, hidePrivate, pushToast]);
+
+  const shuffled = useMemo(() => {
+    const weight = (id: string) => {
+      let h = shuffleSeed;
+      for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+      return h >>> 0;
+    };
+    return [...photos].sort((a, b) => weight(a.id) - weight(b.id));
+  }, [photos, shuffleSeed]);
+
+  const galleryList = useMemo(() => {
+    if (effectiveSection === 'home') return homeOrder === 'random' ? shuffled : photos;
+    if (!isPhotosPage) return photos;
+    const base = photoOrder === 'random' ? shuffled : photos;
+    if (!filters.place && !filters.camera && !filters.subjectId) return base;
+    return base.filter(
+      (p) =>
+        (!filters.place || p.place === filters.place) &&
+        (!filters.camera || p.camera === filters.camera) &&
+        (!filters.subjectId || Boolean(subjectPhotoIds?.has(p.id)))
+    );
+  }, [effectiveSection, homeOrder, isPhotosPage, photoOrder, photos, shuffled, filters, subjectPhotoIds]);
+
+  const homeFeed = useMemo(() => galleryList.slice(0, 24), [galleryList]);
+
   const activePhotoList = useMemo(() => {
     if (route.shareColToken) return sharedCollection?.photos || [];
     if (effectiveSection === 'search' || (route.photoId && returnPathRef.current.startsWith('/search'))) {
       return searchActivePhotos;
     }
-    return photos;
-  }, [route.shareColToken, sharedCollection, effectiveSection, route.photoId, searchActivePhotos, photos]);
+    return galleryList;
+  }, [route.shareColToken, sharedCollection, effectiveSection, route.photoId, searchActivePhotos, galleryList]);
 
   const activePhotoListRef = useRef<Photo[]>(activePhotoList);
   activePhotoListRef.current = activePhotoList;
@@ -1931,7 +1993,7 @@ export default function App() {
   const canDropToPhotosPage =
     auth.isOwner &&
     route.tab === 'gallery' &&
-    effectiveSection === 'all' &&
+    (effectiveSection === 'all' || effectiveSection === 'home') &&
     !route.albumId &&
     !route.photoId &&
     !isIsolatedSharePage &&
@@ -2145,20 +2207,23 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col" style={{ backgroundColor: 'var(--bg)', color: 'var(--text)' }}>
       {!isIsolatedSharePage && (
-        <Header
-          siteName={about.siteName}
-          ownerName={about.displayName}
-          avatarUrl={about.avatarUrl}
-          activeTab={route.tab}
+        <AppNav
+          tab={route.tab}
           aboutSubTab={route.aboutSubTab}
+          section={effectiveSection}
+          counts={counts}
           pendingWithMeCount={counts.pendingWithMe || pendingWithMePhotos.length}
-          onNavigatePath={(p) => navigate(p)}
+          onNavigate={(p) => navigate(p)}
           isOwner={auth.isOwner}
           hidePrivate={hidePrivate}
           onToggleHidePrivate={() => setHidePrivate((v) => !v)}
           onOpenUpload={() => setUploadOpen(true)}
           onOpenHiddenAuth={() => setAuthModalOpen(true)}
           onLogout={() => void handleLogout()}
+          onOpenSearch={() => {
+            navigate('/search');
+            window.setTimeout(() => window.dispatchEvent(new Event('fyr:focus-search')), 420);
+          }}
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           showExifOverlay={showExifOverlay}
@@ -2462,21 +2527,79 @@ export default function App() {
               )}
             </main>
           )}
+          <SiteFooter />
         </div>
       ) : route.tab === 'about' ? (
-        <main className="flex-1">{renderAboutContent(false)}</main>
+        <div className="flex-1 flex flex-col md:ml-24 pb-20 md:pb-0">
+          <main className="flex-1">{renderAboutContent(false)}</main>
+          <SiteFooter />
+        </div>
       ) : (
-        <div className="flex-1 flex min-w-0">
-          <Sidebar
-            section={effectiveSection}
-            onSelectSection={handleSelectSection}
-            counts={counts}
-            isOwner={auth.isOwner}
-            hidePrivate={hidePrivate}
-          />
-
-          <main className="flex-1 min-w-0 px-4 md:px-7 py-5 md:py-6 pb-24 md:pb-16">
-            {effectiveSection === 'trash' && auth.isOwner ? (
+        <div className="flex-1 flex flex-col min-w-0 md:ml-24 pb-20 md:pb-0">
+          <main className="flex-1 min-w-0 px-3 md:px-6 py-2 md:py-3">
+            {effectiveSection === 'home' ? (
+              <div className="space-y-10">
+                <HomeView
+                  about={about}
+                  albums={albums}
+                  photos={photos}
+                  counts={counts}
+                  hidePrivate={hidePrivate}
+                  onNavigate={(p) => navigate(p)}
+                  onSubmitWithMe={() => setSubmitWithMeOpen(true)}
+                />
+                <section>
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <h2 className="font-brand text-[23px] md:text-[26px]">Все снимки</h2>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/photos')}
+                      className="sm:mr-auto h-10 px-4 rounded-full text-sm font-medium cursor-pointer hover:bg-[var(--accent-soft)]"
+                      style={{ color: 'var(--md-primary)' }}
+                    >
+                      Все фото
+                    </button>
+                    <OrderSwitch
+                      value={homeOrder}
+                      onChange={(next) => {
+                        if (next === 'date') {
+                          setPhotoOrder('date');
+                          navigate('/photos');
+                        } else setHomeOrder(next);
+                      }}
+                    />
+                  </div>
+                  <PhotoGrid
+                    key={homeOrder}
+                    photos={homeFeed}
+                    loading={loadingPhotos}
+                    isOwner={auth.isOwner}
+                    showExifOverlay={showExifOverlay}
+                    groupMode="flat"
+                    selectedIds={selectedIds}
+                    selectionMode={selectionMode}
+                    onOpenPhoto={handleOpenPhoto}
+                    onToggleSelect={handleToggleSelect}
+                    onToggleFavorite={handleToggleFavoriteVoid}
+                    emptyTitle="Фотографий пока нет"
+                    emptySubtitle=""
+                    scrubber={false}
+                  />
+                  {counts.all > homeFeed.length && (
+                    <div className="flex justify-center mt-6">
+                      <button
+                        type="button"
+                        onClick={() => navigate('/photos')}
+                        className="h-14 px-8 rounded-full text-base font-medium cursor-pointer"
+                        style={{ background: 'var(--md-primary)', color: 'var(--md-on-primary)' }}
+                      >
+                        Смотреть все {counts.all} фото
+                      </button>
+                    </div>
+                  )}
+                </section>
+              </div>
+            ) : effectiveSection === 'trash' && auth.isOwner ? (
               <TrashView
                 photos={photos}
                 loading={loadingPhotos}
@@ -2539,6 +2662,15 @@ export default function App() {
               />
             ) : (
               <div className="space-y-5">
+                {isPhotosPage && (
+                  <div className="space-y-3">
+                    <h1 className="font-brand text-[29px] md:text-[36px]">Фото</h1>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <FilterRow photos={photos} people={people} filters={filters} onChange={setFilters} />
+                      <OrderSwitch value={photoOrder} onChange={setPhotoOrder} />
+                    </div>
+                  </div>
+                )}
                 {activeAlbum && (
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
@@ -2616,11 +2748,12 @@ export default function App() {
                 )}
 
                 <PhotoGrid
-                  photos={photos}
-                  loading={loadingPhotos}
+                  key={isPhotosPage ? photoOrder : 'list'}
+                  photos={galleryList}
+                  loading={loadingPhotos || Boolean(isPhotosPage && filters.subjectId && !subjectPhotoIds)}
                   isOwner={auth.isOwner}
                   showExifOverlay={showExifOverlay}
-                  groupMode="day"
+                  groupMode={isPhotosPage && photoOrder !== 'date' ? 'flat' : 'day'}
                   selectedIds={selectedIds}
                   selectionMode={selectionMode}
                   onOpenPhoto={handleOpenPhoto}
@@ -2628,7 +2761,9 @@ export default function App() {
                   onToggleSelectGroup={handleToggleSelectGroup}
                   onToggleFavorite={handleToggleFavoriteVoid}
                   emptyTitle={
-                    route.section === 'favorites'
+                    isPhotosPage && (filters.place || filters.camera || filters.subjectId)
+                      ? 'По этим фильтрам ничего нет'
+                      : route.section === 'favorites'
                       ? 'В избранном пока пусто'
                       : route.section === 'private'
                         ? hidePrivate
@@ -2647,6 +2782,7 @@ export default function App() {
               </div>
             )}
           </main>
+          {!['map', 'private', 'shares', 'trash'].includes(effectiveSection) && <SiteFooter />}
         </div>
       )}
 

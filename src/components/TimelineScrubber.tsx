@@ -398,7 +398,7 @@ export function TimelineScrubber({
       {/* Mobile Touch Thumb Scrubber — always visible along right edge, comfortable thumb grip + date bubble */}
       <div
         ref={mobileRailRef}
-        className="md:hidden fixed right-0 top-14 bottom-[62px] w-10 z-30 pointer-events-none select-none"
+        className="md:hidden fixed right-0 top-[72px] bottom-[76px] w-10 z-30 pointer-events-none select-none"
       >
         {/* Subtle full-height edge track so scroll position is always clear */}
         <div
