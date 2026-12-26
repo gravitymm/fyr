@@ -1,38 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
-  ArrowLeft,
-  ArrowUpRight,
-  Camera,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Columns2,
-  Cpu,
-  Eye,
-  EyeOff,
-  Flag,
-  GitMerge,
-  ImagePlus,
-  Layers,
-  Link2,
-  Loader2,
-  PawPrint,
-  Pencil,
-  PencilLine,
-  RefreshCw,
-  Scan,
-  Scissors,
-  Search,
-  SlidersHorizontal,
-  Sparkles,
-  Star,
-  Tag,
-  Trash2,
-  Upload,
-  Users,
-  X,
-} from 'lucide-react';
+  AlertTriangle, ArrowLeft, ArrowUpRight, Check, ChevronLeft, ChevronRight, Columns2, Cpu, Eye, EyeOff, GitMerge,
+  ImagePlus, Layers, Link2, Loader2, PawPrint, Pencil, RefreshCw, Scan, Scissors, Search, SlidersHorizontal, Sparkles,
+  Star, Tag, Trash2, Upload, Users, X,
+} from './search/icons';
+import { CharacterOverview } from './about/CharacterOverview';
+import { CharacterHero } from './search/CharacterHero';
+import { FindByPhoto, Gear, PeoplePanel, Places, useArchive } from './search/SearchHome';
+import { CountUp, Reveal } from './search/motion';
+import { ShapeStyles } from './search/shapes';
+import { QueryBanner, Segmented, filled, iconBtn, panel, pill, tonal } from './search/ui';
 import { api } from '../api';
 import { CustomSelect } from './CustomSelect';
 import { PhotoGrid } from './PhotoGrid';
@@ -119,6 +96,29 @@ function formatLinkLabel(raw: string): string {
 // Keep last viewed subject cluster + photos in memory so returning from Lightbox is instant
 const clusterViewCache = new Map<string, { cluster: SubjectCluster; photos: Photo[]; hidePrivate: boolean }>();
 
+type ResultOrder = 'best' | 'new' | 'random' | 'date';
+
+const RANK_WORDS = ['первый', 'второй', 'третий', 'четвёртый', 'пятый', 'шестой', 'седьмой', 'восьмой', 'девятый', 'десятый'];
+
+// Сколько снимков раскрыто кнопкой «Показать ещё»; помним, чтобы возврат из просмотра не сбивал место
+const RESULTS_STEP = 48;
+const resultLimits = new Map<string, number>();
+
+const ORDER_ITEMS: Array<{ id: ResultOrder; label: string }> = [
+  { id: 'best', label: 'Подходящие' },
+  { id: 'new', label: 'Новые' },
+  { id: 'random', label: 'Случайные' },
+  { id: 'date', label: 'По датам' },
+];
+
+function seededHash(id: string, seed: number): number {
+  let h = 2166136261 ^ Math.imul(seed, 16777619);
+  for (let i = 0; i < id.length; i += 1) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  h ^= h >>> 15;
+  h = Math.imul(h, 2246822519);
+  return (h ^ (h >>> 13)) >>> 0;
+}
+
 export interface SearchTrigger {
   kind: 'similar' | 'subject';
   photo?: Photo;
@@ -168,7 +168,7 @@ export function SearchView({
   const confirm = useConfirm();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
-  const placesStripRef = useRef<HTMLDivElement>(null);
+  const peopleListRef = useRef<HTMLDivElement>(null);
   const searchSeqRef = useRef(0);
 
   const [query, setQuery] = useState('');
@@ -195,6 +195,10 @@ export function SearchView({
   const [showHiddenSubjects, setShowHiddenSubjects] = useState(false);
   const [showSingletons, setShowSingletons] = useState(false);
   const [showAllPlaces, setShowAllPlaces] = useState(false);
+  // null: владелец видит весь список сразу, гость открывает его сам
+  const [showAllPeople, setShowAllPeople] = useState<boolean | null>(null);
+  const [order, setOrder] = useState<ResultOrder>('best');
+  const [shuffleSeed, setShuffleSeed] = useState(0);
 
   const initialCachedCluster = activeSubjectId ? clusterViewCache.get(activeSubjectId) : undefined;
 
@@ -374,10 +378,79 @@ export function SearchView({
     };
   }, [queryImagePreview]);
 
+  // Снимки в том порядке и с теми фильтрами, которые видит человек
+  const specialMode = Boolean(activeCluster || similarSourcePhoto || queryImagePreview);
+  const shownOrder: ResultOrder = activeCluster && order === 'best' ? 'new' : order;
+  const photosList = useMemo(() => {
+    let list = results.map((r) => r.photo);
+    // Обычный запрос фильтрует сервер, подборку персонажа или похожих кадров сужаем на месте
+    if (specialMode) {
+      list = list.filter(
+        (p) =>
+          (!albumId || p.albumId === albumId) &&
+          (!camera || p.camera?.trim() === camera) &&
+          (!lens || p.lens?.trim() === lens)
+      );
+    }
+    if (shownOrder === 'best') return list;
+    if (shownOrder === 'random') {
+      const rank = new Map(list.map((p) => [p.id, seededHash(p.id, shuffleSeed)]));
+      return [...list].sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+    }
+    const time = (p: Photo) => Date.parse(p.takenAt || p.createdAt) || 0;
+    return [...list].sort((a, b) => time(b) - time(a));
+  }, [results, specialMode, albumId, camera, lens, shownOrder, shuffleSeed]);
+
+  const limitKey = activeCluster ? activeCluster.id : similarSourcePhoto ? `similar:${similarSourcePhoto.id}` : `q:${query.trim()}`;
+  const [, bumpLimit] = useState(0);
+  const resultLimit = resultLimits.get(limitKey) ?? RESULTS_STEP;
+  const gridPhotos = useMemo(() => photosList.slice(0, resultLimit), [photosList, resultLimit]);
+
+  const filterOptions = useMemo(() => {
+    if (!specialMode) return { albums, cameras: facets.cameras, lenses: facets.lenses };
+    const uniq = (values: Array<string | null>) =>
+      Array.from(new Set(values.map((v) => v?.trim()).filter((v): v is string => Boolean(v)))).sort();
+    const albumIds = new Set(results.map((r) => r.photo.albumId));
+    return {
+      albums: albums.filter((a) => albumIds.has(a.id)),
+      cameras: uniq(results.map((r) => r.photo.camera)),
+      lenses: uniq(results.map((r) => r.photo.lens)),
+    };
+  }, [specialMode, results, albums, facets]);
+
+  const rankedSubjects = useMemo(
+    () =>
+      subjects
+        .filter((s) => s.name.trim() && !s.isHidden && s.category !== 'other')
+        .sort((a, b) => b.photoCount - a.photoCount),
+    [subjects]
+  );
+  const otherSubjects = (id: string) => rankedSubjects.filter((s) => s.id !== id).slice(0, 3);
+  const subjectSubtitle = (s: SubjectCluster, count: number) => {
+    const place = rankedSubjects.findIndex((x) => x.id === s.id) + 1;
+    return `${count} фото${place > 0 && place <= 10 ? `, ${RANK_WORDS[place - 1]} по числу кадров` : ''}`;
+  };
+  const matchedSubject = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (specialMode || !hasSearched || q.length < 2) return null;
+    return (
+      rankedSubjects.find((s) => s.name.trim().toLowerCase() === q) ||
+      rankedSubjects.find((s) => s.name.trim().toLowerCase().startsWith(q)) ||
+      null
+    );
+  }, [query, specialMode, hasSearched, rankedSubjects]);
+  const specialLabel = activeCluster
+    ? activeCluster.name
+    : similarSourcePhoto
+      ? 'Похожие кадры'
+      : queryImagePreview
+        ? 'Поиск по фото'
+        : '';
+
   // Keep parent App informed of current visible photos (for SelectionBar & Lightbox prev/next)
   useEffect(() => {
-    onActivePhotosChange(results.map((r) => r.photo));
-  }, [results, onActivePhotosChange]);
+    onActivePhotosChange(photosList);
+  }, [photosList, onActivePhotosChange]);
 
   const clearSpecialModes = useCallback(
     (clearUrlSubject = true) => {
@@ -525,6 +598,9 @@ export function SearchView({
       setSelectedMergeIds(new Set());
       setDetachMode(false);
       setDeleteCropMode(false);
+      setAlbumId('');
+      setCamera('');
+      setLens('');
       setResults([]);
       setSearching(false);
       setHasSearched(false);
@@ -1459,22 +1535,22 @@ export function SearchView({
     setHasSearched(false);
   }
 
-  const photosList = results.map((r) => r.photo);
   const showSubjectsHome = !hasSearched && !activeCluster && !similarSourcePhoto && !queryImagePreview;
+  const archive = useArchive(isOwner, hidePrivate, showSubjectsHome);
   const isIndexingNow = Boolean(status?.isIndexing || (status && status.pendingPhotos > 0 && status.totalPhotos > 0));
 
   const renderAiControls = () =>
     (isIndexingNow || isOwner) && status ? (
-      <div className="flex items-center gap-2 text-[11px]" style={{ color: 'var(--muted)' }}>
+      <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--muted)' }}>
         {isIndexingNow ? (
           <span className="inline-flex items-center gap-1.5" style={{ color: 'var(--accent)' }}>
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            <Loader2 className="w-5 h-5 animate-spin" />
             <span>
               {status.modelProgress || `Индексация: ${status.indexedPhotos} / ${status.totalPhotos}`}
             </span>
           </span>
         ) : (
-          <span className="font-mono tabular-nums">
+          <span className=" tabular-nums">
             Индекс: {status.indexedPhotos}/{status.totalPhotos}
           </span>
         )}
@@ -1487,14 +1563,14 @@ export function SearchView({
               onClick={() => void handleRecluster()}
               title="Добавить одиночные кропы в подходящие группы (существующие группы сохраняются)"
               aria-label="Добавить одиночные кропы в группы"
-              className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
+              className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
               style={{
                 backgroundColor: 'var(--surface)',
                 borderColor: 'var(--border)',
                 color: 'var(--text-secondary)',
               }}
             >
-              <RefreshCw className="w-3.5 h-3.5" />
+              <RefreshCw className="w-5 h-5" />
             </button>
             <button
               type="button"
@@ -1502,14 +1578,14 @@ export function SearchView({
               onClick={() => void openModelsModal()}
               title="Свои ONNX-модели (YOLO11 / Re-ID)"
               aria-label="Свои ONNX-модели"
-              className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
+              className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
               style={{
                 backgroundColor: 'var(--surface)',
                 borderColor: 'var(--border)',
                 color: 'var(--text-secondary)',
               }}
             >
-              <Cpu className="w-3.5 h-3.5" />
+              <Cpu className="w-5 h-5" />
             </button>
             <button
               type="button"
@@ -1517,14 +1593,14 @@ export function SearchView({
               onClick={() => void handleTriggerReindex(status.pendingPhotos === 0)}
               title={status.pendingPhotos > 0 ? 'Доиндексировать новые фото' : 'Полная переиндексация'}
               aria-label="Индексация"
-              className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
+              className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
               style={{
                 backgroundColor: 'var(--surface)',
                 borderColor: 'var(--border)',
                 color: 'var(--text-secondary)',
               }}
             >
-              <Sparkles className="w-3.5 h-3.5" />
+              <Sparkles className="w-5 h-5" />
             </button>
           </div>
         )}
@@ -1532,7 +1608,7 @@ export function SearchView({
     ) : null;
 
   return (
-    <div className="w-full space-y-5 animate-fade-in">
+    <div className={`w-full ${showSubjectsHome ? 'space-y-8 md:space-y-10' : 'space-y-6 md:space-y-8'} animate-fade-in`}>
       <input
         ref={imageInputRef}
         type="file"
@@ -1557,9 +1633,12 @@ export function SearchView({
         }}
       />
 
-      {/* Top Search Row: Clean Rounded Pill + Filters Toggle + Search-by-Photo */}
+      <ShapeStyles />
+      <h1 className="sr-only">Поиск</h1>
+
+      {/* Строка поиска, режим и фильтры */}
       <div
-        className="space-y-3"
+        className="space-y-3 md:space-y-4"
         onDragOver={(e) => {
           e.preventDefault();
           setDraggingOver(true);
@@ -1572,38 +1651,49 @@ export function SearchView({
           if (file) void runImageFileSearch(file);
         }}
       >
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            clearSpecialModes();
-            void runTextSearch(query);
-          }}
-          className="flex items-center gap-2"
-        >
-          <div
-            className="flex-1 flex items-center gap-2.5 h-11 px-4 rounded-full border transition-colors focus-within:border-[var(--accent-border)] min-w-0"
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (activeCluster) return;
+              clearSpecialModes();
+              void runTextSearch(query);
+            }}
+            className="flex-1 min-w-0 lg:max-w-[720px] h-14 px-1 rounded-full flex items-center"
             style={{
-              backgroundColor: 'var(--surface)',
-              borderColor: draggingOver ? 'var(--accent)' : query ? 'var(--accent-border)' : 'var(--border-strong)',
-              boxShadow: draggingOver ? '0 0 0 2px var(--accent-soft)' : undefined,
+              background: 'var(--surface-2)',
+              boxShadow: draggingOver ? '0 0 0 3px var(--md-primary)' : '0 0 0 0 transparent',
+              transition: 'box-shadow 200ms var(--ease-emphasized)',
             }}
           >
-            <Search
-              className="w-4 h-4 shrink-0"
-              style={{ color: query ? 'var(--accent)' : 'var(--muted)' }}
-            />
+            {showSubjectsHome ? (
+              <span className="w-12 h-12 shrink-0 flex items-center justify-center" style={{ color: 'var(--text-2)' }}>
+                <Search className="w-6 h-6" />
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={handleResetAll}
+                aria-label="Назад к поиску"
+                className="w-12 h-12 shrink-0 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
+              >
+                <ArrowLeft className="w-6 h-6" />
+              </button>
+            )}
             <input
               ref={searchInputRef}
               type="text"
-              value={query}
+              enterKeyHint="search"
+              value={activeCluster ? activeCluster.name : query}
               onChange={(e) => {
                 if (activeCluster || similarSourcePhoto || queryImagePreview) {
                   clearSpecialModes();
                 }
                 setQuery(e.target.value);
               }}
-              placeholder="поиск по фото, местам, камерам, сьютам..."
-              className="w-full bg-transparent text-[13.5px] focus:outline-none min-w-0"
+              aria-label="Поиск"
+              placeholder={window.matchMedia('(min-width: 768px)').matches ? 'Поиск по фото, местам, камерам, сьютам' : 'Поиск по фото'}
+              className="flex-1 min-w-0 h-full px-2 bg-transparent text-base focus:outline-none text-ellipsis placeholder:text-[var(--text-2)]"
               style={{ color: 'var(--text)' }}
             />
             {(query || hasSearched) && (
@@ -1611,233 +1701,157 @@ export function SearchView({
                 type="button"
                 onClick={handleResetAll}
                 aria-label="Сбросить поиск"
-                className="w-6 h-6 rounded-full flex items-center justify-center hover:bg-[var(--surface-hover)] cursor-pointer shrink-0"
-                style={{ color: 'var(--muted)' }}
+                className="fs-expand w-12 h-12 shrink-0 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-6 h-6" />
               </button>
             )}
-          </div>
-
-          {/* Toggleable Filters & AI Controls button */}
-          {(() => {
-            const activeFiltersCount = (albumId ? 1 : 0) + (camera ? 1 : 0) + (lens ? 1 : 0) + (mode !== 'auto' ? 1 : 0);
-            return (
+            {showSubjectsHome && (
               <button
                 type="button"
                 onClick={() => setFiltersOpen((v) => !v)}
-                title="Фильтры и параметры ИИ-поиска"
+                title="Фильтры"
                 aria-label="Фильтры"
                 aria-expanded={filtersOpen}
-                className="relative h-11 w-11 sm:w-auto sm:px-3.5 rounded-full border inline-flex items-center justify-center gap-1.5 text-[13px] font-medium shrink-0 transition-colors cursor-pointer hover:border-[var(--accent-border)]"
-                style={{
-                  backgroundColor: filtersOpen || activeFiltersCount > 0 ? 'var(--accent-soft)' : 'var(--surface)',
-                  borderColor: filtersOpen || activeFiltersCount > 0 ? 'var(--accent-border)' : 'var(--border-strong)',
-                  color: filtersOpen || activeFiltersCount > 0 ? 'var(--accent)' : 'var(--text-2)',
-                }}
+                className="w-12 h-12 shrink-0 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
+                style={filtersOpen ? tonal : undefined}
               >
-                <SlidersHorizontal className="w-4 h-4" />
-                <span className="hidden md:inline">фильтры</span>
-                {activeFiltersCount > 0 && (
-                  <span
-                    className="w-4 h-4 rounded-full text-[10px] font-mono flex items-center justify-center"
-                    style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                  >
-                    {activeFiltersCount}
-                  </span>
-                )}
+                <SlidersHorizontal className="w-6 h-6" />
               </button>
-            );
-          })()}
-
-          {/* Search by Photo Outline Pill */}
-          <button
-            type="button"
-            onClick={() => imageInputRef.current?.click()}
-            title="Найти по фото (сьют или лицо)"
-            aria-label="Найти по фото"
-            className="h-11 px-3.5 sm:px-4 rounded-full border inline-flex items-center gap-2 text-[13px] font-medium shrink-0 transition-colors cursor-pointer hover:border-[var(--accent-border)]"
-            style={{
-              backgroundColor: queryImagePreview ? 'var(--accent-soft)' : 'var(--surface)',
-              borderColor: queryImagePreview ? 'var(--accent-border)' : 'var(--border-strong)',
-              color: queryImagePreview ? 'var(--accent)' : 'var(--text)',
-            }}
-          >
-            <ImagePlus className="w-4 h-4" />
-            <span className="hidden sm:inline">по фото</span>
-          </button>
-        </form>
-
-        {/* Collapsible Filters Drawer (concentric radii: R_outer = 20px = 16px inner pill + 4px padding) */}
-        {(filtersOpen || (!showSubjectsHome && isIndexingNow)) && (
-          <div
-            className="rounded-[20px] border p-1 flex flex-wrap items-center justify-between gap-1.5 animate-fade"
-            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-          >
-            {filtersOpen ? (
-              <div className="flex flex-wrap items-center gap-1">
-                {/* Search Mode Pills */}
-                <div
-                  className="inline-flex items-center h-8 p-[3px] rounded-full border text-xs"
-                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-                  role="group"
-                  aria-label="Режим поиска"
-                >
-                  {(
-                    [
-                      { id: 'auto', label: 'Умный' },
-                      { id: 'semantic', label: 'По смыслу' },
-                      { id: 'text', label: 'По тексту' },
-                    ] as const
-                  ).map((m) => {
-                    const active = mode === m.id;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => setMode(m.id)}
-                        className="h-full px-2.5 rounded-full inline-flex items-center transition-colors cursor-pointer whitespace-nowrap"
-                        style={
-                          active
-                            ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
-                            : { color: 'var(--text-secondary)' }
-                        }
-                      >
-                        {m.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {albums.length > 0 && (
-                  <CustomSelect
-                    value={albumId}
-                    onChange={(v) => {
-                      clearSpecialModes();
-                      setAlbumId(v);
-                    }}
-                    ariaLabel="Фильтр по альбому"
-                    active={Boolean(albumId)}
-                    maxWidthClass="max-w-[220px]"
-                    options={[
-                      { value: '', label: 'Все альбомы' },
-                      ...albums.map((a) => ({ value: a.id, label: a.name })),
-                    ]}
-                  />
-                )}
-
-                {facets.cameras.length > 0 && (
-                  <CustomSelect
-                    value={camera}
-                    onChange={(v) => {
-                      clearSpecialModes();
-                      setCamera(v);
-                    }}
-                    ariaLabel="Фильтр по камере"
-                    active={Boolean(camera)}
-                    maxWidthClass="max-w-[200px]"
-                    options={[
-                      { value: '', label: 'Камера' },
-                      ...facets.cameras.map((c) => ({ value: c, label: c })),
-                    ]}
-                  />
-                )}
-
-                {facets.lenses.length > 0 && (
-                  <CustomSelect
-                    value={lens}
-                    onChange={(v) => {
-                      clearSpecialModes();
-                      setLens(v);
-                    }}
-                    ariaLabel="Фильтр по объективу"
-                    active={Boolean(lens)}
-                    maxWidthClass="max-w-[200px]"
-                    options={[
-                      { value: '', label: 'Объектив' },
-                      ...facets.lenses.map((l) => ({ value: l, label: l })),
-                    ]}
-                  />
-                )}
-              </div>
-            ) : (
-              <div />
             )}
+            <button
+              type="button"
+              onClick={() => imageInputRef.current?.click()}
+              title="Найти по фото (сьют или лицо)"
+              aria-label="Найти по фото"
+              className="w-12 h-12 shrink-0 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
+              style={queryImagePreview ? tonal : undefined}
+            >
+              <ImagePlus className="w-6 h-6" />
+            </button>
+          </form>
+          <Segmented
+            label="Режим поиска"
+            value={mode}
+            onChange={setMode}
+            items={[
+              { id: 'auto', label: 'Умный' },
+              { id: 'semantic', label: 'По смыслу' },
+              { id: 'text', label: 'По тексту' },
+            ]}
+          />
+        </div>
 
-            {!showSubjectsHome && <div className="ml-auto">{renderAiControls()}</div>}
+        {(filtersOpen || !showSubjectsHome) && (
+          <div className="fs-expand flex items-center gap-2 overflow-x-auto no-scrollbar -mx-3 px-3 md:mx-0 md:px-0 md:flex-wrap">
+            {specialLabel && (
+              <button
+                type="button"
+                onClick={handleResetAll}
+                aria-label={`Убрать: ${specialLabel}`}
+                className="fs-expand h-8 pl-1 pr-2 rounded-lg inline-flex items-center gap-2 text-sm font-medium cursor-pointer shrink-0"
+                style={tonal}
+              >
+                <span className="w-6 h-6 rounded-full flex items-center justify-center" style={filled}>
+                  <Check className="w-4 h-4" />
+                </span>
+                <span className="truncate max-w-[180px]">{specialLabel}</span>
+                <X className="w-[18px] h-[18px]" />
+              </button>
+            )}
+            {filterOptions.albums.length > 0 && (
+              <CustomSelect
+                value={albumId}
+                onChange={setAlbumId}
+                ariaLabel="Фильтр по альбому"
+                active={Boolean(albumId)}
+                maxWidthClass="max-w-[220px]"
+                className="rounded-lg! shrink-0"
+                options={[
+                  { value: '', label: 'Альбом' },
+                  ...filterOptions.albums.map((a) => ({ value: a.id, label: a.name })),
+                ]}
+              />
+            )}
+            {filterOptions.cameras.length > 0 && (
+              <CustomSelect
+                value={camera}
+                onChange={setCamera}
+                ariaLabel="Фильтр по камере"
+                active={Boolean(camera)}
+                maxWidthClass="max-w-[200px]"
+                className="rounded-lg! shrink-0"
+                options={[
+                  { value: '', label: 'Камера' },
+                  ...filterOptions.cameras.map((c) => ({ value: c, label: c })),
+                ]}
+              />
+            )}
+            {filterOptions.lenses.length > 0 && (
+              <CustomSelect
+                value={lens}
+                onChange={setLens}
+                ariaLabel="Фильтр по объективу"
+                active={Boolean(lens)}
+                maxWidthClass="max-w-[220px]"
+                className="rounded-lg! shrink-0"
+                options={[
+                  { value: '', label: 'Объектив' },
+                  ...filterOptions.lenses.map((l) => ({ value: l, label: l })),
+                ]}
+              />
+            )}
+            {!showSubjectsHome && <div className="ml-auto shrink-0">{renderAiControls()}</div>}
           </div>
         )}
       </div>
 
-      {/* Active Visual Query Banner ("Поиск по фото") */}
       {queryImagePreview && (
-        <div
-          className="rounded-2xl border p-3 flex items-center justify-between gap-3"
-          style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--accent-border)' }}
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <img
-              src={queryImagePreview}
-              alt=""
-              className="w-12 h-12 rounded-xl object-cover border shrink-0"
-              style={{ borderColor: 'var(--border)' }}
-            />
-            <div className="min-w-0">
-              <div className="text-xs font-semibold flex items-center gap-1.5" style={{ color: 'var(--text)' }}>
-                <Camera className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                <span>Поиск по фото</span>
-              </div>
-              <div className="text-[11px] truncate" style={{ color: 'var(--muted)' }}>
-                {searching ? 'Ищу совпадения по сьютам и кадрам...' : `${queryImageName || 'Загруженное фото'} · найдено: ${results.length}`}
-              </div>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={handleResetAll}
-            aria-label="Закрыть поиск по фото"
-            className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer shrink-0"
-            style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        <QueryBanner
+          image={queryImagePreview}
+          title="Поиск по фото"
+          busy={searching}
+          subtitle={
+            searching ? 'Ищу совпадения по сьютам и кадрам…' : `${queryImageName || 'Загруженное фото'}, найдено ${results.length}`
+          }
+          onClose={handleResetAll}
+        />
       )}
 
-      {/* Active Similar Photo Banner */}
       {similarSourcePhoto && (
-        <div
-          className="rounded-2xl border p-3 flex items-center justify-between gap-3"
-          style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--accent-border)' }}
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <img
-              src={similarSourcePhoto.thumbUrl}
-              alt={similarSourcePhoto.title}
-              className="w-12 h-12 rounded-xl object-cover border shrink-0 cursor-pointer"
-              style={{ borderColor: 'var(--border)' }}
-              onClick={() => onOpenPhoto(similarSourcePhoto)}
-            />
-            <div className="min-w-0">
-              <div className="text-xs font-semibold flex items-center gap-1.5" style={{ color: 'var(--text)' }}>
-                <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                <span>Похожие на «{similarSourcePhoto.title}»</span>
-              </div>
-              <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                {searching ? 'Подбираю похожие кадры...' : `Найдено: ${results.length}`}
-              </div>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={handleResetAll}
-            aria-label="Сбросить"
-            className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer shrink-0"
-            style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        <QueryBanner
+          image={similarSourcePhoto.thumbUrl}
+          title="Похожие кадры"
+          busy={searching}
+          subtitle={
+            searching ? 'Подбираю похожие кадры…' : `К снимку «${similarSourcePhoto.title}», найдено ${results.length}`
+          }
+          onImage={() => onOpenPhoto(similarSourcePhoto)}
+          onClose={handleResetAll}
+        />
+      )}
+
+      {/* Запрос совпал с именем персонажа */}
+      {matchedSubject && (
+        <CharacterHero
+          key={matchedSubject.id}
+          titleKey={matchedSubject.id}
+          cover={matchedSubject.coverCropUrl}
+          title={<h2 className="font-brand text-[29px] md:text-[46px] break-words">{matchedSubject.name}</h2>}
+          subtitle={subjectSubtitle(matchedSubject, matchedSubject.photoCount)}
+          actions={
+            <button
+              type="button"
+              onClick={() => void openCluster(matchedSubject)}
+              className={`fs-press ${pill} !h-14 !px-6 !text-base`}
+              style={filled}
+            >
+              Открыть персонажа
+            </button>
+          }
+          others={otherSubjects(matchedSubject.id)}
+          onOpenOther={(s) => void openCluster(s)}
+        />
       )}
 
       {/* Active Subject Cluster Header + Owner Controls / Guest Suggest & Report Buttons */}
@@ -1850,241 +1864,142 @@ export function SearchView({
           ? pendingReports.filter((r) => r.clusterId === activeCluster.id || r.targetClusterId === activeCluster.id)
           : [];
         return (
-          <div className="space-y-3">
-            <div
-              className="rounded-2xl border p-2.5 sm:p-3.5 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3"
-              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--accent-border)' }}
-            >
-              <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
-                <button
-                  type="button"
-                  onClick={handleResetAll}
-                  title="Назад ко всем группам"
-                  aria-label="Назад ко всем персонажам"
-                  className="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--surface-hover)] transition-colors"
-                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                </button>
-
-                {navClusterList.length > 1 && activeClusterNavIndex >= 0 && (
-                  <div
-                    className="inline-flex items-center rounded-xl border shrink-0 overflow-hidden"
-                    style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-                    role="group"
-                    aria-label="Переход между группами"
-                  >
+          <div className="space-y-4">
+            {isOwner ? (
+            <CharacterHero
+              titleKey={activeCluster.id}
+              cover={activeCluster.coverCropUrl}
+              onCover={() => {
+                setClusterViewMode('frames');
+                setDeleteCropMode(false);
+                setDetachMode(false);
+              }}
+              corner={
+                navClusterList.length > 1 && activeClusterNavIndex >= 0 ? (
+                  <div className="flex items-center gap-1" role="group" aria-label="Переход между группами">
                     <button
                       type="button"
                       disabled={!prevNavCluster || busyAction}
                       onClick={() => prevNavCluster && void openCluster(prevNavCluster, false)}
-                      title={
-                        prevNavCluster
-                          ? `Предыдущая группа: ${prevNavCluster.name || 'без имени'} ([)`
-                          : 'Первая группа'
-                      }
+                      title={prevNavCluster ? `Предыдущая группа: ${prevNavCluster.name || 'без имени'} ([)` : 'Первая группа'}
                       aria-label="Предыдущая группа"
-                      className="w-7 h-8 flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-default hover:bg-[var(--surface-hover)] transition-colors"
-                      style={{ color: 'var(--text)' }}
+                      className={`${iconBtn} disabled:opacity-40 disabled:cursor-default`}
+                      style={tonal}
                     >
-                      <ChevronLeft className="w-4 h-4" />
+                      <ChevronLeft className="w-6 h-6" />
                     </button>
-                    <span
-                      className="hidden sm:inline-block px-1.5 text-[11px] font-mono tabular-nums select-none"
-                      style={{ color: 'var(--muted)' }}
-                    >
-                      {activeClusterNavIndex + 1}/{navClusterList.length}
-                    </span>
                     <button
                       type="button"
                       disabled={!nextNavCluster || busyAction}
                       onClick={() => nextNavCluster && void openCluster(nextNavCluster, false)}
-                      title={
-                        nextNavCluster
-                          ? `Следующая группа: ${nextNavCluster.name || 'без имени'} (])`
-                          : 'Последняя группа'
-                      }
+                      title={nextNavCluster ? `Следующая группа: ${nextNavCluster.name || 'без имени'} (])` : 'Последняя группа'}
                       aria-label="Следующая группа"
-                      className="w-7 h-8 flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-default hover:bg-[var(--surface-hover)] transition-colors"
-                      style={{ color: 'var(--text)' }}
+                      className={`${iconBtn} disabled:opacity-40 disabled:cursor-default`}
+                      style={tonal}
                     >
-                      <ChevronRight className="w-4 h-4" />
+                      <ChevronRight className="w-6 h-6" />
                     </button>
+                    <span className="px-2 text-sm font-medium tabular-nums select-none">
+                      {activeClusterNavIndex + 1}/{navClusterList.length}
+                    </span>
                   </div>
-                )}
-
-                {activeCluster.coverCropUrl &&
-                  (isOwner ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setClusterViewMode('frames');
-                        setDeleteCropMode(false);
-                        setDetachMode(false);
-                      }}
-                      title="Выбрать другую рамку для обложки"
-                      className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl overflow-hidden border shrink-0 cursor-pointer transition-opacity hover:opacity-85"
-                      style={{ borderColor: 'var(--accent-border)' }}
-                    >
-                      <img
-                        src={activeCluster.coverCropUrl}
-                        alt={activeCluster.name || 'Персонаж'}
-                        className="w-full h-full object-cover block"
-                      />
-                    </button>
-                  ) : (
-                    <img
-                      src={activeCluster.coverCropUrl}
-                      alt={activeCluster.name || 'Персонаж'}
-                      className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl object-cover border shrink-0"
-                      style={{ borderColor: 'var(--accent-border)' }}
-                    />
-                  ))}
-
-                {renaming ? (
-                  <form onSubmit={(e) => void handleSaveClusterName(e)} className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
+                ) : undefined
+              }
+              title={
+                renaming ? (
+                  <form onSubmit={(e) => void handleSaveClusterName(e)} className="flex flex-wrap items-center gap-2">
                     <input
                       type="text"
                       autoFocus
                       value={renameDraft}
                       onChange={(e) => setRenameDraft(e.target.value)}
                       placeholder="Имя персонажа"
-                      className="px-2.5 py-1.5 rounded-xl border text-xs focus:outline-none w-44 sm:w-48"
-                      style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--accent-border)', color: 'var(--text)' }}
+                      className="h-12 px-4 rounded-2xl text-base focus:outline-2 outline-[var(--md-primary)] w-full sm:w-56"
+                      style={{ backgroundColor: 'var(--md-surface)', color: 'var(--text)' }}
                     />
                     <input
                       type="text"
                       value={linkDraft}
                       onChange={(e) => setLinkDraft(e.target.value)}
                       placeholder="Ссылка (@ник или https://...)"
-                      className="px-2.5 py-1.5 rounded-xl border text-xs focus:outline-none w-48 sm:w-56"
-                      style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
+                      className="h-12 px-4 rounded-2xl text-base focus:outline-2 outline-[var(--md-primary)] w-full sm:w-64"
+                      style={{ backgroundColor: 'var(--md-surface)', color: 'var(--text)' }}
                     />
-                    <button
-                      type="submit"
-                      disabled={busyAction}
-                      aria-label="Сохранить"
-                      className="w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer shrink-0"
-                      style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                    >
-                      <Check className="w-4 h-4" />
+                    <button type="submit" disabled={busyAction} aria-label="Сохранить" className={iconBtn} style={filled}>
+                      <Check className="w-6 h-6" />
                     </button>
                     <button
                       type="button"
                       onClick={() => setRenaming(false)}
                       aria-label="Отмена"
-                      className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer shrink-0"
-                      style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
+                      className={iconBtn}
+                      style={tonal}
                     >
-                      <X className="w-4 h-4" />
+                      <X className="w-6 h-6" />
                     </button>
                   </form>
                 ) : (
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
-                      <div className="text-sm font-semibold truncate max-w-full" style={{ color: 'var(--text)' }}>
-                        {activeCluster.name || 'Без имени'}
-                      </div>
-                      {profileHref ? (
-                        <a
-                          href={profileHref}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-medium transition-colors hover:border-[var(--accent-border)] max-w-full sm:max-w-[200px]"
-                          style={{
-                            backgroundColor: 'var(--accent-soft)',
-                            borderColor: 'var(--accent-border)',
-                            color: 'var(--accent)',
-                          }}
-                        >
-                          <Link2 className="w-3 h-3 shrink-0" />
-                          <span className="truncate">{formatLinkLabel(activeCluster.link)}</span>
-                          <ArrowUpRight className="w-3 h-3 shrink-0" />
-                        </a>
-                      ) : activeCluster.link ? (
-                        <span
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] max-w-full sm:max-w-[200px] truncate"
-                          style={{
-                            backgroundColor: 'var(--surface-2)',
-                            borderColor: 'var(--border)',
-                            color: 'var(--text-2)',
-                          }}
-                        >
-                          <Link2 className="w-3 h-3 shrink-0" />
-                          <span className="truncate">{activeCluster.link}</span>
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="text-xs font-mono" style={{ color: 'var(--muted)' }}>
-                      {results.length} фото
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {!isOwner && (() => {
-                const canSuggest = !activeCluster.name?.trim() || !activeCluster.link?.trim();
-                const suggestLabel = !activeCluster.name?.trim() ? 'Предложить имя' : 'Добавить ссылку';
-                return (
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {results.length > 0 && (
-                      <ZipDownloadButton
-                        originalUrl={api.getSubjectZipUrl(activeCluster.id, { quality: 'original', hidePrivate })}
-                        webUrl={api.getSubjectZipUrl(activeCluster.id, { quality: 'web', hidePrivate })}
-                        count={results.length}
-                        variant="icon"
-                        onStartDownload={() => onToast('Архив собирается и начинает скачиваться…')}
-                      />
-                    )}
-                    {canSuggest && (
-                      <button
-                        type="button"
-                        onClick={openSuggestModal}
-                        title={suggestLabel}
-                        aria-label={suggestLabel}
-                        className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer transition-colors hover:border-[var(--accent-border)] shrink-0"
-                        style={{
-                          backgroundColor: !activeCluster.name?.trim() ? 'var(--accent-soft)' : 'var(--surface-2)',
-                          borderColor: !activeCluster.name?.trim() ? 'var(--accent-border)' : 'var(--border)',
-                          color: !activeCluster.name?.trim() ? 'var(--accent)' : 'var(--text)',
-                        }}
-                      >
-                        <PencilLine className="w-4 h-4" />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={openReportModal}
-                      title="Сообщить об ошибке распознавания или объединения"
-                      aria-label="Сообщить об ошибке"
-                      className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer transition-colors hover:border-[var(--private-border)] hover:text-[var(--private-text)] shrink-0"
-                      style={{
-                        backgroundColor: 'var(--surface-2)',
-                        borderColor: 'var(--border)',
-                        color: 'var(--muted)',
-                      }}
+                  <h2 className="font-brand text-[29px] md:text-[46px] break-words">{activeCluster.name || 'Без имени'}</h2>
+                )
+              }
+              subtitle={subjectSubtitle(activeCluster, results.length || activeCluster.photoCount)}
+              actions={
+                <>
+                  {profileHref ? (
+                    <a
+                      href={profileHref}
+                      target="_blank"
+                      rel="noreferrer"
+                      className={`${pill} !h-12 !px-5 max-w-full`}
+                      style={filled}
                     >
-                      <Flag className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                );
-              })()}
+                      <Link2 className="w-5 h-5" />
+                      <span className="truncate">{formatLinkLabel(activeCluster.link)}</span>
+                    </a>
+                  ) : activeCluster.link ? (
+                    <span className={`${pill} !h-12 !px-5 max-w-full !cursor-default`} style={tonal}>
+                      <Link2 className="w-5 h-5" />
+                      <span className="truncate">{activeCluster.link}</span>
+                    </span>
+                  ) : null}
+                </>
+              }
+              others={otherSubjects(activeCluster.id)}
+              onOpenOther={(s) => void openCluster(s)}
+            />
+            ) : (
+              <CharacterOverview
+                key={activeCluster.id}
+                cluster={activeCluster}
+                photoCount={results.length || activeCluster.photoCount}
+                archiveTotal={status?.totalPhotos}
+                subjects={subjects}
+                profileHref={profileHref}
+                profileLabel={formatLinkLabel(activeCluster.link || '')}
+                zip={
+                  results.length > 0
+                    ? {
+                        originalUrl: api.getSubjectZipUrl(activeCluster.id, { quality: 'original', hidePrivate }),
+                        webUrl: api.getSubjectZipUrl(activeCluster.id, { quality: 'web', hidePrivate }),
+                      }
+                    : undefined
+                }
+                onSuggest={openSuggestModal}
+                onReport={openReportModal}
+                onOpenSubject={(s) => void openCluster(s)}
+                onOpenAll={() => {
+                  setShowAllPeople(true);
+                  handleResetAll();
+                }}
+                onToast={(m) => onToast(m)}
+              />
+            )}
 
-              {isOwner && !renaming && (
-                <div className="flex items-center gap-1.5 flex-wrap relative">
-                  {results.length > 0 && (
-                    <ZipDownloadButton
-                      originalUrl={api.getSubjectZipUrl(activeCluster.id, { quality: 'original', hidePrivate })}
-                      webUrl={api.getSubjectZipUrl(activeCluster.id, { quality: 'web', hidePrivate })}
-                      count={results.length}
-                      label="Скачать ZIP"
-                      variant="icon"
-                      onStartDownload={() => onToast('Архив собирается и начинает скачиваться…')}
-                    />
-                  )}
+            {isOwner && !renaming && (
+              <div className="fyr-rise rounded-[28px] p-3 flex items-center gap-1.5 flex-wrap relative" style={panel}>
                   {/* Category Switcher (Люди / Животные / Другое) */}
                   <div
-                    className="inline-flex p-0.5 rounded-full border text-xs mr-1"
+                    className="inline-flex items-center h-10 p-1 rounded-full text-sm mr-1"
                     style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
                     role="group"
                     aria-label="Категория группы"
@@ -2096,7 +2011,7 @@ export function SearchView({
                           key={cat}
                           type="button"
                           onClick={() => void handleSetClusterCategory(activeCluster, cat)}
-                          className="px-2.5 py-1 rounded-full cursor-pointer transition-colors"
+                          className="h-full px-3 rounded-full cursor-pointer transition-colors"
                           style={
                             active
                               ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }
@@ -2111,7 +2026,7 @@ export function SearchView({
 
                   {/* Photos / Frames ("Рамки") Switcher */}
                   <div
-                    className="inline-flex items-center h-8 p-[3px] rounded-full border text-xs mr-1"
+                    className="inline-flex items-center h-10 p-1 rounded-full text-sm mr-1"
                     style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
                     role="group"
                     aria-label="Режим просмотра персонажа"
@@ -2156,10 +2071,10 @@ export function SearchView({
                     }}
                     title="Изменить имя и ссылку"
                     aria-label="Переименовать персонажа"
-                    className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
+                    className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer"
                     style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
                   >
-                    <Pencil className="w-3.5 h-3.5" />
+                    <Pencil className="w-5 h-5" />
                   </button>
 
               <button
@@ -2173,14 +2088,14 @@ export function SearchView({
                 }}
                 title="Сравнить и объединить с другими группами (M)"
                 aria-label="Сравнить и объединить"
-                className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
+                className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer"
                 style={{
                   backgroundColor: merging ? 'var(--accent-soft)' : 'var(--surface-2)',
                   borderColor: merging ? 'var(--accent-border)' : 'var(--border)',
                   color: merging ? 'var(--accent)' : 'var(--text-secondary)',
                 }}
               >
-                <GitMerge className="w-3.5 h-3.5" />
+                <GitMerge className="w-5 h-5" />
               </button>
 
               {clusterViewMode === 'photos' && (
@@ -2194,14 +2109,14 @@ export function SearchView({
                     }}
                     title={detachMode ? 'Выйти из режима открепления' : 'Открепить фото в отдельную группу'}
                     aria-label="Открепить фото"
-                    className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
+                    className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer"
                     style={{
                       backgroundColor: detachMode ? 'var(--accent-soft)' : 'var(--surface-2)',
                       borderColor: detachMode ? 'var(--accent-border)' : 'var(--border)',
                       color: detachMode ? 'var(--accent)' : 'var(--text-secondary)',
                     }}
                   >
-                    <Scissors className="w-3.5 h-3.5" />
+                    <Scissors className="w-5 h-5" />
                   </button>
 
                   <button
@@ -2213,14 +2128,14 @@ export function SearchView({
                     }}
                     title={deleteCropMode ? 'Выйти из режима удаления рамок' : 'Удалять отдельные рамки по клику'}
                     aria-label="Удалить рамки по клику"
-                    className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
+                    className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer"
                     style={{
                       backgroundColor: deleteCropMode ? 'var(--private-bg)' : 'var(--surface-2)',
                       borderColor: deleteCropMode ? 'var(--private-border)' : 'var(--border)',
                       color: deleteCropMode ? 'var(--private-text)' : 'var(--text-secondary)',
                     }}
                   >
-                    <Scan className="w-3.5 h-3.5" />
+                    <Scan className="w-5 h-5" />
                   </button>
                 </>
               )}
@@ -2230,14 +2145,14 @@ export function SearchView({
                 onClick={() => void handleToggleHideCluster()}
                 title={activeCluster.isHidden ? 'Показать в списке' : 'Скрыть из списка'}
                 aria-label={activeCluster.isHidden ? 'Показать' : 'Скрыть'}
-                className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
+                className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer"
                 style={{
                   backgroundColor: activeCluster.isHidden ? 'var(--private-bg)' : 'var(--surface-2)',
                   borderColor: activeCluster.isHidden ? 'var(--private-border)' : 'var(--border)',
                   color: activeCluster.isHidden ? 'var(--private-text)' : 'var(--text-secondary)',
                 }}
               >
-                {activeCluster.isHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                {activeCluster.isHidden ? <Eye className="w-5 h-5" /> : <EyeOff className="w-5 h-5" />}
               </button>
 
                   <button
@@ -2246,30 +2161,29 @@ export function SearchView({
                     onClick={() => void handleDeleteCluster(activeCluster)}
                     title="Удалить все рамки этой группы (фото останутся)"
                     aria-label="Удалить все рамки группы"
-                    className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
+                    className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer"
                     style={{
                       backgroundColor: 'var(--surface-2)',
                       borderColor: 'var(--border)',
                       color: 'var(--private-text)',
                     }}
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Trash2 className="w-5 h-5" />
                   </button>
                 </div>
               )}
-            </div>
 
             {/* Pending guest suggestions for this specific person (owner) */}
             {activeSuggestions.length > 0 && (
               <div
-                className="rounded-2xl border p-3.5 space-y-2.5"
+                className="fyr-rise rounded-[28px] p-5 space-y-2.5"
                 style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--accent-border)' }}
               >
-                <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--text)' }}>
+                <div className="flex items-center gap-2 text-sm font-medium" style={{ color: 'var(--text)' }}>
                   <span className="w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--accent)' }} />
                   <span>Предложения от гостей</span>
                   <span
-                    className="px-2 py-0.5 rounded-full text-[11px] font-mono"
+                    className="px-2 py-0.5 rounded-full text-xs"
                     style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
                   >
                     {activeSuggestions.length}
@@ -2281,7 +2195,7 @@ export function SearchView({
                     return (
                       <div
                         key={sug.id}
-                        className="rounded-xl border p-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs"
+                        className="rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2.5 text-xs"
                         style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
                       >
                         <div className="min-w-0 space-y-0.5">
@@ -2300,14 +2214,14 @@ export function SearchView({
                                 style={{ color: 'var(--accent)' }}
                               >
                                 <span>{formatLinkLabel(sug.suggestedLink)}</span>
-                                <ArrowUpRight className="w-3 h-3" />
+                                <ArrowUpRight className="w-4 h-4" />
                               </a>
                             ) : sug.suggestedLink ? (
                               <span style={{ color: 'var(--text-2)' }}>{sug.suggestedLink}</span>
                             ) : null}
                           </div>
                           {sug.note && (
-                            <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                            <p className="text-xs" style={{ color: 'var(--muted)' }}>
                               {sug.note}
                             </p>
                           )}
@@ -2317,20 +2231,20 @@ export function SearchView({
                             type="button"
                             disabled={busyAction}
                             onClick={() => void handleApproveSuggestion(sug)}
-                            className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold cursor-pointer"
+                            className="inline-flex items-center gap-1 h-9 px-4 rounded-full text-sm font-medium cursor-pointer"
                             style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
                           >
-                            <Check className="w-3.5 h-3.5" />
+                            <Check className="w-5 h-5" />
                             <span>Принять</span>
                           </button>
                           <button
                             type="button"
                             disabled={busyAction}
                             onClick={() => void handleRejectSuggestion(sug)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs cursor-pointer"
+                            className="inline-flex items-center gap-1 h-9 px-4 rounded-full text-sm font-medium cursor-pointer"
                             style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
                           >
-                            <X className="w-3.5 h-3.5" />
+                            <X className="w-5 h-5" />
                             <span>Отклонить</span>
                           </button>
                         </div>
@@ -2343,14 +2257,14 @@ export function SearchView({
 
             {isOwner && activeReports.length > 0 && (
               <div
-                className="rounded-2xl border p-3.5 space-y-2.5"
+                className="fyr-rise rounded-[28px] p-5 space-y-2.5"
                 style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--private-border)' }}
               >
-                <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--text)' }}>
-                  <AlertTriangle className="w-3.5 h-3.5" style={{ color: 'var(--private-text)' }} />
+                <div className="flex items-center gap-2 text-sm font-medium" style={{ color: 'var(--text)' }}>
+                  <AlertTriangle className="w-5 h-5" style={{ color: 'var(--private-text)' }} />
                   <span>Репорты об ошибках по этой группе</span>
                   <span
-                    className="px-2 py-0.5 rounded-full text-[11px] font-mono"
+                    className="px-2 py-0.5 rounded-full text-xs"
                     style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
                   >
                     {activeReports.length}
@@ -2360,19 +2274,19 @@ export function SearchView({
                   {activeReports.map((rep) => (
                     <div
                       key={rep.id}
-                      className="rounded-xl border p-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs"
+                      className="rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2.5 text-xs"
                       style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
                     >
                       <div className="min-w-0 space-y-1.5 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span
-                            className="px-2 py-0.5 rounded-full text-[11px] font-medium"
+                            className="px-2 py-0.5 rounded-full text-xs font-medium"
                             style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
                           >
                             {REPORT_KIND_META[rep.kind].short}
                           </span>
                           {rep.targetClusterId && (
-                            <span className="inline-flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--text-2)' }}>
+                            <span className="inline-flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-2)' }}>
                               <span>Дубликат с:</span>
                               {rep.targetClusterCoverUrl && (
                                 <img src={rep.targetClusterCoverUrl} alt="" className="w-5 h-5 rounded-md object-cover" />
@@ -2395,7 +2309,7 @@ export function SearchView({
                           </div>
                         )}
                         {rep.note && (
-                          <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                          <p className="text-xs" style={{ color: 'var(--muted)' }}>
                             {rep.note}
                           </p>
                         )}
@@ -2406,10 +2320,10 @@ export function SearchView({
                             type="button"
                             disabled={busyAction}
                             onClick={() => void handleResolveReport(rep, 'merge')}
-                            className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold cursor-pointer"
+                            className="inline-flex items-center gap-1 h-9 px-4 rounded-full text-sm font-medium cursor-pointer"
                             style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
                           >
-                            <GitMerge className="w-3.5 h-3.5" />
+                            <GitMerge className="w-5 h-5" />
                             <span>Объединить</span>
                           </button>
                         )}
@@ -2418,10 +2332,10 @@ export function SearchView({
                             type="button"
                             disabled={busyAction}
                             onClick={() => void handleResolveReport(rep, 'detach')}
-                            className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold cursor-pointer"
+                            className="inline-flex items-center gap-1 h-9 px-4 rounded-full text-sm font-medium cursor-pointer"
                             style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
                           >
-                            <Scissors className="w-3.5 h-3.5" />
+                            <Scissors className="w-5 h-5" />
                             <span>Открепить ({rep.photoIds.length})</span>
                           </button>
                         )}
@@ -2430,10 +2344,10 @@ export function SearchView({
                             type="button"
                             disabled={busyAction}
                             onClick={() => void handleResolveReport(rep, 'hide')}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border cursor-pointer"
+                            className="inline-flex items-center gap-1 h-9 px-4 rounded-full text-sm font-medium border cursor-pointer"
                             style={{ borderColor: 'var(--border-strong)', color: 'var(--text)' }}
                           >
-                            <EyeOff className="w-3.5 h-3.5" />
+                            <EyeOff className="w-5 h-5" />
                             <span>Скрыть</span>
                           </button>
                         )}
@@ -2441,20 +2355,20 @@ export function SearchView({
                           type="button"
                           disabled={busyAction}
                           onClick={() => void handleResolveReport(rep, 'resolve')}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs cursor-pointer"
+                          className="inline-flex items-center gap-1 h-9 px-4 rounded-full text-sm font-medium cursor-pointer"
                           style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
                         >
-                          <Check className="w-3.5 h-3.5" />
+                          <Check className="w-5 h-5" />
                           <span>Решено</span>
                         </button>
                         <button
                           type="button"
                           disabled={busyAction}
                           onClick={() => void handleResolveReport(rep, 'dismiss')}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs cursor-pointer"
+                          className="inline-flex items-center gap-1 h-9 px-4 rounded-full text-sm font-medium cursor-pointer"
                           style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
                         >
-                          <X className="w-3.5 h-3.5" />
+                          <X className="w-5 h-5" />
                           <span>Отклонить</span>
                         </button>
                       </div>
@@ -2471,7 +2385,7 @@ export function SearchView({
       {showSubjectsHome && (() => {
         const personSubjectsAll = subjects.filter((s) => (s.category || 'person') === 'person');
         const animalSubjects = subjects.filter((s) => s.category === 'animal');
-        const otherSubjects = subjects.filter((s) => s.category === 'other');
+        const otherSubjectsList = subjects.filter((s) => s.category === 'other');
 
         const primaryPersonSubjects = personSubjectsAll.filter(
           (s) => s.photoCount >= 2 || Boolean(s.name) || s.isHidden
@@ -2483,11 +2397,8 @@ export function SearchView({
             ? personSubjectsAll
             : primaryPersonSubjects;
         const totalVisibleSubjects =
-          visiblePersonSubjects.length + animalSubjects.length + otherSubjects.length;
+          visiblePersonSubjects.length + animalSubjects.length + otherSubjectsList.length;
         const placeCards = facets.placeCards || [];
-        const scrollStrip = (ref: React.RefObject<HTMLDivElement | null>, dir: -1 | 1) => {
-          ref.current?.scrollBy({ left: dir * 420, behavior: 'smooth' });
-        };
 
         const renderPersonCard = (sub: SubjectCluster) => {
           const isPickedForMerge = isOwner && batchMergeMode && selectedPeopleMergeIds.has(sub.id);
@@ -2498,10 +2409,17 @@ export function SearchView({
                 ? 'animal'
                 : 'person'
               : quickCategoryTarget;
+          const ring = isPickedForMerge
+            ? 'var(--accent)'
+            : isOwner && quickDeletePeopleMode
+              ? 'var(--private-border)'
+              : isOwner && quickCategoryMode && curCat !== quickCategoryTarget
+                ? 'var(--accent-border)'
+                : 'transparent';
           return (
             <div
               key={sub.id}
-              className={`group relative ${sub.isHidden ? 'opacity-50' : ''}`}
+              className={`group fs-press relative ${sub.isHidden ? 'opacity-50' : ''}`}
             >
               <button
                 type="button"
@@ -2516,67 +2434,61 @@ export function SearchView({
                     void openCluster(sub);
                   }
                 }}
-                className="w-full block relative aspect-[4/5] rounded-2xl overflow-hidden border-2 text-left cursor-pointer transition-all duration-200 group-hover:border-[var(--accent-border)]"
-                style={{
-                  backgroundColor: 'var(--surface-2)',
-                  borderColor: isPickedForMerge
-                    ? 'var(--accent)'
-                    : isOwner && quickDeletePeopleMode
-                      ? 'var(--private-border)'
-                      : isOwner && quickCategoryMode && curCat !== quickCategoryTarget
-                        ? 'var(--accent-border)'
-                        : 'var(--border)',
-                }}
+                className="w-full block text-left cursor-pointer"
               >
-                <img
-                  src={sub.coverCropUrl}
-                  alt={sub.name || 'Персонаж'}
-                  loading="lazy"
-                  decoding="async"
-                  className="w-full h-full object-cover block transition-transform duration-300 group-hover:scale-105"
-                />
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/80 via-black/35 to-transparent" />
-                <div className="absolute inset-x-2.5 bottom-2.5 flex items-end justify-between gap-1.5">
-                  <span className="text-xs font-medium text-white truncate drop-shadow">
-                    {sub.name || 'без имени'}
+                <span
+                  className="block relative aspect-square overflow-hidden"
+                  style={{
+                    background: 'var(--surface-2)',
+                    borderRadius: isPickedForMerge ? 48 : 28,
+                    boxShadow: `0 0 0 3px ${ring}`,
+                    transition: 'border-radius 320ms var(--ease-emphasized), box-shadow 200ms var(--ease-emphasized)',
+                  }}
+                >
+                  <img
+                    src={sub.coverCropUrl}
+                    alt={sub.name}
+                    loading="lazy"
+                    decoding="async"
+                    className="w-full h-full object-cover block transition-transform duration-500 group-hover:scale-105"
+                  />
+                  {isOwner && batchMergeMode && (
+                    <span
+                      className="absolute top-2 right-2 w-8 h-8 rounded-full flex items-center justify-center"
+                      style={isPickedForMerge ? filled : { background: 'var(--md-surface)', color: 'var(--text-2)' }}
+                    >
+                      {isPickedForMerge && <Check className="w-5 h-5" />}
+                    </span>
+                  )}
+                  {isOwner && quickDeletePeopleMode && !batchMergeMode && (
+                    <span
+                      className="absolute top-2 right-2 w-8 h-8 rounded-full flex items-center justify-center"
+                      style={{ background: 'var(--danger)', color: 'var(--md-surface)' }}
+                    >
+                      <X className="w-5 h-5" />
+                    </span>
+                  )}
+                  {isOwner && quickCategoryMode && !batchMergeMode && !quickDeletePeopleMode && (
+                    <span
+                      className="absolute top-2 right-2 px-3 py-1 rounded-full text-xs font-medium"
+                      style={curCat === quickCategoryTarget ? { background: 'var(--md-surface)', color: 'var(--text)' } : filled}
+                    >
+                      {curCat === quickCategoryTarget
+                        ? quickCategoryTarget === 'person'
+                          ? '→ животные'
+                          : '→ люди'
+                        : `→ ${SUBJECT_CATEGORY_LABELS[quickCategoryTarget].section}`}
+                    </span>
+                  )}
+                </span>
+                <span className="block px-1 pt-2 text-center">
+                  {(sub.name || isOwner) && (
+                    <span className="block text-base font-medium truncate">{sub.name || 'без имени'}</span>
+                  )}
+                  <span className="block text-sm" style={{ color: 'var(--text-2)' }}>
+                    {sub.photoCount} фото
                   </span>
-                  <span className="text-[10px] font-mono text-white/80 shrink-0 tabular-nums">
-                    {sub.photoCount}
-                  </span>
-                </div>
-                {isOwner && batchMergeMode && (
-                  <span
-                    className="absolute top-2 right-2 w-6 h-6 rounded-full border-2 flex items-center justify-center shadow-md transition-colors"
-                    style={
-                      isPickedForMerge
-                        ? { backgroundColor: 'var(--accent)', borderColor: 'var(--accent)', color: '#fff' }
-                        : { backgroundColor: 'rgba(0,0,0,0.4)', borderColor: 'rgba(255,255,255,0.85)', color: '#fff' }
-                    }
-                  >
-                    {isPickedForMerge && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                  </span>
-                )}
-                {isOwner && quickDeletePeopleMode && !batchMergeMode && (
-                  <span className="absolute top-2 right-2 w-6 h-6 rounded-full bg-red-600 text-white flex items-center justify-center shadow-md">
-                    <X className="w-3.5 h-3.5 stroke-[2.5]" />
-                  </span>
-                )}
-                {isOwner && quickCategoryMode && !batchMergeMode && !quickDeletePeopleMode && (
-                  <span
-                    className="absolute top-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-medium shadow-md backdrop-blur-sm"
-                    style={
-                      curCat === quickCategoryTarget
-                        ? { backgroundColor: 'rgba(0,0,0,0.68)', color: 'rgba(255,255,255,0.9)' }
-                        : { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }
-                    }
-                  >
-                    {curCat === quickCategoryTarget
-                      ? quickCategoryTarget === 'person'
-                        ? '→ животные'
-                        : '→ люди'
-                      : `→ ${SUBJECT_CATEGORY_LABELS[quickCategoryTarget].section}`}
-                  </span>
-                )}
+                </span>
               </button>
               {isOwner && !quickDeletePeopleMode && !batchMergeMode && !quickCategoryMode && (
                 <button
@@ -2587,55 +2499,53 @@ export function SearchView({
                     e.stopPropagation();
                     void handleDeleteCluster(sub);
                   }}
-                  className="absolute top-2 right-2 w-6 h-6 rounded-full bg-black/65 text-white/85 hover:bg-red-500 hover:text-white flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                  className="absolute top-2 right-2 w-8 h-8 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 cursor-pointer"
+                  style={{ background: 'var(--md-surface)', color: 'var(--danger)' }}
                 >
-                  <Trash2 className="w-3 h-3" />
+                  <Trash2 className="w-4 h-4" />
                 </button>
               )}
             </div>
           );
         };
 
-        const renderPlaceCard = (pl: PlaceCard) => (
-          <button
-            key={pl.name}
-            type="button"
-            onClick={() => {
-              clearSpecialModes();
-              setQuery(pl.name);
-              void runTextSearch(pl.name, { mode: 'text' });
-            }}
-            className="group relative w-full block aspect-[5/4] rounded-2xl overflow-hidden border text-left cursor-pointer transition-all duration-200 hover:border-[var(--accent-border)]"
-            style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-          >
-            <img
-              src={pl.coverUrl}
-              alt={pl.name}
-              loading="lazy"
-              decoding="async"
-              className="w-full h-full object-cover block transition-transform duration-300 group-hover:scale-105"
-            />
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/80 via-black/35 to-transparent" />
-            <div className="absolute inset-x-3 bottom-2.5 flex items-end justify-between gap-2">
-              <span className="text-[13px] font-semibold text-white truncate drop-shadow">{pl.name}</span>
-              <span className="text-[11px] font-mono text-white/80 shrink-0 tabular-nums">{pl.count}</span>
+        const peopleOpen =
+          showAllPeople ?? (isOwner || showSingletons || showHiddenSubjects);
+        const peopleSectionOpen = peopleOpen || quickCategoryMode || batchMergeMode || quickDeletePeopleMode;
+        const panelPeople = [...visiblePersonSubjects, ...animalSubjects]
+          .filter((s) => !s.isHidden)
+          .sort((a, b) => Number(Boolean(b.name.trim())) - Number(Boolean(a.name.trim())) || b.photoCount - a.photoCount);
+        const cardGrid = 'grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-x-3 gap-y-5';
+        const toolBtn = 'inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-sm font-medium cursor-pointer';
+        const emptyPeople = isIndexingNow ? (
+          <>
+            <Loader2 className="w-8 h-8 animate-spin" style={{ color: 'var(--accent)' }} />
+            <div className="text-base font-medium">
+              {status?.modelProgress || `Индексация фото: ${status?.indexedPhotos || 0} / ${status?.totalPhotos || 0}`}
             </div>
-          </button>
+          </>
+        ) : (
+          <>
+            <PawPrint className="w-8 h-8" style={{ color: 'var(--text-2)' }} />
+            <div className="text-base font-medium">
+              {subjects.length > 0 ? 'Здесь пока пусто' : 'Сьюты и лица появятся после индексации'}
+            </div>
+          </>
         );
 
         return (
-          <div className="space-y-8">
+          <div className="space-y-8 md:space-y-10">
             {/* Owner Moderation Queue: Pending Guest Name & Link Suggestions */}
             {isOwner && pendingSuggestions.length > 0 && (
               <section
-                className="rounded-2xl border p-4 space-y-3"
+                className="fyr-rise rounded-[28px] p-5 space-y-3"
                 style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--accent-border)' }}
               >
-                <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--text)' }}>
+                <div className="flex items-center gap-2 text-sm font-medium" style={{ color: 'var(--text)' }}>
                   <span className="w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--accent)' }} />
                   <span>Заявки на имена и ссылки</span>
                   <span
-                    className="px-2 py-0.5 rounded-full text-[11px] font-mono"
+                    className="px-2 py-0.5 rounded-full text-xs"
                     style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
                   >
                     {pendingSuggestions.length}
@@ -2648,7 +2558,7 @@ export function SearchView({
                     return (
                       <div
                         key={sug.id}
-                        className="rounded-xl border p-2.5 flex flex-wrap items-center justify-between gap-3"
+                        className="rounded-2xl p-3 flex flex-wrap items-center justify-between gap-3"
                         style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
                       >
                         <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -2671,7 +2581,7 @@ export function SearchView({
                                 );
                               }}
                               title="Открыть персонажа"
-                              className="w-11 h-11 rounded-xl overflow-hidden border shrink-0 cursor-pointer"
+                              className="w-11 h-11 rounded-xl overflow-hidden shrink-0 cursor-pointer"
                               style={{ borderColor: 'var(--border)' }}
                             >
                               <img src={sug.coverCropUrl} alt="" className="w-full h-full object-cover block" />
@@ -2693,21 +2603,21 @@ export function SearchView({
                                   href={href}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[11px] hover:underline"
+                                  className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-xs hover:underline"
                                   style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
                                 >
-                                  <Link2 className="w-3 h-3" />
+                                  <Link2 className="w-4 h-4" />
                                   <span>{formatLinkLabel(sug.suggestedLink)}</span>
-                                  <ArrowUpRight className="w-3 h-3" />
+                                  <ArrowUpRight className="w-4 h-4" />
                                 </a>
                               ) : sug.suggestedLink ? (
-                                <span className="text-[11px]" style={{ color: 'var(--text-2)' }}>
+                                <span className="text-xs" style={{ color: 'var(--text-2)' }}>
                                   {sug.suggestedLink}
                                 </span>
                               ) : null}
                             </div>
                             {sug.note && (
-                              <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                              <div className="text-xs" style={{ color: 'var(--muted)' }}>
                                 {sug.note}
                               </div>
                             )}
@@ -2719,20 +2629,20 @@ export function SearchView({
                             type="button"
                             disabled={busyAction}
                             onClick={() => void handleApproveSuggestion(sug)}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+                            className="inline-flex items-center gap-1 h-9 px-4 rounded-full text-sm font-medium cursor-pointer"
                             style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
                           >
-                            <Check className="w-3.5 h-3.5" />
+                            <Check className="w-5 h-5" />
                             <span>Принять</span>
                           </button>
                           <button
                             type="button"
                             disabled={busyAction}
                             onClick={() => void handleRejectSuggestion(sug)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs cursor-pointer"
+                            className="inline-flex items-center gap-1 h-9 px-4 rounded-full text-sm font-medium cursor-pointer"
                             style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
                           >
-                            <X className="w-3.5 h-3.5" />
+                            <X className="w-5 h-5" />
                             <span>Отклонить</span>
                           </button>
                         </div>
@@ -2746,14 +2656,14 @@ export function SearchView({
             {/* Owner Moderation Queue: Guest Recognition / Merge Reports */}
             {isOwner && pendingReports.length > 0 && (
               <section
-                className="rounded-2xl border p-4 space-y-3"
+                className="fyr-rise rounded-[28px] p-5 space-y-3"
                 style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--private-border)' }}
               >
-                <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--text)' }}>
-                  <AlertTriangle className="w-3.5 h-3.5" style={{ color: 'var(--private-text)' }} />
+                <div className="flex items-center gap-2 text-sm font-medium" style={{ color: 'var(--text)' }}>
+                  <AlertTriangle className="w-5 h-5" style={{ color: 'var(--private-text)' }} />
                   <span>Репорты об ошибках распознавания и объединения</span>
                   <span
-                    className="px-2 py-0.5 rounded-full text-[11px] font-mono"
+                    className="px-2 py-0.5 rounded-full text-xs"
                     style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
                   >
                     {pendingReports.length}
@@ -2765,7 +2675,7 @@ export function SearchView({
                     return (
                       <div
                         key={rep.id}
-                        className="rounded-xl border p-3 flex flex-wrap items-center justify-between gap-3"
+                        className="rounded-2xl p-3 flex flex-wrap items-center justify-between gap-3"
                         style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
                       >
                         <div className="flex items-start gap-3 min-w-0 flex-1">
@@ -2773,7 +2683,7 @@ export function SearchView({
                             <button
                               type="button"
                               onClick={() => targetCluster && void openCluster(targetCluster)}
-                              className="w-11 h-11 rounded-xl overflow-hidden border shrink-0 cursor-pointer"
+                              className="w-11 h-11 rounded-xl overflow-hidden shrink-0 cursor-pointer"
                               style={{ borderColor: 'var(--border)' }}
                               title="Открыть группу"
                             >
@@ -2791,18 +2701,18 @@ export function SearchView({
                                 {rep.clusterName || 'без имени'}
                               </button>
                               <span
-                                className="px-2 py-0.5 rounded-full text-[11px] font-medium"
+                                className="px-2 py-0.5 rounded-full text-xs font-medium"
                                 style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
                               >
                                 {REPORT_KIND_META[rep.kind].short}
                               </span>
-                              <span className="text-[11px] font-mono" style={{ color: 'var(--muted)' }}>
+                              <span className="text-xs" style={{ color: 'var(--muted)' }}>
                                 {rep.clusterPhotoCount} фото
                               </span>
                             </div>
 
                             {rep.targetClusterId && (
-                              <div className="flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--text-2)' }}>
+                              <div className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-2)' }}>
                                 <span>Похожая группа:</span>
                                 {rep.targetClusterCoverUrl && (
                                   <img
@@ -2831,7 +2741,7 @@ export function SearchView({
                             )}
 
                             {rep.note && (
-                              <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                              <div className="text-xs" style={{ color: 'var(--muted)' }}>
                                 {rep.note}
                               </div>
                             )}
@@ -2843,7 +2753,7 @@ export function SearchView({
                             <button
                               type="button"
                               onClick={() => void openCluster(targetCluster)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs border cursor-pointer hover:bg-[var(--surface-hover)]"
+                              className="inline-flex items-center gap-1 h-9 px-4 rounded-full text-sm font-medium border cursor-pointer hover:bg-[var(--surface-hover)]"
                               style={{ borderColor: 'var(--border-strong)', color: 'var(--text)' }}
                             >
                               <span>Открыть</span>
@@ -2854,10 +2764,10 @@ export function SearchView({
                               type="button"
                               disabled={busyAction}
                               onClick={() => void handleResolveReport(rep, 'merge')}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+                              className="inline-flex items-center gap-1 h-9 px-4 rounded-full text-sm font-medium cursor-pointer"
                               style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
                             >
-                              <GitMerge className="w-3.5 h-3.5" />
+                              <GitMerge className="w-5 h-5" />
                               <span>Объединить</span>
                             </button>
                           )}
@@ -2866,10 +2776,10 @@ export function SearchView({
                               type="button"
                               disabled={busyAction}
                               onClick={() => void handleResolveReport(rep, 'detach')}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+                              className="inline-flex items-center gap-1 h-9 px-4 rounded-full text-sm font-medium cursor-pointer"
                               style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
                             >
-                              <Scissors className="w-3.5 h-3.5" />
+                              <Scissors className="w-5 h-5" />
                               <span>Открепить ({rep.photoIds.length})</span>
                             </button>
                           )}
@@ -2878,10 +2788,10 @@ export function SearchView({
                               type="button"
                               disabled={busyAction}
                               onClick={() => void handleResolveReport(rep, 'hide')}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs border cursor-pointer"
+                              className="inline-flex items-center gap-1 h-9 px-4 rounded-full text-sm font-medium border cursor-pointer"
                               style={{ borderColor: 'var(--border-strong)', color: 'var(--text)' }}
                             >
-                              <EyeOff className="w-3.5 h-3.5" />
+                              <EyeOff className="w-5 h-5" />
                               <span>Скрыть</span>
                             </button>
                           )}
@@ -2889,20 +2799,20 @@ export function SearchView({
                             type="button"
                             disabled={busyAction}
                             onClick={() => void handleResolveReport(rep, 'resolve')}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs cursor-pointer"
+                            className="inline-flex items-center gap-1 h-9 px-4 rounded-full text-sm font-medium cursor-pointer"
                             style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
                           >
-                            <Check className="w-3.5 h-3.5" />
+                            <Check className="w-5 h-5" />
                             <span>Решено</span>
                           </button>
                           <button
                             type="button"
                             disabled={busyAction}
                             onClick={() => void handleResolveReport(rep, 'dismiss')}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs cursor-pointer"
+                            className="inline-flex items-center gap-1 h-9 px-4 rounded-full text-sm font-medium cursor-pointer"
                             style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
                           >
-                            <X className="w-3.5 h-3.5" />
+                            <X className="w-5 h-5" />
                             <span>Отклонить</span>
                           </button>
                         </div>
@@ -2913,32 +2823,62 @@ export function SearchView({
               </section>
             )}
 
-            {/* Section 1: люди */}
-            <section className="space-y-3">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text)' }}>
-                    люди
-                  </h2>
-                  {visiblePersonSubjects.length > 0 && (
-                    <span
-                      className="text-xs font-mono px-2 py-0.5 rounded-full tabular-nums"
-                      style={{ backgroundColor: 'var(--surface-2)', color: 'var(--muted)' }}
-                    >
-                      {visiblePersonSubjects.length}
-                    </span>
-                  )}
-                </div>
+            <div
+              className="grid lg:grid-cols-[1fr_2.16fr] gap-8 lg:gap-4"
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDraggingOver(true);
+              }}
+              onDragLeave={() => setDraggingOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDraggingOver(false);
+                const file = e.dataTransfer.files?.[0];
+                if (file) void runImageFileSearch(file);
+              }}
+            >
+              <FindByPhoto
+                faces={panelPeople}
+                dragging={draggingOver}
+                onPick={() => imageInputRef.current?.click()}
+              />
+              <PeoplePanel
+                people={panelPeople}
+                loading={loadingSubjects}
+                open={peopleSectionOpen}
+                empty={emptyPeople}
+                onToggleAll={() => {
+                  setShowAllPeople(!peopleSectionOpen);
+                  if (peopleSectionOpen) {
+                    setQuickCategoryMode(false);
+                    setBatchMergeMode(false);
+                    setSelectedPeopleMergeIds(new Set());
+                    setQuickDeletePeopleMode(false);
+                  } else {
+                    window.setTimeout(
+                      () => peopleListRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
+                      60
+                    );
+                  }
+                }}
+                onOpen={(s) => void openCluster(s)}
+              />
+            </div>
+
+            {peopleSectionOpen && (totalVisibleSubjects > 0 || isOwner) && (
+            <section className="fs-expand space-y-4">
+              <div ref={peopleListRef} className="flex items-center justify-between gap-2 flex-wrap">
+                <h2 className="font-brand text-[20px] md:text-[23px]">Все персонажи</h2>
 
                 <div className="flex items-center gap-2 flex-wrap">
                   {isOwner && primaryPersonSubjects.length > 0 && singletonCount > 0 && (
                     <button
                       type="button"
                       onClick={() => setShowSingletons((v) => !v)}
-                      className="text-xs px-2.5 py-1 rounded-full cursor-pointer transition-colors"
+                      className={toolBtn}
                       style={{ color: showSingletons ? 'var(--accent)' : 'var(--muted)' }}
                     >
-                      {showSingletons ? 'скрыть одиночные' : `одиночные (${singletonCount})`}
+                      {showSingletons ? 'Скрыть одиночные' : `Одиночные (${singletonCount})`}
                     </button>
                   )}
 
@@ -2946,10 +2886,10 @@ export function SearchView({
                     <button
                       type="button"
                       onClick={() => setShowHiddenSubjects((v) => !v)}
-                      className="text-xs px-2.5 py-1 rounded-full cursor-pointer transition-colors"
+                      className={toolBtn}
                       style={{ color: showHiddenSubjects ? 'var(--accent)' : 'var(--muted)' }}
                     >
-                      {showHiddenSubjects ? 'без скрытых' : 'скрытые'}
+                      {showHiddenSubjects ? 'Без скрытых' : 'Скрытые'}
                     </button>
                   )}
 
@@ -2967,7 +2907,7 @@ export function SearchView({
                           return next;
                         });
                       }}
-                      className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full border cursor-pointer transition-colors"
+                      className={toolBtn}
                       style={
                         quickCategoryMode
                           ? {
@@ -2982,8 +2922,8 @@ export function SearchView({
                             }
                       }
                     >
-                      <Tag className="w-3.5 h-3.5" />
-                      <span>{quickCategoryMode ? 'готово' : 'категории'}</span>
+                      <Tag className="w-5 h-5" />
+                      <span>{quickCategoryMode ? 'Готово' : 'Категории'}</span>
                     </button>
                   )}
 
@@ -3002,7 +2942,7 @@ export function SearchView({
                           return next;
                         });
                       }}
-                      className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full border cursor-pointer transition-colors"
+                      className={toolBtn}
                       style={
                         batchMergeMode
                           ? {
@@ -3017,8 +2957,8 @@ export function SearchView({
                             }
                       }
                     >
-                      <GitMerge className="w-3.5 h-3.5" />
-                      <span>{batchMergeMode ? 'готово' : 'объединить'}</span>
+                      <GitMerge className="w-5 h-5" />
+                      <span>{batchMergeMode ? 'Готово' : 'Объединить'}</span>
                     </button>
                   )}
 
@@ -3036,7 +2976,7 @@ export function SearchView({
                           return next;
                         });
                       }}
-                      className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full border cursor-pointer transition-colors"
+                      className={toolBtn}
                       style={
                         quickDeletePeopleMode
                           ? {
@@ -3051,8 +2991,8 @@ export function SearchView({
                             }
                       }
                     >
-                      <Scan className="w-3.5 h-3.5" />
-                      <span>{quickDeletePeopleMode ? 'готово' : 'удалять рамки'}</span>
+                      <Scan className="w-5 h-5" />
+                      <span>{quickDeletePeopleMode ? 'Готово' : 'Удалять рамки'}</span>
                     </button>
                   )}
 
@@ -3069,7 +3009,7 @@ export function SearchView({
 
               {isOwner && quickCategoryMode && (
                 <div
-                  className="rounded-xl border px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  className="fs-expand rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs"
                   style={{
                     backgroundColor: 'var(--accent-soft)',
                     borderColor: 'var(--accent-border)',
@@ -3104,7 +3044,7 @@ export function SearchView({
                                 : { color: 'var(--text-secondary)' }
                             }
                           >
-                            <Icon className="w-3 h-3" />
+                            <Icon className="w-4 h-4" />
                             <span>{label}</span>
                           </button>
                         );
@@ -3114,7 +3054,7 @@ export function SearchView({
                   <button
                     type="button"
                     onClick={() => setQuickCategoryMode(false)}
-                    className="font-medium underline cursor-pointer shrink-0"
+                    className="h-9 px-4 rounded-full font-medium cursor-pointer hover:bg-[var(--accent-soft)] shrink-0"
                   >
                     Готово
                   </button>
@@ -3123,7 +3063,7 @@ export function SearchView({
 
               {isOwner && batchMergeMode && (
                 <div
-                  className="rounded-xl border px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  className="fs-expand rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs"
                   style={{
                     backgroundColor: 'var(--accent-soft)',
                     borderColor: 'var(--accent-border)',
@@ -3147,7 +3087,7 @@ export function SearchView({
                       type="button"
                       disabled={busyAction || selectedPeopleMergeIds.size < 2}
                       onClick={() => void handleMergeSelectedFromGrid()}
-                      className="px-3 py-1 rounded-full text-xs font-semibold cursor-pointer disabled:opacity-45"
+                      className="h-9 px-4 rounded-full text-sm font-medium cursor-pointer disabled:opacity-45"
                       style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
                     >
                       Объединить ({selectedPeopleMergeIds.size})
@@ -3158,7 +3098,7 @@ export function SearchView({
                         setBatchMergeMode(false);
                         setSelectedPeopleMergeIds(new Set());
                       }}
-                      className="font-medium underline cursor-pointer"
+                      className="h-9 px-4 rounded-full font-medium cursor-pointer hover:bg-[var(--accent-soft)]"
                     >
                       Готово
                     </button>
@@ -3168,7 +3108,7 @@ export function SearchView({
 
               {isOwner && quickDeletePeopleMode && (
                 <div
-                  className="rounded-xl border px-3.5 py-2 flex items-center justify-between gap-2 text-xs"
+                  className="fs-expand rounded-2xl px-4 py-3 flex items-center justify-between gap-2 text-xs"
                   style={{
                     backgroundColor: 'var(--private-bg)',
                     borderColor: 'var(--private-border)',
@@ -3181,175 +3121,49 @@ export function SearchView({
                   <button
                     type="button"
                     onClick={() => setQuickDeletePeopleMode(false)}
-                    className="font-medium underline cursor-pointer shrink-0"
+                    className="h-9 px-4 rounded-full font-medium cursor-pointer hover:bg-[var(--accent-soft)] shrink-0"
                   >
                     Готово
                   </button>
                 </div>
               )}
 
-              {loadingSubjects ? (
-                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-3">
-                  {Array.from({ length: 7 }).map((_, i) => (
-                    <div
-                      key={i}
-                      className="aspect-[4/5] rounded-2xl border animate-pulse"
-                      style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-                    />
-                  ))}
-                </div>
-              ) : visiblePersonSubjects.length === 0 ? (
-                <div
-                  className="rounded-2xl border border-dashed py-10 px-6 flex flex-col items-center text-center gap-2.5"
-                  style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
-                >
-                  {isIndexingNow ? (
-                    <>
-                      <Loader2 className="w-6 h-6 animate-spin" style={{ color: 'var(--accent)' }} />
-                      <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
-                        {status?.modelProgress || `Индексация фото: ${status?.indexedPhotos || 0} / ${status?.totalPhotos || 0}`}
-                      </div>
-                    </>
-                  ) : subjects.length > 0 ? (
-                    <>
-                      <Users className="w-6 h-6" style={{ color: 'var(--muted)' }} />
-                      <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
-                        В разделе «люди» пока пусто
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <PawPrint className="w-6 h-6" style={{ color: 'var(--muted)' }} />
-                      <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
-                        Сьюты и лица появятся после индексации
-                      </div>
-                    </>
-                  )}
-                </div>
-              ) : (
-                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-3">
-                  {visiblePersonSubjects.map((sub) => renderPersonCard(sub))}
-                </div>
+              {visiblePersonSubjects.length > 0 && (
+                <Reveal className={cardGrid}>{visiblePersonSubjects.map((s) => renderPersonCard(s))}</Reveal>
+              )}
+              {animalSubjects.length > 0 && (
+                <>
+                  <h3 className="font-brand text-[17px] pt-3">Животные</h3>
+                  <Reveal className={cardGrid}>{animalSubjects.map((s) => renderPersonCard(s))}</Reveal>
+                </>
+              )}
+              {otherSubjectsList.length > 0 && (
+                <>
+                  <h3 className="font-brand text-[17px] pt-3">Другое</h3>
+                  <Reveal className={cardGrid}>{otherSubjectsList.map((s) => renderPersonCard(s))}</Reveal>
+                </>
               )}
             </section>
-
-            {/* Section 2: животные */}
-            {animalSubjects.length > 0 && (
-              <section className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text)' }}>
-                      животные
-                    </h2>
-                    <span
-                      className="text-xs font-mono px-2 py-0.5 rounded-full tabular-nums"
-                      style={{ backgroundColor: 'var(--surface-2)', color: 'var(--muted)' }}
-                    >
-                      {animalSubjects.length}
-                    </span>
-                  </div>
-                </div>
-                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-3">
-                  {animalSubjects.map((sub) => renderPersonCard(sub))}
-                </div>
-              </section>
             )}
 
-            {/* Section 3: другое */}
-            {otherSubjects.length > 0 && (
-              <section className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text)' }}>
-                      другое
-                    </h2>
-                    <span
-                      className="text-xs font-mono px-2 py-0.5 rounded-full tabular-nums"
-                      style={{ backgroundColor: 'var(--surface-2)', color: 'var(--muted)' }}
-                    >
-                      {otherSubjects.length}
-                    </span>
-                  </div>
-                </div>
-                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-3">
-                  {otherSubjects.map((sub) => renderPersonCard(sub))}
-                </div>
-              </section>
-            )}
-
-            {/* Section 2: места (with real photo cover cards!) */}
-            {placeCards.length > 0 && (
-              <section className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text)' }}>
-                      места
-                    </h2>
-                    <span
-                      className="text-xs font-mono px-2 py-0.5 rounded-full tabular-nums"
-                      style={{ backgroundColor: 'var(--surface-2)', color: 'var(--muted)' }}
-                    >
-                      {placeCards.length}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    {!showAllPlaces && placeCards.length > 4 && (
-                      <div className="hidden sm:flex items-center gap-1 mr-0.5">
-                        <button
-                          type="button"
-                          onClick={() => scrollStrip(placesStripRef, -1)}
-                          aria-label="Влево"
-                          className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
-                          style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }}
-                        >
-                          <ChevronLeft className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => scrollStrip(placesStripRef, 1)}
-                          aria-label="Вправо"
-                          className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
-                          style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }}
-                        >
-                          <ChevronRight className="w-4 h-4" />
-                        </button>
-                      </div>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => setShowAllPlaces((v) => !v)}
-                      className="text-xs font-medium px-3 py-1.5 rounded-full border transition-colors cursor-pointer hover:border-[var(--accent-border)]"
-                      style={{
-                        backgroundColor: showAllPlaces ? 'var(--accent-soft)' : 'var(--surface)',
-                        borderColor: showAllPlaces ? 'var(--accent-border)' : 'var(--border)',
-                        color: showAllPlaces ? 'var(--accent)' : 'var(--text-2)',
-                      }}
-                    >
-                      {showAllPlaces ? 'свернуть' : 'все посмотреть'}
-                    </button>
-                  </div>
-                </div>
-
-                {showAllPlaces ? (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-                    {placeCards.map((pl) => renderPlaceCard(pl))}
-                  </div>
-                ) : (
-                  <div
-                    ref={placesStripRef}
-                    className="flex items-stretch gap-3 overflow-x-auto no-scrollbar pb-1"
-                  >
-                    {placeCards.map((pl) => (
-                      <div key={pl.name} className="w-[180px] sm:w-[210px] shrink-0">
-                        {renderPlaceCard(pl)}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-            )}
+            <Places
+              places={placeCards}
+              photos={archive}
+              showAll={showAllPlaces}
+              onToggleAll={() => setShowAllPlaces((v) => !v)}
+              onOpen={(pl) => {
+                clearSpecialModes();
+                setQuery(pl.name);
+                void runTextSearch(pl.name, { mode: 'text' });
+              }}
+            />
+            <Gear
+              photos={archive}
+              cameras={facets.cameras}
+              lenses={facets.lenses}
+              onCamera={setCamera}
+              onLens={setLens}
+            />
           </div>
         );
       })()}
@@ -3357,7 +3171,7 @@ export function SearchView({
       {/* Detach / Delete-crop hint banner when owner is cleaning a cluster */}
       {activeCluster && clusterViewMode === 'photos' && (detachMode || deleteCropMode) && isOwner && (
         <div
-          className="rounded-xl border px-3.5 py-2 flex items-center justify-between gap-2 text-xs"
+          className="fs-expand rounded-2xl px-4 py-3 flex items-center justify-between gap-2 text-xs"
           style={{
             backgroundColor: deleteCropMode ? 'var(--private-bg)' : 'var(--accent-soft)',
             borderColor: deleteCropMode ? 'var(--private-border)' : 'var(--accent-border)',
@@ -3375,7 +3189,7 @@ export function SearchView({
               setDetachMode(false);
               setDeleteCropMode(false);
             }}
-            className="font-medium underline cursor-pointer shrink-0"
+            className="h-9 px-4 rounded-full font-medium cursor-pointer hover:bg-[var(--accent-soft)] shrink-0"
           >
             Готово
           </button>
@@ -3385,31 +3199,31 @@ export function SearchView({
       {/* Owner Frames ("Рамки") Grid inside a person cluster */}
       {activeCluster && isOwner && clusterViewMode === 'frames' ? (
         loadingDetections ? (
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2.5">
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-3">
             {Array.from({ length: 8 }).map((_, i) => (
               <div
                 key={i}
-                className="aspect-square rounded-2xl border animate-pulse"
+                className="aspect-square rounded-[20px] animate-pulse"
                 style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
               />
             ))}
           </div>
         ) : clusterDetections.length === 0 ? (
           <div
-            className="rounded-2xl border border-dashed py-12 text-center text-xs"
+            className="rounded-2xl border py-12 text-center text-xs"
             style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)', color: 'var(--muted)' }}
           >
             Рамок в этой группе не осталось
           </div>
         ) : (
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2.5">
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-3">
             {clusterDetections.map((det) => {
-              const linkedPhoto = photosList.find((p) => p.id === det.photoId);
+              const linkedPhoto = results.find((r) => r.photo.id === det.photoId)?.photo;
               const isCover = activeCluster.coverCropUrl === det.cropUrl;
               return (
                 <div
                   key={det.id}
-                  className="group relative aspect-square rounded-2xl overflow-hidden border-2 transition-colors"
+                  className="group relative aspect-square rounded-[20px] overflow-hidden border-2 transition-colors"
                   style={{
                     backgroundColor: 'var(--surface-2)',
                     borderColor: isCover ? 'var(--accent)' : 'var(--border)',
@@ -3442,7 +3256,7 @@ export function SearchView({
                     }}
                     title={isCover ? 'Текущая обложка персонажа' : 'Сделать обложкой персонажа'}
                     aria-label={isCover ? 'Текущая обложка' : 'Сделать обложкой'}
-                    className={`absolute top-1.5 left-1.5 w-6 h-6 rounded-full flex items-center justify-center transition-all ${
+                    className={`absolute top-1.5 left-1.5 w-8 h-8 rounded-full flex items-center justify-center transition-all ${
                       isCover
                         ? 'opacity-100 cursor-default shadow-md'
                         : 'bg-black/70 text-white hover:bg-[var(--accent)] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 cursor-pointer'
@@ -3453,12 +3267,12 @@ export function SearchView({
                         : undefined
                     }
                   >
-                    <Star className="w-3 h-3" fill={isCover ? 'currentColor' : 'none'} />
+                    <Star className="w-4 h-4" fill={isCover ? 'currentColor' : 'none'} />
                   </button>
 
                   {isCover && (
                     <span
-                      className="pointer-events-none absolute left-1.5 bottom-1.5 px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-black/75 text-white backdrop-blur-sm"
+                      className="pointer-events-none absolute left-1.5 bottom-1.5 px-1.5 py-0.5 rounded-md text-xs font-medium bg-black/75 text-white backdrop-blur-sm"
                     >
                       обложка
                     </span>
@@ -3474,9 +3288,9 @@ export function SearchView({
                       }}
                       title="Открепить в отдельную группу"
                       aria-label="Открепить"
-                      className="w-6 h-6 rounded-full bg-black/70 text-white hover:bg-[var(--accent)] flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                      className="w-8 h-8 rounded-full bg-black/70 text-white hover:bg-[var(--accent)] flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
                     >
-                      <Scissors className="w-3 h-3" />
+                      <Scissors className="w-4 h-4" />
                     </button>
                     <button
                       type="button"
@@ -3487,9 +3301,9 @@ export function SearchView({
                       }}
                       title="Удалить эту рамку (фото останется)"
                       aria-label="Удалить рамку"
-                      className="w-6 h-6 rounded-full bg-black/75 text-white hover:bg-red-600 flex items-center justify-center cursor-pointer transition-colors"
+                      className="w-8 h-8 rounded-full bg-black/75 text-white hover:bg-red-600 flex items-center justify-center cursor-pointer transition-colors"
                     >
-                      <Trash2 className="w-3 h-3" />
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
@@ -3499,29 +3313,48 @@ export function SearchView({
         )
       ) : (
         <>
-          {/* Minimal Result Count Header for Text / Semantic / Facet Search */}
-          {hasSearched && !activeCluster && !similarSourcePhoto && !queryImagePreview && (
-            <div className="flex items-center justify-between gap-2 px-1 text-xs" style={{ color: 'var(--muted)' }}>
-              <span>
-                {searching ? 'Ищу...' : `Найдено: ${results.length}`}
-              </span>
-              {!searching && results.length > 0 && query.trim() && (
-                <span className="font-mono text-[11px]">
-                  {mode === 'text' ? 'текст' : mode === 'semantic' ? 'по смыслу' : 'умный поиск'}
-                </span>
+          {(hasSearched || searching) && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              {(!activeCluster || isOwner) && (
+              <div className="flex items-center justify-between sm:justify-start gap-3">
+                <h2 className={`font-brand text-[23px] md:text-[26px] ${searching ? 'animate-pulse' : ''}`}>
+                  {searching && photosList.length === 0 ? 'Ищу…' : <><CountUp value={photosList.length} /> фото</>}
+                </h2>
+                {activeCluster && results.length > 0 && (
+                  <ZipDownloadButton
+                    originalUrl={api.getSubjectZipUrl(activeCluster.id, { quality: 'original', hidePrivate })}
+                    webUrl={api.getSubjectZipUrl(activeCluster.id, { quality: 'web', hidePrivate })}
+                    count={results.length}
+                    onStartDownload={() => onToast('Архив собирается и начинает скачиваться…')}
+                  />
+                )}
+              </div>
+              )}
+              {photosList.length > 1 && (
+                <Segmented
+                  label="Порядок снимков"
+                  value={shownOrder}
+                  onChange={(next) => {
+                    if (next === 'random') setShuffleSeed((s) => s + 1);
+                    setOrder(next);
+                  }}
+                  items={activeCluster ? ORDER_ITEMS.slice(1) : ORDER_ITEMS}
+                />
               )}
             </div>
           )}
 
           {/* Search Results Grid */}
           {(hasSearched || searching) && (
+            <div className="fs-results">
             <PhotoGrid
-              photos={photosList}
+              key={shownOrder}
+              photos={gridPhotos}
               loading={searching}
               isOwner={isOwner}
               canSelect={!detachMode && !deleteCropMode}
               showExifOverlay={showExifOverlay}
-              groupMode="flat"
+              groupMode={shownOrder === 'date' ? 'day' : 'flat'}
               selectedIds={selectedIds}
               selectionMode={detachMode || deleteCropMode ? false : selectionMode}
               onOpenPhoto={(photo) => {
@@ -3556,6 +3389,22 @@ export function SearchView({
               emptyTitle="Ничего не найдено"
               emptySubtitle=""
             />
+            {photosList.length > gridPhotos.length && (
+              <div className="flex justify-center pt-6">
+                <button
+                  type="button"
+                  onClick={() => {
+                    resultLimits.set(limitKey, resultLimit + RESULTS_STEP);
+                    bumpLimit((n) => n + 1);
+                  }}
+                  className={`fs-press ${pill} !h-14 !px-6 !text-base`}
+                  style={tonal}
+                >
+                  Показать ещё
+                </button>
+              </div>
+            )}
+            </div>
           )}
         </>
       )}
@@ -3563,7 +3412,7 @@ export function SearchView({
       {/* Guest Modal: Suggest Name & Profile Link for a Person */}
       {suggestModalOpen && activeCluster && !isOwner && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50"
           role="dialog"
           aria-modal="true"
           aria-label="Предложить имя персонажа"
@@ -3572,7 +3421,7 @@ export function SearchView({
           <form
             onSubmit={(e) => void handleSubmitSuggestion(e)}
             onClick={(e) => e.stopPropagation()}
-            className="animate-fade-in w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border p-5 space-y-4 shadow-2xl pb-safe-5"
+            className="fyr-rise w-full sm:max-w-md rounded-t-[28px] sm:rounded-[28px] p-5 space-y-4 shadow-2xl pb-safe-5"
             style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
           >
             <div className="flex items-center justify-between gap-2">
@@ -3586,10 +3435,10 @@ export function SearchView({
                   />
                 )}
                 <div className="min-w-0">
-                  <h2 className="text-sm font-semibold truncate" style={{ color: 'var(--text)' }}>
+                  <h2 className="font-brand text-[17px] truncate" style={{ color: 'var(--text)' }}>
                     Предложить имя и ссылку
                   </h2>
-                  <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                  <p className="text-xs" style={{ color: 'var(--muted)' }}>
                     Появится на сайте после проверки владельцем
                   </p>
                 </div>
@@ -3599,7 +3448,7 @@ export function SearchView({
                 disabled={submittingSuggest}
                 onClick={() => setSuggestModalOpen(false)}
                 aria-label="Закрыть"
-                className="w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer shrink-0"
+                className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer shrink-0"
                 style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
               >
                 <X className="w-4 h-4" />
@@ -3618,7 +3467,7 @@ export function SearchView({
                   value={suggestName}
                   onChange={(e) => setSuggestName(e.target.value)}
                   placeholder="Например: Фыр Фыр"
-                  className="w-full px-3 py-2 rounded-xl border text-xs focus:outline-none"
+                  className="w-full h-12 px-4 rounded-2xl border text-sm focus:outline-none focus:border-[var(--md-primary)]!"
                   style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
                 />
               </label>
@@ -3633,7 +3482,7 @@ export function SearchView({
                   value={suggestLink}
                   onChange={(e) => setSuggestLink(e.target.value)}
                   placeholder="@username, t.me/... или https://..."
-                  className="w-full px-3 py-2 rounded-xl border text-xs focus:outline-none"
+                  className="w-full h-12 px-4 rounded-2xl border text-sm focus:outline-none focus:border-[var(--md-primary)]!"
                   style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
                 />
               </label>
@@ -3648,7 +3497,7 @@ export function SearchView({
                   value={suggestNote}
                   onChange={(e) => setSuggestNote(e.target.value)}
                   placeholder="Если нужно что-то уточнить"
-                  className="w-full px-3 py-2 rounded-xl border text-xs focus:outline-none"
+                  className="w-full h-12 px-4 rounded-2xl border text-sm focus:outline-none focus:border-[var(--md-primary)]!"
                   style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
                 />
               </label>
@@ -3659,7 +3508,7 @@ export function SearchView({
                 type="button"
                 disabled={submittingSuggest}
                 onClick={() => setSuggestModalOpen(false)}
-                className="px-4 py-2 rounded-full text-xs cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
+                className="h-10 px-5 rounded-full text-sm font-medium cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 Отмена
@@ -3667,7 +3516,7 @@ export function SearchView({
               <button
                 type="submit"
                 disabled={submittingSuggest || (!suggestName.trim() && !suggestLink.trim())}
-                className="px-4 py-2 rounded-full text-xs font-medium cursor-pointer disabled:opacity-45"
+                className="h-10 px-5 rounded-full text-sm font-medium cursor-pointer disabled:opacity-45"
                 style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
               >
                 {submittingSuggest ? 'Отправляю...' : 'Отправить на проверку'}
@@ -3694,7 +3543,7 @@ export function SearchView({
 
         return (
           <div
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50"
             role="dialog"
             aria-modal="true"
             aria-label="Сообщить об ошибке распознавания"
@@ -3703,7 +3552,7 @@ export function SearchView({
             <form
               onSubmit={(e) => void handleSubmitReport(e)}
               onClick={(e) => e.stopPropagation()}
-              className="animate-fade-in w-full sm:max-w-lg max-h-[90vh] flex flex-col rounded-t-3xl sm:rounded-2xl border shadow-2xl overflow-hidden pb-safe"
+              className="fyr-rise w-full sm:max-w-lg max-h-[90vh] flex flex-col rounded-t-[28px] sm:rounded-[28px] shadow-2xl overflow-hidden pb-safe"
               style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
             >
               <div
@@ -3720,10 +3569,10 @@ export function SearchView({
                     />
                   )}
                   <div className="min-w-0">
-                    <h2 className="text-sm font-semibold truncate" style={{ color: 'var(--text)' }}>
+                    <h2 className="font-brand text-[17px] truncate" style={{ color: 'var(--text)' }}>
                       Сообщить об ошибке
                     </h2>
-                    <p className="text-[11px] truncate" style={{ color: 'var(--muted)' }}>
+                    <p className="text-xs truncate" style={{ color: 'var(--muted)' }}>
                       Группа: {activeCluster.name || 'без имени'} · {results.length} фото
                     </p>
                   </div>
@@ -3733,7 +3582,7 @@ export function SearchView({
                   disabled={submittingReport}
                   onClick={() => setReportModalOpen(false)}
                   aria-label="Закрыть"
-                  className="w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer shrink-0"
+                  className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer shrink-0"
                   style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
                 >
                   <X className="w-4 h-4" />
@@ -3752,7 +3601,7 @@ export function SearchView({
                         key={k}
                         type="button"
                         onClick={() => setReportKind(k)}
-                        className="w-full text-left rounded-xl border p-3 transition-colors cursor-pointer flex items-start gap-2.5"
+                        className="w-full text-left rounded-2xl p-3 transition-colors cursor-pointer flex items-start gap-2.5"
                         style={{
                           backgroundColor: active ? 'var(--accent-soft)' : 'var(--surface-2)',
                           borderColor: active ? 'var(--accent-border)' : 'var(--border)',
@@ -3769,10 +3618,10 @@ export function SearchView({
                           )}
                         </span>
                         <span className="min-w-0">
-                          <span className="block text-xs font-semibold" style={{ color: 'var(--text)' }}>
+                          <span className="block text-sm font-medium" style={{ color: 'var(--text)' }}>
                             {REPORT_KIND_META[k].label}
                           </span>
-                          <span className="block text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>
+                          <span className="block text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
                             {REPORT_KIND_META[k].desc}
                           </span>
                         </span>
@@ -3788,7 +3637,7 @@ export function SearchView({
                         Отметьте проблемные фото (необязательно)
                       </span>
                       {reportPhotoIds.size > 0 && (
-                        <span className="font-mono text-[11px]" style={{ color: 'var(--accent)' }}>
+                        <span className=" text-xs" style={{ color: 'var(--accent)' }}>
                           Выбрано: {reportPhotoIds.size}
                         </span>
                       )}
@@ -3839,7 +3688,7 @@ export function SearchView({
                         <button
                           type="button"
                           onClick={() => setReportTargetClusterId('')}
-                          className="text-[11px] underline cursor-pointer"
+                          className="text-xs underline cursor-pointer"
                           style={{ color: 'var(--muted)' }}
                         >
                           Сбросить
@@ -3851,7 +3700,7 @@ export function SearchView({
                       value={reportTargetSearch}
                       onChange={(e) => setReportTargetSearch(e.target.value)}
                       placeholder="Поиск группы по имени…"
-                      className="w-full px-3 py-1.5 rounded-xl border text-xs focus:outline-none"
+                      className="w-full h-12 px-4 rounded-2xl border text-sm focus:outline-none focus:border-[var(--md-primary)]!"
                       style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
                     />
                     <div
@@ -3874,14 +3723,14 @@ export function SearchView({
                           >
                             <img src={s.coverCropUrl} alt="" className="w-7 h-7 rounded-lg object-cover shrink-0" />
                             <span className="truncate flex-1">{s.name || 'без имени'}</span>
-                            <span className="text-[11px] font-mono shrink-0" style={{ color: 'var(--muted)' }}>
+                            <span className="text-xs shrink-0" style={{ color: 'var(--muted)' }}>
                               {s.photoCount}
                             </span>
                           </button>
                         );
                       })}
                       {otherGroups.length === 0 && (
-                        <div className="text-center py-4 text-[11px]" style={{ color: 'var(--muted)' }}>
+                        <div className="text-center py-4 text-xs" style={{ color: 'var(--muted)' }}>
                           Групп не найдено
                         </div>
                       )}
@@ -3899,7 +3748,7 @@ export function SearchView({
                     value={reportNote}
                     onChange={(e) => setReportNote(e.target.value)}
                     placeholder="Опишите проблему, если нужно уточнить детали"
-                    className="w-full px-3 py-2 rounded-xl border text-xs focus:outline-none resize-none"
+                    className="w-full h-12 px-4 rounded-2xl border text-sm focus:outline-none focus:border-[var(--md-primary)]! resize-none"
                     style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
                   />
                 </label>
@@ -3913,7 +3762,7 @@ export function SearchView({
                   type="button"
                   disabled={submittingReport}
                   onClick={() => setReportModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-xs cursor-pointer"
+                  className="h-10 px-5 rounded-full text-sm font-medium cursor-pointer"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   Отмена
@@ -3921,7 +3770,7 @@ export function SearchView({
                 <button
                   type="submit"
                   disabled={submittingReport}
-                  className="px-4 py-2 rounded-full text-xs font-semibold cursor-pointer disabled:opacity-45"
+                  className="h-10 px-5 rounded-full text-sm font-medium cursor-pointer disabled:opacity-45"
                   style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
                 >
                   {submittingReport ? 'Отправляю...' : 'Отправить репорт'}
@@ -3969,7 +3818,7 @@ export function SearchView({
 
         return (
           <div
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50"
             role="dialog"
             aria-modal="true"
             aria-label="Сравнение и объединение групп"
@@ -3977,7 +3826,7 @@ export function SearchView({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="animate-fade-in w-full sm:max-w-4xl max-h-[92vh] rounded-t-3xl sm:rounded-2xl border shadow-2xl flex flex-col overflow-hidden pb-safe"
+              className="fyr-rise w-full sm:max-w-4xl max-h-[92vh] rounded-t-[28px] sm:rounded-[28px] shadow-2xl flex flex-col overflow-hidden pb-safe"
               style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
             >
               {/* Modal Header */}
@@ -3986,8 +3835,8 @@ export function SearchView({
                 style={{ borderColor: 'var(--border)' }}
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <Columns2 className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
-                  <h2 className="text-sm font-semibold truncate" style={{ color: 'var(--text)' }}>
+                  <Columns2 className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
+                  <h2 className="font-brand text-[17px] truncate" style={{ color: 'var(--text)' }}>
                     Сравнение и объединение групп
                   </h2>
                 </div>
@@ -3996,7 +3845,7 @@ export function SearchView({
                   disabled={busyAction}
                   onClick={() => setMerging(false)}
                   aria-label="Закрыть"
-                  className="w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer shrink-0"
+                  className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer shrink-0"
                   style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
                 >
                   <X className="w-4 h-4" />
@@ -4010,19 +3859,19 @@ export function SearchView({
               >
                 {/* Left: Active Group */}
                 <div
-                  className="rounded-xl border p-3 space-y-2.5"
+                  className="rounded-2xl p-3 space-y-2.5"
                   style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--accent-border)' }}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-[10px] uppercase tracking-wider font-semibold" style={{ color: 'var(--accent)' }}>
+                      <div className="text-xs font-medium" style={{ color: 'var(--accent)' }}>
                         Текущая группа
                       </div>
-                      <div className="text-xs font-semibold truncate" style={{ color: 'var(--text)' }}>
+                      <div className="text-sm font-medium truncate" style={{ color: 'var(--text)' }}>
                         {activeCluster.name || 'Без имени'}
                       </div>
                     </div>
-                    <span className="text-[11px] font-mono shrink-0" style={{ color: 'var(--muted)' }}>
+                    <span className="text-xs shrink-0" style={{ color: 'var(--muted)' }}>
                       {activeCluster.photoCount || results.length} фото
                     </span>
                   </div>
@@ -4054,7 +3903,7 @@ export function SearchView({
 
                 {/* Right: Inspected Candidate Group */}
                 <div
-                  className="rounded-xl border p-3 space-y-2.5"
+                  className="rounded-2xl p-3 space-y-2.5"
                   style={{
                     backgroundColor: 'var(--surface)',
                     borderColor:
@@ -4068,29 +3917,29 @@ export function SearchView({
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className="text-[10px] uppercase tracking-wider font-semibold" style={{ color: 'var(--muted)' }}>
+                            <span className="text-xs font-medium" style={{ color: 'var(--muted)' }}>
                               Сравнение
                             </span>
                             {typeof compareCandidate.similarity === 'number' && compareCandidate.similarity > 0.15 && (
                               <span
-                                className="text-[10px] font-mono px-1.5 py-0.2 rounded"
+                                className="text-xs px-1.5 py-0.5 rounded"
                                 style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
                               >
                                 {Math.round(compareCandidate.similarity * 100)}%
                               </span>
                             )}
-                            <span className="text-[10px] font-mono" style={{ color: 'var(--muted)' }}>
+                            <span className="text-xs" style={{ color: 'var(--muted)' }}>
                               {compareCandidate.photoCount} фото
                             </span>
                           </div>
-                          <div className="text-xs font-semibold truncate" style={{ color: 'var(--text)' }}>
+                          <div className="text-sm font-medium truncate" style={{ color: 'var(--text)' }}>
                             {compareCandidate.name || 'Без имени'}
                           </div>
                         </div>
                         <button
                           type="button"
                           onClick={() => toggleDropdownMergeId(compareCandidate.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium border cursor-pointer shrink-0 transition-colors"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium border cursor-pointer shrink-0 transition-colors"
                           style={
                             selectedMergeIds.has(compareCandidate.id)
                               ? {
@@ -4105,7 +3954,7 @@ export function SearchView({
                                 }
                           }
                         >
-                          {selectedMergeIds.has(compareCandidate.id) && <Check className="w-3 h-3 stroke-[3]" />}
+                          {selectedMergeIds.has(compareCandidate.id) && <Check className="w-4 h-4 stroke-[3]" />}
                           <span>{selectedMergeIds.has(compareCandidate.id) ? 'Выбрано' : 'Выбрать'}</span>
                         </button>
                       </div>
@@ -4148,7 +3997,7 @@ export function SearchView({
                 style={{ borderColor: 'var(--border)' }}
               >
                 <div
-                  className="inline-flex items-center h-8 p-[3px] rounded-full border text-xs shrink-0"
+                  className="inline-flex items-center h-10 p-1 rounded-full text-sm shrink-0"
                   style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
                 >
                   <button
@@ -4178,7 +4027,7 @@ export function SearchView({
                 </div>
 
                 <div
-                  className="inline-flex items-center h-8 p-[3px] rounded-full border text-[11px] shrink-0"
+                  className="inline-flex items-center h-10 p-1 rounded-full text-sm shrink-0"
                   style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
                 >
                   {(
@@ -4207,7 +4056,7 @@ export function SearchView({
 
                 <div className="relative flex-1 min-w-[160px]">
                   <Search
-                    className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    className="w-5 h-5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     style={{ color: 'var(--muted)' }}
                   />
                   <input
@@ -4215,7 +4064,7 @@ export function SearchView({
                     value={mergeSearch}
                     onChange={(e) => setMergeSearch(e.target.value)}
                     placeholder="Поиск среди всех групп…"
-                    className="w-full pl-8 pr-7 py-1.5 rounded-xl border text-xs focus:outline-none"
+                    className="w-full pl-8 pr-7 py-1.5 rounded-2xl border text-sm focus:outline-none"
                     style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
                   />
                   {mergeSearch && (
@@ -4226,7 +4075,7 @@ export function SearchView({
                       className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
                       style={{ color: 'var(--muted)' }}
                     >
-                      <X className="w-3.5 h-3.5" />
+                      <X className="w-5 h-5" />
                     </button>
                   )}
                 </div>
@@ -4275,7 +4124,7 @@ export function SearchView({
                             : { borderColor: 'var(--border-strong)', backgroundColor: 'var(--surface)' }
                         }
                       >
-                        {checked && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                        {checked && <Check className="w-5 h-5 stroke-[3]" />}
                       </button>
 
                       <img
@@ -4290,11 +4139,11 @@ export function SearchView({
                         <div className="text-xs font-medium truncate" style={{ color: 'var(--text)' }}>
                           {s.name || 'Без имени'}
                         </div>
-                        <div className="flex items-center gap-1.5 text-[10px]" style={{ color: 'var(--muted)' }}>
-                          <span className="font-mono">{s.photoCount} фото</span>
+                        <div className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--muted)' }}>
+                          <span className="">{s.photoCount} фото</span>
                           {cat !== 'person' && (
                             <span
-                              className="px-1.5 py-0.2 rounded"
+                              className="px-1.5 py-0.5 rounded"
                               style={{ backgroundColor: 'var(--surface)', color: 'var(--text-2)' }}
                             >
                               {SUBJECT_CATEGORY_LABELS[cat].short}
@@ -4302,7 +4151,7 @@ export function SearchView({
                           )}
                           {typeof s.similarity === 'number' && s.similarity > 0.15 && (
                             <span
-                              className="font-mono px-1 rounded"
+                              className=" px-1 rounded"
                               style={{ backgroundColor: 'var(--surface)', color: 'var(--accent)' }}
                             >
                               {Math.round(s.similarity * 100)}%
@@ -4339,7 +4188,7 @@ export function SearchView({
                       Сбросить
                     </button>
                   )}
-                  <span className="hidden sm:inline text-[11px]" style={{ color: 'var(--muted)' }}>
+                  <span className="hidden sm:inline text-xs" style={{ color: 'var(--muted)' }}>
                     · после объединения откроется следующая группа
                   </span>
                 </div>
@@ -4348,7 +4197,7 @@ export function SearchView({
                     type="button"
                     disabled={busyAction}
                     onClick={() => setMerging(false)}
-                    className="px-3.5 py-1.5 rounded-xl text-xs cursor-pointer"
+                    className="h-9 px-4 rounded-full text-sm font-medium cursor-pointer"
                     style={{ color: 'var(--text-secondary)' }}
                   >
                     Отмена
@@ -4357,7 +4206,7 @@ export function SearchView({
                     type="button"
                     disabled={busyAction || selectedMergeIds.size === 0}
                     onClick={() => void handleMergeSelectedFromDropdown()}
-                    className="px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer disabled:opacity-40"
+                    className="h-9 px-4 rounded-full text-sm font-medium cursor-pointer disabled:opacity-40"
                     style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
                   >
                     Объединить{selectedMergeIds.size > 0 ? ` (${selectedMergeIds.size + 1})` : ''}
@@ -4372,11 +4221,11 @@ export function SearchView({
       {/* Owner Modal: Custom ONNX Models (YOLO11 / Re-ID) */}
       {modelsModalOpen && isOwner && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
           onClick={() => setModelsModalOpen(false)}
         >
           <div
-            className="w-full max-w-md rounded-2xl border p-5 space-y-4 shadow-2xl"
+            className="fyr-rise w-full max-w-md rounded-[28px] p-6 space-y-4 shadow-2xl"
             style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -4389,7 +4238,7 @@ export function SearchView({
                 type="button"
                 onClick={() => setModelsModalOpen(false)}
                 aria-label="Закрыть"
-                className="w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer"
+                className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer"
                 style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
               >
                 <X className="w-4 h-4" />
@@ -4408,17 +4257,17 @@ export function SearchView({
                 return (
                   <div
                     key={s.slot}
-                    className="rounded-xl border p-3 flex items-center justify-between gap-3"
+                    className="rounded-2xl p-3 flex items-center justify-between gap-3"
                     style={{
                       backgroundColor: 'var(--surface-2)',
                       borderColor: s.active ? 'var(--accent-border)' : 'var(--border)',
                     }}
                   >
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold" style={{ color: 'var(--text)' }}>
+                      <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
                         {title}
                       </div>
-                      <div className="text-[11px] truncate" style={{ color: s.active ? 'var(--accent)' : 'var(--muted)' }}>
+                      <div className="text-xs truncate" style={{ color: s.active ? 'var(--accent)' : 'var(--muted)' }}>
                         {s.engineLabel}
                         {s.sizeMB ? ` · ${s.sizeMB} МБ` : ''}
                       </div>
@@ -4432,14 +4281,14 @@ export function SearchView({
                           pendingModelSlotRef.current = s.slot;
                           modelFileInputRef.current?.click();
                         }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border cursor-pointer"
+                        className="inline-flex items-center gap-1 h-9 px-4 rounded-full text-sm font-medium border cursor-pointer"
                         style={{
                           backgroundColor: 'var(--surface)',
                           borderColor: 'var(--border)',
                           color: 'var(--text)',
                         }}
                       >
-                        {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                        {isBusy ? <Loader2 className="w-5 h-5 animate-spin" /> : <Upload className="w-5 h-5" />}
                         <span>
                           {isBusy && modelUploadPct !== null
                             ? modelUploadPct < 100
@@ -4455,14 +4304,14 @@ export function SearchView({
                           onClick={() => void handleRemoveModel(s.slot)}
                           title="Сбросить на встроенную модель"
                           aria-label="Сбросить"
-                          className="w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer"
+                          className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer"
                           style={{
                             backgroundColor: 'var(--surface)',
                             borderColor: 'var(--border)',
                             color: 'var(--muted)',
                           }}
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-5 h-5" />
                         </button>
                       )}
                     </div>
@@ -4472,7 +4321,7 @@ export function SearchView({
             </div>
 
             <div className="flex items-center justify-between gap-2 pt-1">
-              <span className="text-[11px] font-mono" style={{ color: 'var(--muted)' }}>
+              <span className="text-xs" style={{ color: 'var(--muted)' }}>
                 data/models/custom/
               </span>
               <button
@@ -4481,7 +4330,7 @@ export function SearchView({
                   setModelsModalOpen(false);
                   void handleTriggerReindex(true);
                 }}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+                className="h-9 px-4 rounded-full text-sm font-medium cursor-pointer"
                 style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
               >
                 Переиндексировать с новыми моделями
@@ -4492,4 +4341,4 @@ export function SearchView({
       )}
     </div>
   );
-}
+}

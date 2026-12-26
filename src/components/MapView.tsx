@@ -1,8 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
-import { ArrowUpRight, ChevronLeft, ChevronRight, Loader2, Lock, MapPin, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Loader2, Lock, MapPin, Minus, Plus, X } from './search/icons';
+import { CountUp, Reveal } from './search/motion';
+import { ShapeStyles } from './search/shapes';
+import { filled, iconBtn, pill, plural, tonal } from './search/ui';
 import { hasOpenModalDialog, isEditableTarget } from '../utils/keyboard';
 import type { Photo } from '../../shared/types';
+
 
 interface MapViewProps {
   photos: Photo[];
@@ -85,27 +89,47 @@ function buildPixelClusters(photos: Photo[], map: L.Map, radiusPx = 48): PhotoCl
   }));
 }
 
+const PAGE = 60;
+const isDesktop = () => window.matchMedia('(min-width: 768px)').matches;
+
+/** Самое частое место среди снимков скопления. */
+function placeOf(photos: Photo[]): string {
+  const counts = new Map<string, number>();
+  for (const p of photos) {
+    const name = p.place?.trim();
+    if (name) counts.set(name, (counts.get(name) || 0) + 1);
+  }
+  let best = '';
+  for (const [name, n] of counts) if (!best || n > counts.get(best)!) best = name;
+  return best;
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+/** Отступы, чтобы снимки не прятались под заголовком и панелью. */
+function framePadding(map: L.Map): L.FitBoundsOptions {
+  const { x, y } = map.getSize();
+  if (isDesktop()) {
+    return {
+      paddingTopLeft: [Math.min(64, x * 0.1), Math.min(130, y * 0.2)],
+      paddingBottomRight: [Math.min(500, x * 0.55), Math.min(64, y * 0.1)],
+    };
+  }
+  return { paddingTopLeft: [x * 0.14, y * 0.18], paddingBottomRight: [x * 0.14, y * 0.46] };
+}
+
 export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const tileGroupRef = useRef<L.LayerGroup | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
-  const cardRef = useRef<HTMLDivElement>(null);
-  const filmstripRef = useRef<HTMLDivElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const activeThumbRef = useRef<HTMLButtonElement>(null);
+  const animatedZoomRef = useRef(-1);
+  const touchStartRef = useRef<number | null>(null);
   const hasFittedRef = useRef(false);
-
-  // Drag-to-scroll state for the thumbnail filmstrip
-  const dragStateRef = useRef<{
-    active: boolean;
-    pointerId: number;
-    startX: number;
-    startScrollLeft: number;
-    moved: boolean;
-  }>({ active: false, pointerId: -1, startX: 0, startScrollLeft: 0, moved: false });
-  const suppressThumbClickRef = useRef(false);
-  const [draggingFilmstrip, setDraggingFilmstrip] = useState(false);
-  const [filmFade, setFilmFade] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
 
   const mappedPhotos = useMemo(
     () => photos.filter((p) => typeof p.lat === 'number' && typeof p.lng === 'number'),
@@ -113,15 +137,15 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
   );
 
   const placeChips = useMemo(() => {
-    const map = new Map<string, { name: string; count: number; photo: Photo }>();
+    const map = new Map<string, { name: string; photos: Photo[] }>();
     for (const p of mappedPhotos) {
       const name = p.place?.trim();
       if (!name) continue;
       const cur = map.get(name);
-      if (cur) cur.count += 1;
-      else map.set(name, { name, count: 1, photo: p });
+      if (cur) cur.photos.push(p);
+      else map.set(name, { name, photos: [p] });
     }
-    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+    return Array.from(map.values()).sort((a, b) => b.photos.length - a.photos.length);
   }, [mappedPhotos]);
 
   const [zoomVersion, setZoomVersion] = useState(0);
@@ -129,6 +153,9 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
   const [cardDismissed, setCardDismissed] = useState(false);
   const [selectedClusterPhotos, setSelectedClusterPhotos] = useState<Photo[]>([]);
   const [loadedPreviewUrl, setLoadedPreviewUrl] = useState<string | null>(null);
+
+  const [expanded, setExpanded] = useState(false);
+  const [limit, setLimit] = useState(PAGE);
 
   const selectedPhoto = useMemo(() => {
     if (cardDismissed) return null;
@@ -139,6 +166,35 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
     if (!selectedPhoto || selectedClusterPhotos.length <= 1) return -1;
     return selectedClusterPhotos.findIndex((p) => p.id === selectedPhoto.id);
   }, [selectedPhoto, selectedClusterPhotos]);
+
+  const panelPhotos = selectedPhoto ? (selectedClusterPhotos.length > 1 ? selectedClusterPhotos : [selectedPhoto]) : [];
+  const panelPlace = useMemo(
+    () => (selectedClusterPhotos.length > 1 ? placeOf(selectedClusterPhotos) : selectedPhoto?.place?.trim() || ''),
+    [selectedClusterPhotos, selectedPhoto]
+  );
+
+  // Новое скопление открывается свёрнутым
+  useEffect(() => {
+    setExpanded(false);
+    setLimit(PAGE);
+  }, [selectedClusterPhotos]);
+
+  // Карта занимает всё место под шапкой и до нижнего меню
+  useLayoutEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const fit = () => {
+      const top = el.getBoundingClientRect().top + window.scrollY;
+      const nav = document.querySelector<HTMLElement>('.fyr-bottomnav')?.offsetHeight || 0;
+      el.style.height = `${Math.max(420, window.innerHeight - top - (nav || 12))}px`;
+      // Нижний отступ страницы на телефоне рассчитан на меню, лишнее убираем
+      el.style.marginBottom = nav ? `${nav - 88}px` : '0px';
+      mapRef.current?.invalidateSize();
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, []);
 
   useEffect(() => {
     if (activeThumbRef.current) {
@@ -193,54 +249,13 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [selectedPhoto, selectedClusterPhotos, mappedPhotos, onOpenPhoto]);
 
-  // Prevent scroll/click on floating card from zooming or panning the Leaflet map underneath
-  useEffect(() => {
-    const el = cardRef.current;
-    if (!el) return;
-    L.DomEvent.disableClickPropagation(el);
-    L.DomEvent.disableScrollPropagation(el);
-  }, [selectedPhoto?.id]);
-
-  // Mouse-wheel horizontal scroll + dynamic left/right edge fades on the filmstrip
-  useEffect(() => {
-    const el = filmstripRef.current;
-    if (!el) return;
-
-    const updateFade = () => {
-      const left = el.scrollLeft > 4;
-      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
-      setFilmFade((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
-    };
-
-    const onWheel = (e: WheelEvent) => {
-      if (el.scrollWidth <= el.clientWidth) return;
-      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-      if (delta === 0) return;
-      e.preventDefault();
-      e.stopPropagation();
-      el.scrollLeft += delta;
-      updateFade();
-    };
-
-    updateFade();
-    el.addEventListener('wheel', onWheel, { passive: false });
-    el.addEventListener('scroll', updateFade, { passive: true });
-    const ro = new ResizeObserver(updateFade);
-    ro.observe(el);
-    return () => {
-      el.removeEventListener('wheel', onWheel);
-      el.removeEventListener('scroll', updateFade);
-      ro.disconnect();
-    };
-  }, [selectedClusterPhotos, selectedPhoto?.id]);
-
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
     const map = L.map(containerRef.current, {
       center: [57.5, 36.5],
       zoom: 4,
-      zoomControl: true,
+      zoomControl: false,
       attributionControl: false,
     });
 
@@ -282,7 +297,13 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
     const bounds = L.latLngBounds(mappedPhotos.map((p) => [p.lat!, p.lng!] as [number, number]));
     if (bounds.isValid()) {
       hasFittedRef.current = true;
-      map.fitBounds(bounds, { padding: [52, 52], maxZoom: 12, animate: false });
+      map.fitBounds(bounds, { ...framePadding(map), maxZoom: 12, animate: false });
+      // Сразу показываем самое большое скопление
+      const largest = buildPixelClusters(mappedPhotos, map, 56).sort((a, b) => b.photos.length - a.photos.length)[0];
+      if (largest) {
+        setSelectedId(largest.photos[0].id);
+        setSelectedClusterPhotos(largest.photos.length > 1 ? largest.photos : []);
+      }
       setZoomVersion((v) => v + 1);
     }
   }, [mappedPhotos]);
@@ -296,7 +317,12 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
     layer.clearLayers();
     if (mappedPhotos.length === 0) return;
 
-    const clusters = buildPixelClusters(mappedPhotos, map, 48);
+    const clusters = buildPixelClusters(mappedPhotos, map, 56);
+    const biggest = Math.max(...clusters.map((c) => c.photos.length));
+    // Метки влетают только при смене масштаба, а не при листании снимков
+    const fresh = animatedZoomRef.current !== zoomVersion;
+    animatedZoomRef.current = zoomVersion;
+    let order = 0;
 
     for (const cluster of clusters) {
       const selectedInCluster = selectedPhoto
@@ -306,67 +332,43 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
       const isSelected = Boolean(selectedInCluster);
       const count = cluster.photos.length;
 
-      const border = isSelected
-        ? '#ffffff'
-        : cover.isPrivate
-          ? '#f45c6c'
-          : 'rgba(255,255,255,0.72)';
-      const size = isSelected ? 48 : 42;
-
-      const badgeHtml =
-        count > 1
-          ? `<span style="
-              position:absolute;
-              top:-6px;
-              right:-6px;
-              min-width:20px;
-              height:20px;
-              padding:0 5px;
-              border-radius:999px;
-              background:${isSelected ? '#3868e8' : '#14161b'};
-              color:#ffffff;
-              border:1.5px solid ${isSelected ? '#ffffff' : 'rgba(255,255,255,0.75)'};
-              font-size:10px;
-              font-weight:700;
-              font-family:Inter,system-ui,sans-serif;
-              display:flex;
-              align-items:center;
-              justify-content:center;
-              line-height:1;
-              box-shadow:0 1px 4px rgba(0,0,0,0.45);
-            ">${count}</span>`
+      const place = placeOf(cluster.photos);
+      const main = isSelected || count === biggest;
+      const size = count === 1 ? (isSelected ? 80 : 68) : count === biggest ? 84 : count > 9 ? 64 : 52;
+      const tone = cover.isPrivate ? 'var(--danger)' : 'var(--md-primary)';
+      const label =
+        place && count > 1
+          ? `<span style="position:absolute;top:100%;left:50%;transform:translateX(-50%);margin-top:${main ? 26 : 8}px;padding:4px 12px;border-radius:999px;background:var(--md-surface);color:var(--md-on-surface);font:500 14px/20px 'Roboto Variable',Roboto,sans-serif;white-space:nowrap">${escapeHtml(place)}</span>`
           : '';
+      const halo = main
+        ? `<span class="${fresh ? 'fs-halo' : ''}" style="position:absolute;inset:-32%"><span class="fs-clover fs-spin" style="position:absolute;inset:0;background:var(--md-secondary-container)"></span></span>`
+        : '';
+      const inner =
+        count > 1
+          ? `${halo}<span class="${main ? 'fs-sunny' : 'fs-cookie12'}" style="position:absolute;inset:0;background:${
+              main ? 'var(--md-primary)' : 'var(--md-tertiary)'
+            }"></span><span style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:${
+              main ? 'var(--md-on-primary)' : 'var(--md-surface)'
+            };font:${
+              main
+                ? `700 ${count > 999 ? 14 : 17}px 'Unbounded Variable','Roboto Variable',sans-serif`
+                : `400 ${size > 60 ? 22 : 16}px 'Roboto Variable',Roboto,sans-serif`
+            }">${count}</span>`
+          : `<span style="position:absolute;left:50%;bottom:-12px;width:22px;height:22px;margin-left:-11px;transform:rotate(45deg);border-radius:4px;background:${tone}"></span><span class="fs-cookie12" style="position:absolute;inset:0;background:${tone}"></span><img class="fs-cookie12" src="${escapeHtml(cover.thumbUrl)}" alt="" style="position:absolute;inset:5px;width:${size - 10}px;height:${size - 10}px;max-width:none;object-fit:cover" />`;
 
       const icon = L.divIcon({
         className: 'fyr-map-pin',
         iconSize: [size, size],
-        iconAnchor: [size / 2, size / 2],
-        html: `
-          <div style="
-            position:relative;
-            width:${size}px;
-            height:${size}px;
-            transform:${isSelected ? 'scale(1.06)' : 'scale(1)'};
-            transition:transform 150ms ease;
-          ">
-            <div style="
-              width:100%;
-              height:100%;
-              border-radius:13px;
-              overflow:hidden;
-              border:2px solid ${border};
-              box-shadow:0 2px 8px rgba(0,0,0,0.36);
-              background:#14161b;
-            ">
-              <img src="${cover.thumbUrl}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;" />
-            </div>
-            ${badgeHtml}
-          </div>
-        `,
+        // У одиночного снимка есть хвостик, он и указывает на точку
+        iconAnchor: count > 1 ? [size / 2, size / 2] : [size / 2, size + 14],
+        html: `<div class="fs-pin${fresh ? ' fs-pin-new' : ''}" style="width:${size}px;height:${size}px;animation-delay:${
+          Math.min(order++, 14) * 40
+        }ms"><div class="fs-pin-body">${inner}</div>${label}</div>`,
       });
 
       const marker = L.marker([cluster.lat, cluster.lng], {
         icon,
+        title: count > 1 ? `${place ? `${place}, ` : ''}${count} фото` : cover.place || cover.title,
         zIndexOffset: isSelected ? 600 : count > 1 ? 200 : 100,
       });
 
@@ -380,7 +382,7 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
           const spreadLat = Math.abs(cBounds.getNorth() - cBounds.getSouth());
           const spreadLng = Math.abs(cBounds.getEast() - cBounds.getWest());
           if (spreadLat > 0.0003 || spreadLng > 0.0003) {
-            map.fitBounds(cBounds.pad(0.35), { maxZoom: 16, animate: true });
+            map.fitBounds(cBounds.pad(0.1), { ...framePadding(map), maxZoom: 16, animate: true });
           }
         }
       });
@@ -389,16 +391,22 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
     }
   }, [mappedPhotos, selectedPhoto?.id, zoomVersion]);
 
-  function focusPhoto(photo: Photo) {
+  function focusPlace(list: Photo[]) {
     setCardDismissed(false);
-    setSelectedId(photo.id);
-    setSelectedClusterPhotos([]);
-    if (mapRef.current && photo.lat !== null && photo.lng !== null) {
-      mapRef.current.flyTo([photo.lat, photo.lng], Math.max(mapRef.current.getZoom(), 11), {
-        duration: 0.6,
-      });
-    }
+    setSelectedId(list[0].id);
+    setSelectedClusterPhotos(list.length > 1 ? list : []);
+    const map = mapRef.current;
+    if (!map) return;
+    const bounds = L.latLngBounds(list.map((p) => [p.lat!, p.lng!] as [number, number]));
+    map.flyToBounds(bounds, { ...framePadding(map), maxZoom: Math.max(map.getZoom(), 13), duration: 0.8 });
   }
+
+  const showEverything = useCallback(() => {
+    const map = mapRef.current;
+    if (!map || mappedPhotos.length === 0) return;
+    const bounds = L.latLngBounds(mappedPhotos.map((p) => [p.lat!, p.lng!] as [number, number]));
+    map.flyToBounds(bounds, { ...framePadding(map), maxZoom: 12, duration: 0.8 });
+  }, [mappedPhotos]);
 
   function stepCluster(delta: -1 | 1) {
     if (selectedClusterPhotos.length <= 1 || clusterIndex < 0) return;
@@ -410,318 +418,297 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
     ? [selectedPhoto.camera, selectedPhoto.focalLength, selectedPhoto.aperture].filter(Boolean).join(' · ')
     : '';
   const dateLine = selectedPhoto ? formatPhotoDate(selectedPhoto.takenAt || selectedPhoto.createdAt) : '';
+  const total = panelPhotos.length;
+  const shotWord = plural(total, 'снимок', 'снимка', 'снимков');
+  const panelKey = panelPhotos.length > 1 ? `${panelPhotos[0].id}-${total}` : selectedPhoto?.id;
+  const loadMore = (e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    const nearEnd =
+      el.scrollHeight - el.scrollTop - el.clientHeight < 600 && el.scrollWidth - el.scrollLeft - el.clientWidth < 600;
+    if (nearEnd && limit < total) setLimit((n) => n + PAGE);
+  };
+  const zoomBtn = 'fs-press w-12 h-12 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]';
+  const stepBtn = `${iconBtn} absolute top-1/2 -mt-5 opacity-0 group-hover/preview:opacity-100 focus:opacity-100`;
 
   return (
-    <div className="space-y-4 animate-fade-in">
-      <div className="flex items-center gap-2">
-        <h1 className="text-base font-semibold" style={{ color: 'var(--text)' }}>
-          карта
-        </h1>
-        <span
-          className="text-xs font-mono px-2 py-0.5 rounded-full tabular-nums"
-          style={{ backgroundColor: 'var(--surface-2)', color: 'var(--muted)' }}
-        >
-          {mappedPhotos.length} с GPS
-        </span>
+    <div
+      ref={wrapRef}
+      className="fyr-dark-map fs-map relative isolate -mx-3 -mt-2 md:mx-0 md:mt-0 md:rounded-[28px] overflow-hidden h-[70vh]"
+      style={{ background: 'var(--md-surface-container)' }}
+    >
+      <ShapeStyles />
+      <div ref={containerRef} className="w-full h-full z-0" />
+
+      <div
+        className="fs-expand pointer-events-none absolute left-4 top-4 md:left-6 md:top-6 z-10 rounded-[28px] px-5 py-3.5 md:px-7 md:py-5"
+        style={{ background: 'var(--md-surface-container)' }}
+      >
+        <h1 className="font-brand text-[17px] md:text-[26px]">Карта</h1>
+        <p className="text-sm md:text-base font-medium mt-0.5" style={{ color: 'var(--text-2)' }}>
+          {mappedPhotos.length > 0 ? (
+            <>
+              <CountUp value={mappedPhotos.length} /> {plural(mappedPhotos.length, 'снимок', 'снимка', 'снимков')} с местом
+            </>
+          ) : (
+            'Пока нет снимков с местом'
+          )}
+        </p>
       </div>
 
       <div
-        className="fyr-dark-map relative rounded-3xl overflow-hidden border h-[calc(100vh-16rem)] md:h-[calc(100vh-13rem)] min-h-[380px]"
-        style={{
-          borderColor: 'var(--border)',
-          backgroundColor: 'var(--surface)',
-        }}
+        className={`absolute right-4 top-4 md:top-auto md:bottom-4 z-10 rounded-full p-2 flex flex-col gap-1 ${
+          selectedPhoto ? 'md:-translate-x-[356px] lg:-translate-x-[416px]' : ''
+        }`}
+        style={{ background: 'var(--md-surface-container)', transition: 'translate 560ms var(--fs-spring)' }}
       >
-        <div ref={containerRef} className="w-full h-full z-10" />
-
-        {mappedPhotos.length === 0 && (
-          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 p-6 text-center pointer-events-none">
-            <div
-              className="px-4 py-3 rounded-2xl border backdrop-blur-md"
-              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
-            >
-              <MapPin className="w-5 h-5 mx-auto mb-1.5" style={{ color: 'var(--muted)' }} />
-              <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
-                Нет фото с координатами
-              </div>
-            </div>
-          </div>
-        )}
-
-        {selectedPhoto && (
-          <div
-            ref={cardRef}
-            className="animate-fade-in absolute bottom-3 left-3 right-3 sm:bottom-4 sm:left-4 sm:right-auto sm:w-[336px] z-20 rounded-[22px] border overflow-hidden shadow-2xl backdrop-blur-2xl"
-            style={{
-              backgroundColor: theme === 'dark' ? 'rgba(18, 20, 26, 0.92)' : 'rgba(255, 255, 255, 0.95)',
-              borderColor: 'var(--border-strong)',
-            }}
-          >
-            {/* Full-bleed Hero Preview */}
-            <div className="group/preview relative aspect-[16/10] w-full overflow-hidden bg-black/40">
-              <button
-                type="button"
-                onClick={() => onOpenPhoto(selectedPhoto)}
-                className="w-full h-full block cursor-pointer"
-                aria-label="Открыть фото"
-              >
-                {loadedPreviewUrl !== selectedPhoto.mediumUrl && (
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center"
-                  >
-                    <div className="w-9 h-9 rounded-full bg-black/55 backdrop-blur-md border border-white/15 flex items-center justify-center text-white">
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    </div>
-                  </div>
-                )}
-                <img
-                  key={selectedPhoto.id}
-                  ref={(el) => {
-                    if (el && el.complete && el.naturalWidth > 0 && loadedPreviewUrl !== selectedPhoto.mediumUrl) {
-                      setLoadedPreviewUrl(selectedPhoto.mediumUrl);
-                    }
-                  }}
-                  src={selectedPhoto.mediumUrl}
-                  alt={selectedPhoto.title}
-                  onLoad={() => setLoadedPreviewUrl(selectedPhoto.mediumUrl)}
-                  onError={() => setLoadedPreviewUrl(selectedPhoto.mediumUrl)}
-                  className={`w-full h-full object-cover block transition-all duration-300 group-hover/preview:scale-[1.03] ${
-                    loadedPreviewUrl === selectedPhoto.mediumUrl ? 'opacity-100' : 'opacity-0'
-                  }`}
-                />
-              </button>
-
-              <div className="pointer-events-none absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-black/55 to-transparent" />
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/85 via-black/35 to-transparent" />
-
-              {/* Top-left cluster counter & private badge */}
-              <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
-                {selectedClusterPhotos.length > 1 && clusterIndex >= 0 && (
-                  <span className="px-2 py-0.5 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-[11px] font-mono text-white/95 tabular-nums">
-                    {clusterIndex + 1} / {selectedClusterPhotos.length}
-                  </span>
-                )}
-                {selectedPhoto.isPrivate && (
-                  <span className="w-6 h-6 rounded-full bg-black/55 backdrop-blur-md border border-white/15 flex items-center justify-center text-rose-400">
-                    <Lock className="w-3 h-3" />
-                  </span>
-                )}
-              </div>
-
-              {/* Top-right close button */}
-              <button
-                type="button"
-                onClick={() => setCardDismissed(true)}
-                aria-label="Скрыть карточку"
-                className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 text-white/90 flex items-center justify-center cursor-pointer transition-colors"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-
-              {/* Prev / Next arrows for multi-photo cluster */}
-              {selectedClusterPhotos.length > 1 && (
-                <>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      stepCluster(-1);
-                    }}
-                    aria-label="Предыдущее фото"
-                    className="absolute left-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer opacity-85 sm:opacity-0 sm:group-hover/preview:opacity-100 transition-opacity"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      stepCluster(1);
-                    }}
-                    aria-label="Следующее фото"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer opacity-85 sm:opacity-0 sm:group-hover/preview:opacity-100 transition-opacity"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </>
-              )}
-
-              {/* Bottom-left title / place overlay */}
-              <div className="pointer-events-none absolute inset-x-3 bottom-2.5 flex items-end justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-[13px] font-semibold text-white truncate drop-shadow-sm">
-                    {selectedPhoto.place || selectedPhoto.title}
-                  </div>
-                  {exifLine && (
-                    <div className="text-[11px] text-white/75 truncate">
-                      {exifLine}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Footer Info + Open Action + Smooth Filmstrip */}
-            <div className="p-3 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-xs font-medium truncate" style={{ color: 'var(--text)' }}>
-                    {dateLine || selectedPhoto.title}
-                  </div>
-                  <div className="text-[10.5px] font-mono truncate" style={{ color: 'var(--muted)' }}>
-                    {selectedPhoto.lat?.toFixed(4)}, {selectedPhoto.lng?.toFixed(4)}
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => onOpenPhoto(selectedPhoto)}
-                  className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-opacity hover:opacity-90"
-                  style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                >
-                  <span>Открыть</span>
-                  <ArrowUpRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              {selectedClusterPhotos.length > 1 && (
-                <div
-                  ref={filmstripRef}
-                  onPointerDown={(e) => {
-                    if (e.pointerType !== 'mouse' || e.button !== 0) return;
-                    const el = filmstripRef.current;
-                    if (!el) return;
-                    dragStateRef.current = {
-                      active: true,
-                      pointerId: e.pointerId,
-                      startX: e.clientX,
-                      startScrollLeft: el.scrollLeft,
-                      moved: false,
-                    };
-                    suppressThumbClickRef.current = false;
-                  }}
-                  onPointerMove={(e) => {
-                    const st = dragStateRef.current;
-                    if (!st.active || st.pointerId !== e.pointerId) return;
-                    const el = filmstripRef.current;
-                    if (!el) return;
-                    const dx = e.clientX - st.startX;
-                    if (!st.moved && Math.abs(dx) > 4) {
-                      st.moved = true;
-                      suppressThumbClickRef.current = true;
-                      setDraggingFilmstrip(true);
-                      try {
-                        el.setPointerCapture(e.pointerId);
-                      } catch {
-                        // ignore
-                      }
-                    }
-                    if (st.moved) {
-                      e.preventDefault();
-                      el.scrollLeft = st.startScrollLeft - dx;
-                    }
-                  }}
-                  onPointerUp={(e) => {
-                    const st = dragStateRef.current;
-                    if (!st.active || st.pointerId !== e.pointerId) return;
-                    dragStateRef.current.active = false;
-                    setDraggingFilmstrip(false);
-                    try {
-                      filmstripRef.current?.releasePointerCapture(e.pointerId);
-                    } catch {
-                      // ignore
-                    }
-                    if (st.moved) {
-                      window.setTimeout(() => {
-                        suppressThumbClickRef.current = false;
-                      }, 0);
-                    }
-                  }}
-                  onPointerCancel={() => {
-                    dragStateRef.current.active = false;
-                    setDraggingFilmstrip(false);
-                    suppressThumbClickRef.current = false;
-                  }}
-                  className={`flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2 border-t select-none ${
-                    draggingFilmstrip ? 'cursor-grabbing' : 'cursor-grab'
-                  }`}
-                  style={{
-                    borderColor: 'var(--border)',
-                    maskImage:
-                      filmFade.left && filmFade.right
-                        ? 'linear-gradient(to right, transparent, black 10%, black 90%, transparent)'
-                        : filmFade.left
-                          ? 'linear-gradient(to right, transparent, black 12%)'
-                          : filmFade.right
-                            ? 'linear-gradient(to right, black 88%, transparent)'
-                            : undefined,
-                    WebkitMaskImage:
-                      filmFade.left && filmFade.right
-                        ? 'linear-gradient(to right, transparent, black 10%, black 90%, transparent)'
-                        : filmFade.left
-                          ? 'linear-gradient(to right, transparent, black 12%)'
-                          : filmFade.right
-                            ? 'linear-gradient(to right, black 88%, transparent)'
-                            : undefined,
-                  }}
-                >
-                  {selectedClusterPhotos.map((p) => {
-                    const active = p.id === selectedPhoto.id;
-                    return (
-                      <button
-                        key={p.id}
-                        ref={active ? activeThumbRef : undefined}
-                        type="button"
-                        onDragStart={(e) => e.preventDefault()}
-                        onClick={() => {
-                          if (suppressThumbClickRef.current) return;
-                          setSelectedId(p.id);
-                        }}
-                        className="w-11 h-11 rounded-xl overflow-hidden shrink-0 cursor-pointer transition-all"
-                        style={{
-                          outline: active ? '2px solid var(--accent)' : '1px solid var(--border)',
-                          outlineOffset: active ? '-2px' : '0px',
-                          opacity: active ? 1 : 0.62,
-                        }}
-                      >
-                        <img
-                          src={p.thumbUrl}
-                          alt=""
-                          draggable={false}
-                          loading="lazy"
-                          decoding="async"
-                          className="w-full h-full object-cover block pointer-events-none"
-                        />
-                      </button>
-                    );
-                  })}
-                  <div className="w-2 shrink-0" />
-                </div>
-              )}
-            </div>
-          </div>
-        )}
+        <button type="button" aria-label="Приблизить" onClick={() => mapRef.current?.zoomIn()} className={zoomBtn}>
+          <Plus className="w-6 h-6" />
+        </button>
+        <button type="button" aria-label="Отдалить" onClick={() => mapRef.current?.zoomOut()} className={zoomBtn}>
+          <Minus className="w-6 h-6" />
+        </button>
+        <button type="button" title="Показать все снимки" aria-label="Показать все снимки" onClick={showEverything} className={zoomBtn}>
+          <MapPin className="w-6 h-6" />
+        </button>
       </div>
 
       {placeChips.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {placeChips.map((pl) => (
-            <button
-              key={pl.name}
-              type="button"
-              onClick={() => focusPhoto(pl.photo)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs cursor-pointer transition-colors hover:border-[var(--accent-border)]"
-              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text)' }}
-            >
-              <MapPin className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
-              <span>{pl.name}</span>
-              <span className="font-mono text-[11px]" style={{ color: 'var(--muted)' }}>
-                {pl.count}
-              </span>
-            </button>
-          ))}
+        <div
+          className={`absolute left-0 bottom-4 z-10 overflow-x-auto no-scrollbar px-4 md:px-6 ${
+            selectedPhoto ? 'hidden md:block right-[452px] lg:right-[512px]' : 'right-0 md:right-24'
+          }`}
+        >
+          <Reveal className="flex gap-2">
+            {placeChips.map((pl) => (
+              <button
+                key={pl.name}
+                type="button"
+                onClick={() => focusPlace(pl.photos)}
+                className="fs-press h-8 px-3 rounded-lg inline-flex items-center gap-2 text-sm font-medium cursor-pointer shrink-0 hover:bg-[var(--md-secondary-container)]!"
+                style={{ background: 'var(--md-surface)', color: 'var(--text)' }}
+              >
+                <span>{pl.name}</span>
+                <span className="tabular-nums" style={{ color: 'var(--text-2)' }}>
+                  {pl.photos.length}
+                </span>
+              </button>
+            ))}
+          </Reveal>
         </div>
+      )}
+
+      {selectedPhoto && (
+        <section
+          aria-label="Снимки в этом месте"
+          className={`${
+            expanded ? 'fs-sheet-up h-[78%]' : 'fs-sheet h-[290px]'
+          } absolute z-20 inset-x-0 bottom-0 md:left-auto md:right-4 md:top-4 md:bottom-4 md:w-[340px] lg:w-[400px] md:h-auto! flex flex-col rounded-t-[28px] md:rounded-[28px] overflow-hidden`}
+          style={{ background: 'var(--md-surface)' }}
+        >
+          <div
+            className="shrink-0 px-4 md:pl-6 md:pr-4 pb-3 md:pt-4 md:pb-4 touch-none md:touch-auto"
+            onTouchStart={(e) => {
+              touchStartRef.current = e.touches[0].clientY;
+            }}
+            onTouchEnd={(e) => {
+              const start = touchStartRef.current;
+              touchStartRef.current = null;
+              if (start === null || isDesktop()) return;
+              const dy = e.changedTouches[0].clientY - start;
+              if (dy < -40 && total > 1) setExpanded(true);
+              else if (dy > 40) {
+                if (expanded) setExpanded(false);
+                else setCardDismissed(true);
+              }
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => total > 1 && setExpanded((v) => !v)}
+              aria-label={expanded ? 'Свернуть панель' : 'Развернуть панель'}
+              className="md:hidden w-full h-8 flex items-center justify-center cursor-pointer"
+            >
+              <span className="w-8 h-1 rounded-full" style={{ background: 'var(--md-outline)' }} />
+            </button>
+            <div className="flex items-center gap-2">
+              <div key={panelKey} className="fs-text flex-1 min-w-0">
+                <h2 className="font-brand text-[17px] truncate">
+                  {panelPlace || 'Снимки рядом'}
+                  <span className="hidden md:inline">
+                    , {total} {shotWord}
+                  </span>
+                </h2>
+                <p className="md:hidden text-base" style={{ color: 'var(--text-2)' }}>
+                  <CountUp value={total} /> {shotWord}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => (total > 1 ? setExpanded((v) => !v) : onOpenPhoto(selectedPhoto))}
+                className={`fs-press md:hidden ${pill}`}
+                style={filled}
+              >
+                {total === 1 ? 'Открыть' : expanded ? 'Свернуть' : `Все ${total}`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCardDismissed(true)}
+                aria-label="Скрыть панель"
+                className={`fs-press ${iconBtn} hover:bg-[var(--surface-2)]`}
+              >
+                <X className="w-6 h-6" />
+              </button>
+            </div>
+          </div>
+
+          <div
+            onScroll={loadMore}
+            className={`flex-1 min-h-0 px-4 md:px-6 pb-4 no-scrollbar md:overflow-y-auto md:overflow-x-hidden ${
+              expanded ? 'overflow-y-auto' : 'overflow-x-auto overflow-y-hidden'
+            }`}
+          >
+            {/* Крупный снимок, только на компьютере */}
+            <div className="hidden md:block">
+              <div
+                className="group/preview relative aspect-[1.42] rounded-[28px] overflow-hidden"
+                style={{ background: 'var(--surface-2)' }}
+              >
+                <button
+                  type="button"
+                  onClick={() => onOpenPhoto(selectedPhoto)}
+                  className="w-full h-full block cursor-pointer"
+                  aria-label="Открыть фото"
+                >
+                  {loadedPreviewUrl !== selectedPhoto.mediumUrl && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 flex items-center justify-center"
+                      style={{ color: 'var(--md-primary)' }}
+                    >
+                      <Loader2 className="w-8 h-8 animate-spin" />
+                    </span>
+                  )}
+                  <img
+                    key={selectedPhoto.id}
+                    ref={(el) => {
+                      if (el && el.complete && el.naturalWidth > 0 && loadedPreviewUrl !== selectedPhoto.mediumUrl) {
+                        setLoadedPreviewUrl(selectedPhoto.mediumUrl);
+                      }
+                    }}
+                    src={selectedPhoto.mediumUrl}
+                    alt={selectedPhoto.title}
+                    onLoad={() => setLoadedPreviewUrl(selectedPhoto.mediumUrl)}
+                    onError={() => setLoadedPreviewUrl(selectedPhoto.mediumUrl)}
+                    className={`w-full h-full object-cover block transition-all duration-500 group-hover/preview:scale-[1.04] ${
+                      loadedPreviewUrl === selectedPhoto.mediumUrl ? 'opacity-100' : 'opacity-0 scale-110'
+                    }`}
+                  />
+                </button>
+                {selectedPhoto.isPrivate && (
+                  <span
+                    className="absolute top-3 left-3 w-8 h-8 rounded-full flex items-center justify-center"
+                    style={{ background: 'var(--md-surface)', color: 'var(--danger)' }}
+                  >
+                    <Lock className="w-5 h-5" />
+                  </span>
+                )}
+                {total > 1 && (
+                  <>
+                    <button type="button" onClick={() => stepCluster(-1)} aria-label="Предыдущее фото" className={`${stepBtn} left-3`} style={tonal}>
+                      <ChevronLeft className="w-6 h-6" />
+                    </button>
+                    <button type="button" onClick={() => stepCluster(1)} aria-label="Следующее фото" className={`${stepBtn} right-3`} style={tonal}>
+                      <ChevronRight className="w-6 h-6" />
+                    </button>
+                  </>
+                )}
+              </div>
+              <div key={selectedPhoto.id} className="fs-text py-4">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="text-base font-medium truncate">{selectedPhoto.title}</span>
+                  {clusterIndex >= 0 && (
+                    <span className="text-sm tabular-nums shrink-0" style={{ color: 'var(--text-2)' }}>
+                      {clusterIndex + 1} из {total}
+                    </span>
+                  )}
+                </div>
+                <div className="text-sm truncate" style={{ color: 'var(--text-2)' }}>
+                  {[selectedPhoto.albumName || 'Без альбома', dateLine].filter(Boolean).join(', ')}
+                </div>
+                {exifLine && (
+                  <div className="text-sm truncate" style={{ color: 'var(--text-2)' }}>
+                    {exifLine}
+                  </div>
+                )}
+                <div className="text-sm tabular-nums" style={{ color: 'var(--text-2)' }}>
+                  {selectedPhoto.lat?.toFixed(4)}, {selectedPhoto.lng?.toFixed(4)}
+                </div>
+              </div>
+            </div>
+
+            <Reveal
+              key={panelKey}
+              className={`md:grid md:grid-cols-3 md:auto-rows-[158px] md:h-auto gap-2 ${
+                expanded ? 'grid grid-cols-3 auto-rows-[140px]' : 'flex h-[170px]'
+              } ${total === 1 ? 'md:hidden!' : ''}`}
+            >
+              {panelPhotos.slice(0, limit).map((p, i) => {
+                const active = p.id === selectedPhoto.id;
+                // Ряды по макету: узкий и широкий, затем широкий и узкий
+                const wide = i % 4 === 1 || i % 4 === 2;
+                return (
+                  <button
+                    key={p.id}
+                    ref={active ? activeThumbRef : undefined}
+                    type="button"
+                    aria-label={p.title}
+                    onClick={() => {
+                      setSelectedId(p.id);
+                      if (active || !isDesktop()) onOpenPhoto(p);
+                    }}
+                    className={`group fs-press shrink-0 overflow-hidden cursor-pointer md:w-auto! ${wide ? 'col-span-2' : ''} ${
+                      i >= 8 && !expanded ? 'md:hidden' : ''
+                    }`}
+                    style={{
+                      width: expanded ? undefined : p.width >= p.height ? 255 : 113,
+                      borderRadius: active ? 28 : 16,
+                      background: active && total > 1 ? 'var(--md-primary)' : 'var(--surface-2)',
+                      padding: active && total > 1 ? 3 : 0,
+                    }}
+                  >
+                    <img
+                      src={wide || !expanded ? p.mediumUrl : p.thumbUrl}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full h-full object-cover block transition-transform duration-500 group-hover:scale-105"
+                      style={{ borderRadius: active ? 25 : 16 }}
+                    />
+                  </button>
+                );
+              })}
+            </Reveal>
+          </div>
+
+          <div
+            className="hidden md:flex shrink-0 items-center gap-2 px-6 py-4 border-t"
+            style={{ borderColor: 'var(--md-outline-variant)' }}
+          >
+            <button type="button" onClick={() => onOpenPhoto(selectedPhoto)} className={`fs-press ${pill}`} style={filled}>
+              Открыть фото
+            </button>
+            {total > 8 && (
+              <button
+                type="button"
+                onClick={() => setExpanded((v) => !v)}
+                className={`fs-press ${pill} border hover:bg-[var(--surface-2)]`}
+                style={{ borderColor: 'var(--md-outline-variant)', color: 'var(--text-2)' }}
+              >
+                {expanded ? 'Свернуть' : `Все ${total}`}
+              </button>
+            )}
+          </div>
+        </section>
       )}
     </div>
   );
