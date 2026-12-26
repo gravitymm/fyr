@@ -25,6 +25,9 @@ import keyboard from '@material-symbols/svg-400/rounded/keyboard.svg?raw';
 import camera from '@material-symbols/svg-400/rounded/photo_camera.svg?raw';
 import eye from '@material-symbols/svg-400/rounded/visibility.svg?raw';
 import eyeOff from '@material-symbols/svg-400/rounded/visibility_off.svg?raw';
+import check from '@material-symbols/svg-400/rounded/check.svg?raw';
+import dropDown from '@material-symbols/svg-400/rounded/arrow_drop_down.svg?raw';
+import calendar from '@material-symbols/svg-400/rounded/calendar_month.svg?raw';
 import logout from '@material-symbols/svg-400/rounded/logout.svg?raw';
 import like from '@material-symbols/svg-400/rounded/thumb_up.svg?raw';
 import likeFill from '@material-symbols/svg-400/rounded/thumb_up-fill.svg?raw';
@@ -44,6 +47,7 @@ import person from '@material-symbols/svg-400/rounded/person.svg?raw';
 import personFill from '@material-symbols/svg-400/rounded/person-fill.svg?raw';
 
 const ICONS = {
+  check, dropDown, calendar,
   add, arrowBack, arrowRight, up, down, left, right, close, menu, search, upload, download, share, more, copy,
   sparkle, globe, lock, link, trash, dark, light, keyboard, camera, eye, eyeOff, logout, like, likeFill, heart,
   heartFill, folder, folderFill, home, homeFill, image, imageFill, pin, pinFill, event, eventFill, person, personFill,

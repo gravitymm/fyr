@@ -8,6 +8,8 @@ export interface TimelineStop {
   shortLabel: string;
   year: string;
   monthKey: string;
+  /** ГГГГ-ММ-ДД, если лента разбита по дням */
+  day?: string;
   /** Offset in px relative to top of the PhotoGrid container */
   topOffset: number;
   height: number;
@@ -20,6 +22,8 @@ interface TimelineScrubberProps {
   containerRef: React.RefObject<HTMLDivElement | null>;
   isDateGrouped: boolean;
   totalPhotos: number;
+  /** Только ручка на телефоне: на компьютере рядом стоит панель месяцев */
+  mobileOnly?: boolean;
 }
 
 let hideNativeScrollbarUsers = 0;
@@ -30,6 +34,7 @@ export function TimelineScrubber({
   containerRef,
   isDateGrouped,
   totalPhotos,
+  mobileOnly = false,
 }: TimelineScrubberProps) {
   const desktopRailRef = useRef<HTMLDivElement>(null);
   const mobileRailRef = useRef<HTMLDivElement>(null);
@@ -152,6 +157,7 @@ export function TimelineScrubber({
 
   // Collapse native browser scrollbar unconditionally while mounted (never toggled by scroll height so viewport width cannot oscillate)
   useEffect(() => {
+    if (mobileOnly && window.matchMedia('(min-width: 768px)').matches) return;
     hideNativeScrollbarUsers += 1;
     document.documentElement.classList.add('fyr-hide-native-scrollbar');
     document.body.classList.add('fyr-hide-native-scrollbar');
@@ -162,7 +168,7 @@ export function TimelineScrubber({
         document.body.classList.remove('fyr-hide-native-scrollbar');
       }
     };
-  }, []);
+  }, [mobileOnly]);
 
   // Sync scroll progress & visibility with window scroll and resize (with hysteresis so threshold never flickers)
   useEffect(() => {
@@ -278,7 +284,7 @@ export function TimelineScrubber({
           setHoverRatio(null);
         }}
         style={{ top: '56px', bottom: 0, height: 'calc(100dvh - 56px)' }}
-        className={`hidden md:block fixed right-0 w-7 z-30 select-none touch-none ${
+        className={`hidden ${mobileOnly ? '' : 'md:block'} fixed right-0 w-7 z-30 select-none touch-none ${
           draggingDesktop ? 'cursor-grabbing' : 'cursor-pointer'
         }`}
       >

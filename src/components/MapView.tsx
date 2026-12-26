@@ -433,7 +433,7 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
   return (
     <div
       ref={wrapRef}
-      className="fyr-dark-map fs-map relative isolate -mx-3 -mt-2 md:mx-0 md:mt-0 md:rounded-[28px] overflow-hidden h-[70vh]"
+      className="fyr-dark-map fs-map relative isolate -mx-3 -mt-2 md:mx-0 md:mt-0 md:rounded-[28px] overflow-hidden h-[calc(100dvh-140px)] md:h-[calc(100vh-80px)]"
       style={{ background: 'var(--md-surface-container)' }}
     >
       <ShapeStyles />

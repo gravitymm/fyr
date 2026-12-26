@@ -2,6 +2,7 @@
 @import "leaflet/dist/leaflet.css";
 @import "@fontsource-variable/roboto/wght.css";
 @import "@fontsource-variable/unbounded/wght.css";
+@import "./components/m3/motion.css";
 
 /* Material 3, палитра Teal: светлая */
 :root {
@@ -281,6 +282,9 @@ body.fyr-hide-native-scrollbar::-webkit-scrollbar {
 :root {
   --ease-emphasized: cubic-bezier(0.2, 0, 0, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  /* Настоящие пружины: --spring с заметным отскоком, --spring-soft почти без него */
+  --spring: linear(0, 0.102, 0.333, 0.599, 0.837, 1.013, 1.118, 1.16, 1.156, 1.124, 1.081, 1.04, 1.007, 0.986, 0.975, 0.974, 0.978, 0.984, 0.991, 0.997, 1.001, 1.004, 1.004, 1.004, 1.003, 1.002, 1.001, 1, 1);
+  --spring-soft: linear(0, 0.05, 0.167, 0.315, 0.468, 0.61, 0.733, 0.832, 0.908, 0.963, 1, 1.023, 1.034, 1.038, 1.037, 1.033, 1.028, 1.022, 1.016, 1.011, 1.007, 1.004, 1.002, 1);
 }
 
 /* Пружинка при нажатии и плавные состояния у всех кнопок и ссылок */
@@ -293,29 +297,6 @@ body.fyr-hide-native-scrollbar::-webkit-scrollbar {
   scale: 0.96;
 }
 
-/* Переходы между страницами (View Transitions) */
-::view-transition-old(root) {
-  animation: fyrPageOut 140ms var(--ease-emphasized) both;
-}
-::view-transition-new(root) {
-  animation: fyrPageIn 320ms var(--ease-emphasized) both;
-}
-::view-transition-group(fyr-nav-pill) {
-  animation-duration: 320ms;
-  animation-timing-function: var(--ease-spring);
-}
-@keyframes fyrPageOut {
-  to {
-    opacity: 0;
-  }
-}
-@keyframes fyrPageIn {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-}
-
 /* Появление блоков и снимков */
 @keyframes fyrRise {
   from {
@@ -326,18 +307,6 @@ body.fyr-hide-native-scrollbar::-webkit-scrollbar {
 .fyr-rise {
   animation: fyrRise 420ms var(--ease-emphasized) both;
 }
-@keyframes fyrPhotoIn {
-  from {
-    opacity: 0;
-  }
-}
-.fyr-photo-tile img {
-  animation: fyrPhotoIn 360ms var(--ease-emphasized) both;
-}
-.fyr-photo-tile {
-  border-radius: 12px;
-}
-
 /* Меню и выпадающие панели */
 @keyframes fyrPop {
   from {
@@ -359,23 +328,6 @@ body.fyr-hide-native-scrollbar::-webkit-scrollbar {
   scale: 1.04;
 }
 
-/* Веер фото у альбомов */
-.fyr-fan > * {
-  transition: transform 460ms var(--ease-spring);
-}
-.fyr-fan-left {
-  transform: translateX(-56%) rotate(-10deg) scale(0.86);
-}
-.fyr-fan-right {
-  transform: translateX(56%) rotate(10deg) scale(0.86);
-}
-.group:hover .fyr-fan-left {
-  transform: translateX(-74%) rotate(-16deg) scale(0.88);
-}
-.group:hover .fyr-fan-right {
-  transform: translateX(74%) rotate(16deg) scale(0.88);
-}
-
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -385,16 +337,8 @@ body.fyr-hide-native-scrollbar::-webkit-scrollbar {
   ::view-transition-new(*) {
     animation-duration: 1ms !important;
     animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 1ms !important;
+    transition-delay: 0ms !important;
   }
-}
-
-/* ---- Просмотр фото ---- */
-.fyr-viewer {
-  animation: fyrPhotoIn 240ms var(--ease-emphasized) both;
-}
-.fyr-viewer-bg {
-  filter: blur(70px) brightness(0.45) saturate(1.3);
-  transform: scale(1.25);
-  animation: fyrPhotoIn 500ms var(--ease-emphasized) both;
 }

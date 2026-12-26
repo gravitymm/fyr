@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
 import {
   ArrowUpRight,
   Lock,
@@ -10,8 +9,12 @@ import {
 import { api, DuplicateUploadError } from './api';
 import { AppNav, type AboutSubTab, type GallerySection, type MainTab } from './components/AppNav';
 import { HomeView } from './components/HomeView';
+import { Icon } from './components/m3/Icon';
 import { SiteFooter } from './components/SiteFooter';
-import { FilterRow, NO_FILTERS, OrderSwitch, type PhotoOrder } from './components/PhotoToolbar';
+import { FilterRow, matchesFilters, NO_FILTERS, OrderSwitch, type PhotoOrder } from './components/PhotoToolbar';
+import { EarlierWalks, FloatingToolbar } from './components/PhotosExtras';
+import { useWalks } from './components/walks';
+import { withPageTransition } from './components/m3/pageTransition';
 import { PhotoGrid } from './components/PhotoGrid';
 import { SelectionBar } from './components/SelectionBar';
 import { AlbumHeader, type AlbumPhotoOrder } from './components/AlbumHeader';
@@ -94,6 +97,7 @@ interface ParsedRoute {
   photoId: string | null;
   shareToken: string | null;
   shareColToken: string | null;
+  eventId: string | null;
 }
 
 function parsePathname(pathname: string): ParsedRoute {
@@ -108,6 +112,7 @@ function parsePathname(pathname: string): ParsedRoute {
     photoId: null,
     shareToken: null,
     shareColToken: null,
+    eventId: null,
   };
   if (clean === '/') {
     return { ...base, section: 'home', isRoot: true };
@@ -126,6 +131,10 @@ function parsePathname(pathname: string): ParsedRoute {
   }
   if (clean === '/about/events') {
     return { ...base, tab: 'about', aboutSubTab: 'events' };
+  }
+  if (clean.startsWith('/about/events/')) {
+    const id = decodeURIComponent(clean.slice('/about/events/'.length));
+    return { ...base, tab: 'about', aboutSubTab: 'events', eventId: id || null };
   }
   if (clean === '/favorites') {
     return { ...base, section: 'favorites' };
@@ -166,6 +175,16 @@ function parsePathname(pathname: string): ParsedRoute {
   }
   if (clean.startsWith('/share/')) {
     const rest = clean.slice('/share/'.length);
+    const ev = rest.match(/^([^/]+)\/about\/events\/([^/]+)$/);
+    if (ev) {
+      return {
+        ...base,
+        tab: 'about',
+        aboutSubTab: 'events',
+        shareColToken: decodeURIComponent(ev[1]),
+        eventId: decodeURIComponent(ev[2]),
+      };
+    }
     if (rest.endsWith('/about/fursuit')) {
       const token = decodeURIComponent(rest.slice(0, -'/about/fursuit'.length));
       return { ...base, tab: 'about', aboutSubTab: 'fursuit', shareColToken: token || null };
@@ -197,15 +216,10 @@ function normalizeScrollKey(p: string): string {
   return clean;
 }
 
-/** Плавная смена страницы там, где браузер это умеет. */
-function withPageTransition(apply: () => void) {
-  const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
-  if (!doc.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    apply();
-    return;
-  }
-  doc.startViewTransition(() => flushSync(apply));
-}
+const HOME_RHYTHM = [290, 345, 290];
+const PHOTOS_RHYTHM = [380, 200, 262];
+
+const photoIdOf = (path: string) => (path.startsWith('/photo/') ? decodeURIComponent(path.slice('/photo/'.length)) : undefined);
 
 export default function App() {
   const [pathname, setPathname] = useState<string>(() => window.location.pathname || '/');
@@ -300,8 +314,10 @@ export default function App() {
       };
 
       const changesView = normalizeScrollKey(normalized) !== (curIsPhoto ? normalizeScrollKey(curPath) : curBgKey);
-      if (changesView && !replace && !(curIsPhoto && nextIsPhoto)) withPageTransition(apply);
-      else apply();
+      if (!changesView || replace || (curIsPhoto && nextIsPhoto)) apply();
+      else if (nextIsPhoto) withPageTransition(apply, 'open', photoIdOf(normalized));
+      else if (curIsPhoto && normalizeScrollKey(normalized) === curBgKey) withPageTransition(apply, 'close', photoIdOf(curPath));
+      else withPageTransition(apply, /^\/albums\/[^/]+$/.test(normalized) ? 'expand' : 'page');
     },
     [scheduleScrollRestore]
   );
@@ -355,27 +371,36 @@ export default function App() {
   }, [pathname]);
 
   useEffect(() => {
-    function onPopState() {
+    function onPopState(e: PopStateEvent) {
       const nextPath = window.location.pathname || '/';
       const curBgKey = normalizeScrollKey(bgPathnameRef.current);
       const nextIsPhoto = isPhotoOverlayPath(nextPath);
 
-      if (!nextIsPhoto) {
-        openedPhotoInAppRef.current = false;
-        returnPathRef.current = nextPath;
-        const nextKey = normalizeScrollKey(nextPath);
-        if (nextKey !== curBgKey) {
-          scheduleScrollRestore(nextPath);
-          setBgPathname(nextPath);
-        } else {
-          // Returning from /photo/:id to the still-mounted background view: ensure exact scroll position
-          const saved = scrollPositionsRef.current.get(nextKey);
-          if (typeof saved === 'number' && Math.abs(window.scrollY - saved) > 2) {
+      const apply = () => {
+        if (!nextIsPhoto) {
+          openedPhotoInAppRef.current = false;
+          returnPathRef.current = nextPath;
+          const nextKey = normalizeScrollKey(nextPath);
+          if (nextKey !== curBgKey) {
             scheduleScrollRestore(nextPath);
+            setBgPathname(nextPath);
+          } else {
+            // Returning from /photo/:id to the still-mounted background view: ensure exact scroll position
+            const saved = scrollPositionsRef.current.get(nextKey);
+            if (typeof saved === 'number' && Math.abs(window.scrollY - saved) > 2) {
+              scheduleScrollRestore(nextPath);
+            }
           }
         }
-      }
-      setPathname(nextPath);
+        setPathname(nextPath);
+      };
+      const curPath = pathnameRef.current;
+      const curIsPhoto = isPhotoOverlayPath(curPath);
+      // Телефон сам рисует жест «назад»: вторую анимацию поверх не добавляем
+      if ((e as PopStateEvent & { hasUAVisualTransition?: boolean }).hasUAVisualTransition || (curIsPhoto && nextIsPhoto)) apply();
+      else if (nextIsPhoto) withPageTransition(apply, 'open', photoIdOf(nextPath));
+      else if (curIsPhoto && normalizeScrollKey(nextPath) === curBgKey) withPageTransition(apply, 'close', photoIdOf(curPath));
+      else withPageTransition(apply);
     }
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -1062,19 +1087,19 @@ export default function App() {
     return [...photos].sort((a, b) => weight(a.id) - weight(b.id));
   }, [photos, shuffleSeed]);
 
+  const hasFilters = Object.values(filters).some(Boolean);
+  const walks = useWalks(albums, photos);
+
   const galleryList = useMemo(() => {
     if (effectiveSection === 'home') return homeOrder === 'random' ? shuffled : photos;
     if (route.albumId) return albumOrder === 'random' ? shuffled : photos;
     if (!isPhotosPage) return photos;
     const base = photoOrder === 'random' ? shuffled : photos;
-    if (!filters.place && !filters.camera && !filters.subjectId) return base;
+    if (!hasFilters) return base;
     return base.filter(
-      (p) =>
-        (!filters.place || p.place === filters.place) &&
-        (!filters.camera || p.camera === filters.camera) &&
-        (!filters.subjectId || Boolean(subjectPhotoIds?.has(p.id)))
+      (p) => matchesFilters(p, filters) && (!filters.subjectId || Boolean(subjectPhotoIds?.has(p.id)))
     );
-  }, [effectiveSection, homeOrder, route.albumId, albumOrder, isPhotosPage, photoOrder, photos, shuffled, filters, subjectPhotoIds]);
+  }, [effectiveSection, homeOrder, route.albumId, albumOrder, isPhotosPage, photoOrder, photos, shuffled, filters, hasFilters, subjectPhotoIds]);
 
   const homeFeed = useMemo(() => galleryList.slice(0, 24), [galleryList]);
 
@@ -1992,6 +2017,19 @@ export default function App() {
   }
 
   const isIsolatedSharePage = Boolean(route.shareColToken || route.shareToken);
+  // Цвет раздела красит всю страницу вместе с меню
+  const pageTheme =
+    route.tab === 'about'
+      ? route.eventId
+        ? 'fyr-purple'
+        : route.aboutSubTab === 'fursuit'
+          ? 'fyr-blue'
+          : ''
+      : route.subjectId && effectiveSection === 'search'
+        ? 'fyr-blue'
+        : activeAlbum
+          ? 'fyr-album-theme'
+          : '';
 
   const canDropToPhotosPage =
     auth.isOwner &&
@@ -2146,6 +2184,15 @@ export default function App() {
             navigate(`${sharePrefix}/about/photos`);
           }}
           onOpenAlbum={(albumId) => navigate(`/albums/${encodeURIComponent(albumId)}`)}
+          eventId={route.eventId}
+          onOpenEvent={(id) =>
+            navigate(
+              `${sharePrefix}/about/events${id ? `/${encodeURIComponent(id)}` : ''}`,
+              id ? undefined : { restoreScroll: true }
+            )
+          }
+          onOpenPhoto={(p) => navigate(`/photo/${p.id}`)}
+          hidePrivate={hidePrivate}
           onSubmitEventPhotos={(eventId) => {
             setSelectedWithMeEventId(eventId);
             setSubmitWithMeOpen(true);
@@ -2208,7 +2255,14 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col" style={{ backgroundColor: 'var(--bg)', color: 'var(--text)' }}>
+    <div
+      className={`fyr-shell min-h-screen flex flex-col ${pageTheme}`}
+      style={{ backgroundColor: isIsolatedSharePage ? 'var(--bg)' : 'var(--md-surface-container)', color: 'var(--text)' }}
+    >
+      <div
+        className={`flex-1 flex flex-col min-w-0 ${isIsolatedSharePage ? '' : 'fyr-panel'}`}
+        style={{ backgroundColor: 'var(--bg)' }}
+      >
       {!isIsolatedSharePage && (
         <AppNav
           tab={route.tab}
@@ -2232,6 +2286,7 @@ export default function App() {
           showExifOverlay={showExifOverlay}
           onToggleExifOverlay={() => setShowExifOverlay((v) => !v)}
           onOpenShortcuts={() => setShortcutsOpen(true)}
+          onSubmitWithMe={() => setSubmitWithMeOpen(true)}
         />
       )}
 
@@ -2533,15 +2588,19 @@ export default function App() {
           <SiteFooter />
         </div>
       ) : route.tab === 'about' ? (
-        <div className="flex-1 flex flex-col md:ml-24 pb-20 md:pb-0">
-          <main className="flex-1">{renderAboutContent(false)}</main>
+        <div className="flex-1 flex flex-col pb-20 md:pb-0">
+          <main className="flex-1 w-full max-w-[1328px] mx-auto">{renderAboutContent(false)}</main>
           <SiteFooter />
         </div>
       ) : (
-        <div className={`flex-1 flex flex-col min-w-0 md:ml-24 pb-20 md:pb-0 ${activeAlbum ? 'fyr-album-theme' : ''}`}>
-          <main className="flex-1 min-w-0 px-3 md:px-6 py-2 md:py-3">
+        <div className="flex-1 flex flex-col min-w-0 pb-20 md:pb-0">
+          <main
+            className={`flex-1 min-w-0 w-full mx-auto px-3 md:px-6 py-2 ${
+              effectiveSection === 'map' ? 'md:py-6' : `max-w-[1328px] ${effectiveSection === 'search' ? 'md:py-6' : 'md:py-3'}`
+            }`}
+          >
             {effectiveSection === 'home' ? (
-              <div className="space-y-10">
+              <div className="space-y-8 md:space-y-10">
                 <HomeView
                   about={about}
                   albums={albums}
@@ -2553,11 +2612,11 @@ export default function App() {
                 />
                 <section>
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                    <h2 className="font-brand text-[23px] md:text-[26px]">Все снимки</h2>
+                    <h2 className="font-brand text-[23px] md:text-[26px] md:mr-auto">Все снимки</h2>
                     <button
                       type="button"
                       onClick={() => navigate('/photos')}
-                      className="sm:mr-auto h-10 px-4 rounded-full text-sm font-medium cursor-pointer hover:bg-[var(--accent-soft)]"
+                      className="md:order-last h-10 px-4 rounded-full text-sm font-medium cursor-pointer hover:bg-[var(--accent-soft)]"
                       style={{ color: 'var(--md-primary)' }}
                     >
                       Все фото
@@ -2587,16 +2646,21 @@ export default function App() {
                     emptyTitle="Фотографий пока нет"
                     emptySubtitle=""
                     scrubber={false}
+                    rhythm={HOME_RHYTHM}
+                    maxRows={3}
                   />
                   {counts.all > homeFeed.length && (
                     <div className="flex justify-center mt-6">
                       <button
                         type="button"
                         onClick={() => navigate('/photos')}
-                        className="h-14 px-8 rounded-full text-base font-medium cursor-pointer"
-                        style={{ background: 'var(--md-primary)', color: 'var(--md-on-primary)' }}
+                        className="group h-14 px-6 w-full md:w-auto inline-flex items-center justify-center gap-2 rounded-full text-base font-medium cursor-pointer"
+                        style={{ background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }}
                       >
                         Смотреть все {counts.all} фото
+                        <span className="fx-arrow">
+                          <Icon name="right" />
+                        </span>
                       </button>
                     </div>
                   )}
@@ -2667,10 +2731,12 @@ export default function App() {
             ) : (
               <div className="space-y-5">
                 {isPhotosPage && (
-                  <div className="space-y-3">
+                  <div className="space-y-4">
                     <h1 className="font-brand text-[29px] md:text-[36px]">Фото</h1>
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <FilterRow photos={photos} people={people} filters={filters} onChange={setFilters} />
+                      <div className="max-sm:order-last">
+                        <FilterRow photos={photos} people={people} filters={filters} onChange={setFilters} />
+                      </div>
                       <OrderSwitch value={photoOrder} onChange={setPhotoOrder} />
                     </div>
                   </div>
@@ -2705,8 +2771,16 @@ export default function App() {
                   onToggleSelect={handleToggleSelect}
                   onToggleSelectGroup={handleToggleSelectGroup}
                   onToggleFavorite={handleToggleFavoriteVoid}
+                  scrubber={!route.albumId}
+                  rhythm={isPhotosPage ? PHOTOS_RHYTHM : undefined}
+                  monthPanel={isPhotosPage && photoOrder === 'date'}
+                  afterFirstGroup={
+                    isPhotosPage && photoOrder === 'date' && !hasFilters && walks.length > 0 ? (
+                      <EarlierWalks walks={walks} onOpen={navigate} />
+                    ) : undefined
+                  }
                   emptyTitle={
-                    isPhotosPage && (filters.place || filters.camera || filters.subjectId)
+                    isPhotosPage && hasFilters
                       ? 'По этим фильтрам ничего нет'
                       : route.section === 'favorites'
                       ? 'В избранном пока пусто'
@@ -2729,6 +2803,25 @@ export default function App() {
           </main>
           {!['map', 'private', 'shares', 'trash'].includes(effectiveSection) && <SiteFooter />}
         </div>
+      )}
+      </div>
+
+      {isPhotosPage && !isIsolatedSharePage && (
+        <FloatingToolbar
+          hidden={selectedIds.size > 0 || Boolean(route.photoId)}
+          items={[
+            {
+              icon: 'check',
+              label: selectionMode ? 'Закончить выбор' : 'Выбрать снимки',
+              pressed: selectionMode,
+              onClick: () => setSelectionMode((v) => !v),
+            },
+            { icon: 'heart', label: 'Избранное', onClick: () => navigate('/favorites') },
+            auth.isOwner
+              ? { icon: 'upload', label: 'Загрузить фото', onClick: () => setUploadOpen(true) }
+              : { icon: 'upload', label: 'Прислать фото', onClick: () => setSubmitWithMeOpen(true) },
+          ]}
+        />
       )}
 
       {route.tab === 'gallery' && (
