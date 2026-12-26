@@ -91,7 +91,7 @@ export function MapPicker({
         radius: 7,
         color: '#ffffff',
         weight: 2.5,
-        fillColor: '#141418',
+        fillColor: '#00695c',
         fillOpacity: 1,
       }).addTo(map);
     } else {
@@ -106,8 +106,8 @@ export function MapPicker({
   return (
     <div
       ref={containerRef}
-      className={`fyr-dark-map w-full ${heightClass} rounded-xl overflow-hidden border`}
-      style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--surface-2)' }}
+      className={`fyr-dark-map w-full ${heightClass} rounded-2xl overflow-hidden`}
+      style={{ backgroundColor: 'var(--surface-2)' }}
     />
   );
 }

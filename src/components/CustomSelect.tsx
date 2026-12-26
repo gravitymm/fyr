@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown } from 'lucide-react';
+import { Icon } from './m3/Icon';
 
 export interface CustomSelectOption {
   value: string;
@@ -53,12 +53,12 @@ export function CustomSelect({
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       const minW = Math.max(rect.width, 190);
-      const maxMenuH = 280;
+      const maxMenuH = 344;
       const spaceBelow = vh - rect.bottom - 12;
       const spaceAbove = rect.top - 12;
       const openUp = spaceBelow < 180 && spaceAbove > spaceBelow;
       const maxHeight = Math.max(120, Math.min(maxMenuH, openUp ? spaceAbove : spaceBelow));
-      const estH = Math.min(maxHeight, options.length * 34 + 14);
+      const estH = Math.min(maxHeight, options.length * 48 + 16);
       const top = openUp ? Math.max(8, rect.top - estH - 6) : Math.min(vh - estH - 8, rect.bottom + 6);
       const left = Math.max(8, Math.min(rect.left, vw - minW - 8));
       setPos({ top, left, minWidth: minW, maxHeight });
@@ -109,23 +109,13 @@ export function CustomSelect({
 
   const isPill = variant === 'pill';
 
-  const triggerStyle = darkSurface
-    ? {
-        backgroundColor: active ? 'rgba(56, 104, 232, 0.22)' : 'rgba(24, 24, 27, 0.9)',
-        borderColor: active || open ? 'rgba(94, 142, 255, 0.55)' : 'rgba(63, 63, 70, 0.9)',
-        color: '#f4f4f5',
-      }
-    : active
-      ? {
-          backgroundColor: 'var(--accent-soft)',
-          borderColor: 'var(--accent-border)',
-          color: 'var(--accent)',
-        }
-      : {
-          backgroundColor: isPill ? 'var(--surface-2)' : 'var(--surface-2)',
-          borderColor: open ? 'var(--accent-border)' : 'var(--border)',
-          color: isPill ? 'var(--text-secondary)' : 'var(--text)',
-        };
+  const triggerStyle = active
+    ? { background: 'var(--md-secondary-container)', borderColor: 'transparent', color: 'var(--md-on-secondary-container)' }
+    : {
+        background: 'transparent',
+        borderColor: open ? 'var(--md-primary)' : darkSurface ? 'rgba(255,255,255,0.3)' : 'var(--md-outline-variant)',
+        color: darkSurface ? '#f4f4f5' : 'var(--text)',
+      };
 
   return (
     <>
@@ -141,15 +131,13 @@ export function CustomSelect({
           e.stopPropagation();
           if (!disabled) setOpen((v) => !v);
         }}
-        className={`inline-flex items-center justify-between gap-2 border text-xs cursor-pointer disabled:opacity-50 disabled:cursor-default transition-colors focus:outline-none ${
-          isPill ? 'h-8 px-3 rounded-full' : 'h-9 px-3 rounded-xl'
+        className={`inline-flex items-center justify-between gap-2 border text-sm cursor-pointer disabled:opacity-50 disabled:cursor-default transition-colors focus:outline-none ${
+          isPill ? 'h-10 px-4 rounded-full' : 'h-12 px-4 rounded-2xl'
         } ${fullWidth ? 'w-full' : ''} ${maxWidthClass} ${className}`}
         style={triggerStyle}
       >
         <span className="truncate font-medium">{displayLabel}</span>
-        <ChevronDown
-          className={`w-3.5 h-3.5 shrink-0 opacity-70 transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
-        />
+        <Icon name="dropDown" className={`shrink-0 -mr-1.5 transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
       </button>
 
       {open &&
@@ -160,16 +148,16 @@ export function CustomSelect({
             role="listbox"
             aria-label={ariaLabel}
             onClick={(e) => e.stopPropagation()}
-            className="animate-fade-in fixed z-[100] rounded-[18px] border p-1.5 shadow-2xl overflow-y-auto backdrop-blur-xl"
+            className="fx-menu fixed z-[100] rounded-2xl p-2 shadow-2xl overflow-y-auto"
             style={{
               top: `${pos.top}px`,
               left: `${pos.left}px`,
               minWidth: `${pos.minWidth}px`,
               maxWidth: 'min(340px, calc(100vw - 16px))',
               maxHeight: `${pos.maxHeight}px`,
-              backgroundColor: darkSurface ? '#181a20' : 'var(--surface)',
-              borderColor: darkSurface ? 'rgba(255,255,255,0.14)' : 'var(--border-strong)',
-              color: darkSurface ? '#f4f4f5' : 'var(--text)',
+              background: 'var(--md-surface-container-high)',
+              color: 'var(--md-on-surface)',
+              transformOrigin: 'top center',
             }}
           >
             <div className="space-y-0.5">
@@ -185,33 +173,15 @@ export function CustomSelect({
                       onChange(opt.value);
                       setOpen(false);
                     }}
-                    className="w-full flex items-center justify-between gap-2.5 px-2.5 py-1.5 rounded-[12px] text-left text-xs cursor-pointer transition-colors"
+                    className="w-full flex items-center justify-between gap-3 min-h-11 px-3 py-2 rounded-xl text-left text-sm font-medium cursor-pointer hover:bg-[var(--surface-hover)]"
                     style={
                       isSelected
-                        ? {
-                            backgroundColor: darkSurface ? 'rgba(94, 142, 255, 0.18)' : 'var(--accent-soft)',
-                            color: darkSurface ? '#93c5fd' : 'var(--accent)',
-                            fontWeight: 500,
-                          }
-                        : {
-                            color: darkSurface ? '#e4e4e7' : 'var(--text)',
-                          }
+                        ? { background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }
+                        : undefined
                     }
-                    onMouseEnter={(e) => {
-                      if (!isSelected) {
-                        e.currentTarget.style.backgroundColor = darkSurface
-                          ? 'rgba(255,255,255,0.07)'
-                          : 'var(--surface-hover)';
-                      }
-                    }}
-                    onMouseLeave={(e) => {
-                      if (!isSelected) {
-                        e.currentTarget.style.backgroundColor = 'transparent';
-                      }
-                    }}
                   >
                     <span className="truncate">{opt.label}</span>
-                    {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                    {isSelected && <Icon name="check" size={20} className="shrink-0" />}
                   </button>
                 );
               })}

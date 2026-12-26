@@ -1,0 +1,623 @@
+/* Живое движение в духе Material 3 Expressive: пружины, фигуры, карусель, лента, переходы */
+
+/* ---- Переходы между страницами (View Transitions) ---- */
+::view-transition-old(root) {
+  animation: fyrPageOut 220ms var(--ease-emphasized) both;
+}
+::view-transition-new(root) {
+  animation: fyrPageIn 520ms var(--ease-emphasized) both;
+}
+@keyframes fyrPageOut {
+  to {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+@keyframes fyrPageIn {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+}
+/* Меню остаётся живым: его подсветка перетекает сама, снимок старого не нужен */
+::view-transition-old(fyr-rail),
+::view-transition-old(fyr-bottomnav) {
+  display: none;
+}
+::view-transition-new(fyr-rail),
+::view-transition-new(fyr-bottomnav) {
+  animation: none;
+}
+/* Страница альбома вырастает из нажатой карточки вместе со своим цветом */
+html.vt-expand::view-transition-old(root) {
+  animation: none;
+}
+html.vt-expand::view-transition-new(root) {
+  animation: fyrExpand 560ms var(--ease-emphasized) both;
+}
+@keyframes fyrExpand {
+  from {
+    clip-path: inset(var(--vt-t) var(--vt-r) var(--vt-b) var(--vt-l) round 28px);
+  }
+  to {
+    clip-path: inset(0 round 0);
+  }
+}
+/* Снимок вырастает из сетки в просмотр и возвращается обратно */
+html.vt-photo :is(.fyr-topbar, .fyr-bottomnav, .fyr-rail) {
+  view-transition-name: none !important;
+}
+html.vt-photo .fyr-viewer-photo {
+  view-transition-name: fyr-photo;
+}
+html.vt-photo::view-transition-old(root),
+html.vt-photo::view-transition-new(root) {
+  animation: none;
+}
+html.vt-photo.vt-open::view-transition-new(root) {
+  animation: fxFade 320ms ease-out both;
+}
+html.vt-photo.vt-close::view-transition-old(root) {
+  z-index: 1;
+  animation: fxFadeOut 280ms ease-in both;
+}
+::view-transition-group(fyr-photo) {
+  z-index: 2;
+  animation-duration: 520ms;
+  animation-timing-function: var(--spring-soft);
+}
+::view-transition-old(fyr-photo),
+::view-transition-new(fyr-photo) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  overflow: clip;
+}
+@keyframes fxFade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fxFadeOut {
+  to {
+    opacity: 0;
+  }
+}
+
+/* ---- Каркас: на компьютере содержимое лежит на скруглённом листе ---- */
+.fyr-rail,
+.fyr-panel,
+.fyr-bottomnav,
+.fyr-shell {
+  transition: background-color 600ms var(--ease-emphasized);
+}
+@media (min-width: 768px) {
+  .fyr-panel {
+    margin: 16px 16px 16px 96px;
+    border-radius: 32px;
+    overflow: clip;
+  }
+}
+.fyr-topbar {
+  view-transition-name: fyr-topbar;
+}
+.fyr-rail {
+  view-transition-name: fyr-rail;
+}
+.fyr-bottomnav {
+  view-transition-name: fyr-bottomnav;
+}
+.fyr-nav-item .m3-icon {
+  transition: scale 480ms var(--spring);
+}
+.fyr-nav-item:hover .m3-icon {
+  scale: 1.14;
+}
+.fyr-nav-item[aria-current] .m3-icon {
+  animation: fxNavIcon 620ms var(--spring);
+}
+@keyframes fxNavIcon {
+  from {
+    transform: scale(0.6) rotate(-14deg);
+  }
+}
+
+/* ---- Фигуры ---- */
+.fx-shape {
+  display: block;
+  overflow: hidden;
+  clip-path: var(--fx-shape);
+  transition: clip-path 620ms var(--spring), scale 620ms var(--spring);
+}
+.fx-still {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.fx-still > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+@media (hover: hover) {
+  .group:hover .fx-shape {
+    clip-path: var(--fx-hover);
+    scale: 1.07;
+  }
+}
+.group:active .fx-shape {
+  clip-path: var(--fx-hover);
+  scale: 0.94;
+}
+@keyframes fxSway {
+  from {
+    rotate: -9deg;
+  }
+  to {
+    rotate: 9deg;
+  }
+}
+@keyframes fxSpin {
+  to {
+    rotate: 360deg;
+  }
+}
+.fx-sway,
+.fx-sway > .fx-still {
+  animation: fxSway 5s ease-in-out infinite alternate;
+}
+.fx-sway > .fx-still {
+  animation-direction: alternate-reverse;
+}
+.fx-spin,
+.fx-spin > .fx-still {
+  animation: fxSpin 28s linear infinite;
+}
+.fx-spin > .fx-still {
+  animation-direction: reverse;
+}
+@keyframes fxFloat {
+  from {
+    translate: 0 -6px;
+  }
+  to {
+    translate: 6px 8px;
+  }
+}
+.fx-float {
+  animation: fxFloat 3.6s ease-in-out infinite alternate;
+}
+
+/* ---- Появление при прокрутке: reveal() ставит data-in ---- */
+.fx-rise:not([data-in]),
+.fx-pop:not([data-in]) {
+  opacity: 0;
+}
+@keyframes fxRise {
+  from {
+    transform: translateY(56px) scale(0.92);
+  }
+}
+@keyframes fxPop {
+  from {
+    transform: scale(0.3) rotate(-50deg);
+  }
+}
+.fx-rise[data-in] {
+  animation: fxRise 760ms var(--spring-soft) calc(var(--i, 0) * 70ms) backwards,
+    fxFade 240ms ease-out calc(var(--i, 0) * 70ms) backwards;
+}
+.fx-pop[data-in] {
+  animation: fxPop 820ms var(--spring) calc(var(--i, 0) * 60ms) backwards,
+    fxFade 200ms ease-out calc(var(--i, 0) * 60ms) backwards;
+}
+
+/* ---- Карточки: пружина при наведении и нажатии ---- */
+.fx-card {
+  transition: scale 480ms var(--spring), border-radius 480ms var(--ease-emphasized),
+    flex-grow 560ms var(--spring-soft), background-color 300ms;
+}
+.fx-card:active {
+  scale: 0.95;
+  border-radius: 64px;
+}
+@media (hover: hover) {
+  .fx-card:hover:not(:active) {
+    scale: 1.012;
+  }
+  .group:hover .fx-zoom {
+    scale: 1.06;
+  }
+  .group:hover .fx-arrow {
+    translate: 5px 0;
+  }
+}
+.fx-zoom {
+  transition: scale 900ms var(--ease-emphasized);
+}
+.fx-arrow {
+  display: inline-flex;
+  transition: translate 420ms var(--spring);
+}
+
+/* Веер фото у альбомов: раскрывается, когда доезжает до экрана, и шире при наведении */
+.fx-fan > * {
+  transition: transform 720ms var(--spring);
+}
+.fx-rise .fx-fan > * {
+  transition-delay: 160ms;
+}
+.fx-fan-left {
+  transform: translateX(-56%) rotate(-10deg);
+}
+.fx-fan-right {
+  transform: translateX(56%) rotate(10deg);
+}
+.fx-rise:not([data-in]) .fx-fan-left,
+.fx-rise:not([data-in]) .fx-fan-right {
+  transform: scale(0.8);
+}
+@media (hover: hover) {
+  .group:hover .fx-fan > * {
+    transition-delay: 0ms;
+  }
+  .group:hover .fx-fan-left {
+    transform: translateX(-74%) translateY(2%) rotate(-17deg);
+  }
+  .group:hover .fx-fan-right {
+    transform: translateX(74%) translateY(2%) rotate(17deg);
+  }
+  .group:hover .fx-fan-main {
+    transform: translateY(-3%) scale(1.03);
+  }
+}
+
+/* ---- Верхняя карусель: кадры меняют ширину, пока сменяют друг друга ---- */
+.fx-slide {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+.fx-slide[data-state] {
+  visibility: visible;
+}
+.fx-parallax,
+.fx-slide img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+@keyframes fxGrow {
+  from {
+    clip-path: inset(0 var(--from-r) 0 var(--from-l) round 28px);
+  }
+  to {
+    clip-path: inset(0 0 0 0 round 28px);
+  }
+}
+@keyframes fxShrink {
+  from {
+    clip-path: inset(0 0 0 0 round 28px);
+  }
+  to {
+    clip-path: inset(0 var(--to-r) 0 var(--to-l) round 28px);
+  }
+}
+@keyframes fxParallax {
+  from {
+    transform: translateX(var(--shift)) scale(1.12);
+  }
+}
+.fx-slide[data-state^='in'] {
+  animation: fxGrow 900ms var(--ease-emphasized) both;
+}
+.fx-slide[data-state='in-next'] {
+  --from-r: 0%;
+  --from-l: 101%;
+  --shift: 22%;
+}
+.fx-slide[data-state='in-prev'] {
+  --from-r: 101%;
+  --from-l: 0%;
+  --shift: -22%;
+}
+.fx-slide[data-state^='out'] {
+  animation: fxShrink 900ms var(--ease-emphasized) both;
+}
+.fx-slide[data-state='out-next'] {
+  --to-r: 101%;
+  --to-l: 0%;
+}
+.fx-slide[data-state='out-prev'] {
+  --to-r: 0%;
+  --to-l: 101%;
+}
+.fx-slide[data-state^='in'] .fx-parallax {
+  animation: fxParallax 900ms var(--ease-emphasized) both;
+}
+@keyframes fxKen {
+  to {
+    transform: scale(1.1) translate(-1.6%, 1.2%);
+  }
+}
+.fx-slide[data-state] img {
+  animation: fxKen 6500ms linear forwards;
+}
+/* Полоска текущего кадра: по её концу карусель листается дальше */
+@keyframes fxFill {
+  from {
+    transform: scaleX(0);
+  }
+}
+.fx-fill {
+  transform-origin: left;
+  animation: fxFill 5000ms linear forwards;
+}
+.fx-paused .fx-fill,
+.fx-paused .fx-slide img {
+  animation-play-state: paused;
+}
+@keyframes fxSwap {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+.fx-swap {
+  animation: fxSwap 560ms var(--spring-soft) 180ms backwards;
+}
+
+/* ---- Лента снимков ---- */
+.fyr-photo-tile {
+  border-radius: 16px;
+  transition: border-radius 420ms var(--ease-emphasized), background-color 200ms, scale 420ms var(--spring);
+}
+.fyr-photo-tile:not([data-in]) {
+  opacity: 0;
+}
+@keyframes fxTile {
+  from {
+    transform: translateY(44px) scale(0.86);
+  }
+}
+.fyr-photo-tile[data-in='new'] {
+  animation: fxTile 640ms var(--spring-soft) calc(var(--i, 0) * 55ms) backwards,
+    fxFade 200ms ease-out calc(var(--i, 0) * 55ms) backwards;
+}
+.fyr-photo-tile > img {
+  transition: scale 700ms var(--ease-emphasized), border-radius 320ms var(--ease-emphasized), opacity 220ms;
+}
+@media (hover: hover) {
+  .fyr-photo-tile:hover {
+    border-radius: 32px;
+  }
+  .fyr-photo-tile:not([data-selected]):hover > img {
+    scale: 1.06;
+  }
+}
+.fyr-photo-tile:active {
+  scale: 0.96;
+}
+.fyr-photo-tile[data-selected] > img {
+  scale: 0.88;
+  border-radius: 28px;
+  transition: scale 480ms var(--spring), border-radius 320ms var(--ease-emphasized);
+}
+.fx-check {
+  animation: fxPop 480ms var(--spring);
+}
+
+/* ---- Переключатели и фильтры: форма меняется при выборе ---- */
+.fx-seg {
+  border-radius: 8px;
+  flex-grow: 1;
+  transition: border-radius 420ms var(--ease-emphasized), flex-grow 420ms var(--spring), background-color 260ms,
+    color 260ms;
+}
+.fx-seg:first-child {
+  border-radius: 20px 8px 8px 20px;
+}
+.fx-seg:last-child {
+  border-radius: 8px 20px 20px 8px;
+}
+.fx-seg[aria-pressed='true'] {
+  border-radius: 20px;
+}
+.fx-seg:active {
+  scale: 1;
+  flex-grow: 1.35;
+  border-radius: 14px;
+}
+.fx-chip {
+  border-radius: 8px;
+  transition: border-radius 420ms var(--ease-emphasized), background-color 260ms, border-color 260ms, color 260ms,
+    scale 420ms var(--spring);
+}
+.fx-chip[data-on='true'] {
+  border-radius: 16px;
+}
+.fx-chip-check {
+  display: inline-flex;
+  overflow: hidden;
+  width: 0;
+  margin-right: -4px;
+  opacity: 0;
+  transition: width 360ms var(--spring-soft), opacity 200ms;
+}
+[data-on='true'] > .fx-chip-check {
+  width: 22px;
+  margin-right: 0;
+  opacity: 1;
+}
+.fx-chevron {
+  transition: rotate 420ms var(--spring);
+}
+[aria-expanded='true'] > .fx-chevron {
+  rotate: 180deg;
+}
+@keyframes fxMenu {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.86);
+  }
+}
+.fx-menu {
+  animation: fxMenu 420ms var(--spring-soft);
+}
+
+/* ---- Плавающие кнопки и листы ---- */
+@keyframes fxFloatIn {
+  from {
+    transform: translateY(120px) scale(0.6);
+  }
+}
+.fx-bar {
+  animation: fxFloatIn 720ms var(--spring) backwards;
+  transition: translate 460ms var(--spring-soft), opacity 260ms;
+}
+.fx-bar[data-hidden='true'] {
+  translate: 0 120px;
+  opacity: 0;
+  pointer-events: none;
+}
+.fx-fab {
+  border-radius: 16px;
+  transition: border-radius 420ms var(--ease-emphasized), background-color 300ms, color 300ms, scale 420ms var(--spring);
+}
+.fx-fab[aria-expanded='true'] {
+  border-radius: 28px;
+}
+.fx-fab > .m3-icon {
+  transition: rotate 520ms var(--spring);
+}
+.fx-fab[aria-expanded='true'] > .m3-icon {
+  rotate: 135deg;
+}
+@keyframes fxFabItem {
+  from {
+    opacity: 0;
+    transform: translateX(40px) scale(0.5);
+  }
+}
+.fx-fab-item {
+  transform-origin: right;
+  animation: fxFabItem 520ms var(--spring) calc(var(--i, 0) * 50ms) backwards;
+}
+@keyframes fxSheet {
+  from {
+    opacity: 0;
+    transform: translateY(80px) scale(0.92);
+  }
+}
+.fx-sheet {
+  animation: fxSheet 560ms var(--spring-soft);
+}
+
+/* ---- Просмотр фото ---- */
+@supports not (view-transition-name: none) {
+  .fyr-viewer {
+    animation: fxFade 240ms ease-out both;
+  }
+}
+/* Размываем маленькую картинку и растягиваем: выглядит так же, а телефону легче */
+.fyr-viewer-bg {
+  position: absolute;
+  left: 40%;
+  top: 40%;
+  width: 20%;
+  height: 20%;
+  object-fit: cover;
+  filter: blur(14px) brightness(0.45) saturate(1.3);
+  transform: scale(6.6);
+  will-change: transform;
+}
+.fyr-viewer-bg:not(:first-child) {
+  animation: fxFade 600ms ease-out both;
+}
+.fyr-viewer-stage {
+  container-type: size;
+}
+/* Рамка точно по снимку: без скруглений и без обрезки */
+.fyr-viewer-photo {
+  position: relative;
+  flex-shrink: 0;
+  width: min(100cqw, 100cqh * var(--ratio));
+  aspect-ratio: var(--ratio);
+}
+@keyframes fxTurnPage {
+  from {
+    transform: translate(var(--dx, 0px), var(--dy, 0px)) scale(0.94);
+  }
+}
+.fyr-viewer-photo[data-dir='1'] {
+  --dx: 90px;
+}
+.fyr-viewer-photo[data-dir='-1'] {
+  --dx: -90px;
+}
+@media (min-width: 768px) {
+  .fyr-viewer-photo[data-dir='1'] {
+    --dx: 0px;
+    --dy: 90px;
+  }
+  .fyr-viewer-photo[data-dir='-1'] {
+    --dx: 0px;
+    --dy: -90px;
+  }
+}
+.fyr-viewer-photo:not([data-dir='0']) {
+  animation: fxTurnPage 560ms var(--spring-soft), fxFade 180ms ease-out;
+}
+.fyr-viewer-chrome {
+  transition: opacity 260ms, translate 460ms var(--spring-soft), visibility 260ms;
+}
+.fyr-viewer-thumb {
+  width: 56px;
+  opacity: 0.6;
+  transition: width 420ms var(--spring), opacity 200ms, scale 320ms var(--spring);
+}
+.fyr-viewer-thumb:hover {
+  opacity: 1;
+}
+.fyr-viewer-thumb[aria-current='true'] {
+  width: 64px;
+  opacity: 1;
+}
+.fyr-viewer-spinner {
+  animation: fxFade 200ms 500ms both;
+}
+@keyframes fxInfoSide {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes fxInfoSheet {
+  from {
+    transform: translateY(100%);
+  }
+}
+.fyr-viewer-info {
+  animation: fxInfoSheet 520ms var(--ease-emphasized) both;
+}
+@media (min-width: 768px) {
+  .fyr-viewer-info {
+    animation-name: fxInfoSide;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fx-shape,
+  .fx-still,
+  .fx-float,
+  .fx-slide img {
+    animation: none !important;
+  }
+  .fx-rise:not([data-in]),
+  .fx-pop:not([data-in]),
+  .fyr-photo-tile:not([data-in]) {
+    opacity: 1;
+  }
+}

@@ -1,20 +1,27 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   ArrowUpRight,
-  Link2Off,
-  Lock,
   Moon,
-  Share2,
   Sun,
   UploadCloud,
 } from 'lucide-react';
 import { api, DuplicateUploadError } from './api';
-import { Header, type AboutSubTab, type MainTab } from './components/Header';
-import { Sidebar, type GallerySection } from './components/Sidebar';
+import { AppNav, type AboutSubTab, type GallerySection, type MainTab } from './components/AppNav';
+import { HomeView } from './components/HomeView';
+import { Icon } from './components/m3/Icon';
+import { Shape } from './components/m3/shapes';
+import { OutlinedField } from './components/owner/AccessUi';
+import { SiteFooter } from './components/SiteFooter';
+import { FilterRow, matchesFilters, NO_FILTERS, OrderSwitch, type PhotoOrder } from './components/PhotoToolbar';
+import { EarlierWalks, FloatingToolbar } from './components/PhotosExtras';
+import { useWalks } from './components/walks';
+import { withPageTransition } from './components/m3/pageTransition';
 import { PhotoGrid } from './components/PhotoGrid';
 import { SelectionBar } from './components/SelectionBar';
+import { AboutEditorModal } from './components/AboutEditorModal';
+import { AlbumHeader, type AlbumPhotoOrder } from './components/AlbumHeader';
 import { AlbumsView } from './components/AlbumsView';
+import type { AlbumFormValues } from './components/albums/AlbumFormDialog';
 import { SharesView } from './components/SharesView';
 import { ShareModal, type ShareTarget } from './components/ShareModal';
 import { MapView } from './components/MapView';
@@ -56,6 +63,7 @@ import type {
   PhotoWithMe,
   SharedCollection,
   ShareSummary,
+  SubjectCluster,
 } from '../shared/types';
 
 const FALLBACK_ABOUT: AboutProfile = {
@@ -92,6 +100,7 @@ interface ParsedRoute {
   photoId: string | null;
   shareToken: string | null;
   shareColToken: string | null;
+  eventId: string | null;
 }
 
 function parsePathname(pathname: string): ParsedRoute {
@@ -106,9 +115,10 @@ function parsePathname(pathname: string): ParsedRoute {
     photoId: null,
     shareToken: null,
     shareColToken: null,
+    eventId: null,
   };
   if (clean === '/') {
-    return { ...base, isRoot: true };
+    return { ...base, section: 'home', isRoot: true };
   }
   if (clean === '/photos') {
     return { ...base, section: 'all' };
@@ -124,6 +134,10 @@ function parsePathname(pathname: string): ParsedRoute {
   }
   if (clean === '/about/events') {
     return { ...base, tab: 'about', aboutSubTab: 'events' };
+  }
+  if (clean.startsWith('/about/events/')) {
+    const id = decodeURIComponent(clean.slice('/about/events/'.length));
+    return { ...base, tab: 'about', aboutSubTab: 'events', eventId: id || null };
   }
   if (clean === '/favorites') {
     return { ...base, section: 'favorites' };
@@ -164,6 +178,16 @@ function parsePathname(pathname: string): ParsedRoute {
   }
   if (clean.startsWith('/share/')) {
     const rest = clean.slice('/share/'.length);
+    const ev = rest.match(/^([^/]+)\/about\/events\/([^/]+)$/);
+    if (ev) {
+      return {
+        ...base,
+        tab: 'about',
+        aboutSubTab: 'events',
+        shareColToken: decodeURIComponent(ev[1]),
+        eventId: decodeURIComponent(ev[2]),
+      };
+    }
     if (rest.endsWith('/about/fursuit')) {
       const token = decodeURIComponent(rest.slice(0, -'/about/fursuit'.length));
       return { ...base, tab: 'about', aboutSubTab: 'fursuit', shareColToken: token || null };
@@ -186,25 +210,19 @@ function parsePathname(pathname: string): ParsedRoute {
   return base;
 }
 
-function sectionToPath(section: GallerySection): string {
-  if (section === 'favorites') return '/favorites';
-  if (section === 'albums') return '/albums';
-  if (section === 'map') return '/map';
-  if (section === 'search') return '/search';
-  if (section === 'private') return '/private';
-  if (section === 'shares') return '/shares';
-  if (section === 'trash') return '/trash';
-  return '/photos';
-}
-
 function isPhotoOverlayPath(p: string): boolean {
   return p.startsWith('/photo/') || p.startsWith('/s/');
 }
 
 function normalizeScrollKey(p: string): string {
   const clean = (p || '/').replace(/\/+$/, '') || '/';
-  return clean === '/photos' ? '/' : clean;
+  return clean;
 }
+
+const HOME_RHYTHM = [290, 345, 290];
+const PHOTOS_RHYTHM = [380, 200, 262];
+
+const photoIdOf = (path: string) => (path.startsWith('/photo/') ? decodeURIComponent(path.slice('/photo/'.length)) : undefined);
 
 export default function App() {
   const [pathname, setPathname] = useState<string>(() => window.location.pathname || '/');
@@ -266,35 +284,43 @@ export default function App() {
         scrollPositionsRef.current.set(curBgKey, window.scrollY);
       }
 
-      if (nextIsPhoto) {
-        if (!curIsPhoto) {
-          openedPhotoInAppRef.current = true;
-        }
-      } else {
-        openedPhotoInAppRef.current = false;
-        returnPathRef.current = normalized;
-        const nextKey = normalizeScrollKey(normalized);
-        if (nextKey !== curBgKey) {
-          const isReturningUpToParent =
-            (curBgKey.startsWith('/search/person/') && nextKey === '/search') ||
-            (curBgKey.startsWith('/albums/') && nextKey === '/albums');
-          if (restoreScroll || isReturningUpToParent) {
-            scheduleScrollRestore(normalized);
-          } else {
-            pendingScrollRestoreRef.current = null;
-            pendingScrollToTopRef.current = true;
+      const apply = () => {
+        if (nextIsPhoto) {
+          if (!curIsPhoto) {
+            openedPhotoInAppRef.current = true;
           }
-          setBgPathname(normalized);
-        } else if (restoreScroll) {
-          scheduleScrollRestore(normalized);
+        } else {
+          openedPhotoInAppRef.current = false;
+          returnPathRef.current = normalized;
+          const nextKey = normalizeScrollKey(normalized);
+          if (nextKey !== curBgKey) {
+            const isReturningUpToParent =
+              (curBgKey.startsWith('/search/person/') && nextKey === '/search') ||
+              (curBgKey.startsWith('/albums/') && nextKey === '/albums');
+            if (restoreScroll || isReturningUpToParent) {
+              scheduleScrollRestore(normalized);
+            } else {
+              pendingScrollRestoreRef.current = null;
+              pendingScrollToTopRef.current = true;
+            }
+            setBgPathname(normalized);
+          } else if (restoreScroll) {
+            scheduleScrollRestore(normalized);
+          }
         }
-      }
 
-      if (window.location.pathname !== normalized) {
-        if (replace) window.history.replaceState(null, '', normalized);
-        else window.history.pushState(null, '', normalized);
-      }
-      setPathname(normalized);
+        if (window.location.pathname !== normalized) {
+          if (replace) window.history.replaceState(null, '', normalized);
+          else window.history.pushState(null, '', normalized);
+        }
+        setPathname(normalized);
+      };
+
+      const changesView = normalizeScrollKey(normalized) !== (curIsPhoto ? normalizeScrollKey(curPath) : curBgKey);
+      if (!changesView || replace || (curIsPhoto && nextIsPhoto)) apply();
+      else if (nextIsPhoto) withPageTransition(apply, 'open', photoIdOf(normalized));
+      else if (curIsPhoto && normalizeScrollKey(normalized) === curBgKey) withPageTransition(apply, 'close', photoIdOf(curPath));
+      else withPageTransition(apply, /^\/albums\/[^/]+$/.test(normalized) ? 'expand' : 'page');
     },
     [scheduleScrollRestore]
   );
@@ -348,27 +374,36 @@ export default function App() {
   }, [pathname]);
 
   useEffect(() => {
-    function onPopState() {
+    function onPopState(e: PopStateEvent) {
       const nextPath = window.location.pathname || '/';
       const curBgKey = normalizeScrollKey(bgPathnameRef.current);
       const nextIsPhoto = isPhotoOverlayPath(nextPath);
 
-      if (!nextIsPhoto) {
-        openedPhotoInAppRef.current = false;
-        returnPathRef.current = nextPath;
-        const nextKey = normalizeScrollKey(nextPath);
-        if (nextKey !== curBgKey) {
-          scheduleScrollRestore(nextPath);
-          setBgPathname(nextPath);
-        } else {
-          // Returning from /photo/:id to the still-mounted background view: ensure exact scroll position
-          const saved = scrollPositionsRef.current.get(nextKey);
-          if (typeof saved === 'number' && Math.abs(window.scrollY - saved) > 2) {
+      const apply = () => {
+        if (!nextIsPhoto) {
+          openedPhotoInAppRef.current = false;
+          returnPathRef.current = nextPath;
+          const nextKey = normalizeScrollKey(nextPath);
+          if (nextKey !== curBgKey) {
             scheduleScrollRestore(nextPath);
+            setBgPathname(nextPath);
+          } else {
+            // Returning from /photo/:id to the still-mounted background view: ensure exact scroll position
+            const saved = scrollPositionsRef.current.get(nextKey);
+            if (typeof saved === 'number' && Math.abs(window.scrollY - saved) > 2) {
+              scheduleScrollRestore(nextPath);
+            }
           }
         }
-      }
-      setPathname(nextPath);
+        setPathname(nextPath);
+      };
+      const curPath = pathnameRef.current;
+      const curIsPhoto = isPhotoOverlayPath(curPath);
+      // Телефон сам рисует жест «назад»: вторую анимацию поверх не добавляем
+      if ((e as PopStateEvent & { hasUAVisualTransition?: boolean }).hasUAVisualTransition || (curIsPhoto && nextIsPhoto)) apply();
+      else if (nextIsPhoto) withPageTransition(apply, 'open', photoIdOf(nextPath));
+      else if (curIsPhoto && normalizeScrollKey(nextPath) === curBgKey) withPageTransition(apply, 'close', photoIdOf(curPath));
+      else withPageTransition(apply);
     }
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -497,6 +532,7 @@ export default function App() {
   const pageDragDepthRef = useRef(0);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [aboutEditorOpen, setAboutEditorOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const pushToast = useCallback((text: string, tone: 'neutral' | 'error' = 'neutral') => {
@@ -564,8 +600,20 @@ export default function App() {
     else if (effectiveSection === 'private') document.title = `${about.siteName} — скрытое`;
     else if (effectiveSection === 'shares') document.title = `${about.siteName} — ссылки`;
     else if (effectiveSection === 'trash') document.title = `${about.siteName} — корзина`;
+    else if (effectiveSection === 'all') document.title = `${about.siteName} — фото`;
     else document.title = about.siteName;
   }, [about.siteName, route.tab, route.aboutSubTab, effectiveSection]);
+
+  // «Править профиль» в меню владельца
+  useEffect(() => {
+    if (!auth.isOwner) return;
+    const open = () => setAboutEditorOpen(true);
+    window.addEventListener('fyr:edit-profile', open);
+    return () => {
+      window.removeEventListener('fyr:edit-profile', open);
+      setAboutEditorOpen(false);
+    };
+  }, [auth.isOwner]);
 
   // Global keyboard controls across the entire app (works on both RU and EN layouts via e.code)
   useEffect(() => {
@@ -594,7 +642,7 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyA') {
         if (isEditableTarget(e.target) || hasOpenModalDialog()) return;
         const list = activePhotoListRef.current;
-        if (route.tab === 'gallery' && list.length > 0 && effectiveSection !== 'map' && effectiveSection !== 'albums') {
+        if (route.tab === 'gallery' && list.length > 0 && effectiveSection !== 'map' && effectiveSection !== 'albums' && effectiveSection !== 'home') {
           e.preventDefault();
           setSelectionMode(true);
           setSelectedIds(new Set(list.map((p) => p.id)));
@@ -779,7 +827,7 @@ export default function App() {
   const loadPhotos = useCallback(async () => {
     const reqSection = route.albumId
       ? 'all'
-      : effectiveSection === 'albums' || effectiveSection === 'search'
+      : effectiveSection === 'albums' || effectiveSection === 'search' || effectiveSection === 'home'
         ? 'all'
         : effectiveSection;
     const cacheKey = `${reqSection}|${route.albumId || ''}|${hidePrivate ? '1' : '0'}`;
@@ -993,10 +1041,6 @@ export default function App() {
     return null;
   }, [route.photoId, route.shareToken, route.shareColToken, sharedColLightboxId, sharedCollection, searchActivePhotos, photos, directPhoto]);
 
-  function handleSelectSection(next: GallerySection) {
-    navigate(sectionToPath(next));
-  }
-
   const handleOpenPhoto = useCallback(
     (photo: Photo) => {
       navigate(`/photo/${photo.id}`);
@@ -1013,13 +1057,74 @@ export default function App() {
     navigate(returnPathRef.current || '/', { restoreScroll: true });
   }
 
+  // Порядок и фильтры: на главной и на странице «Фото» они свои
+  const [homeOrder, setHomeOrder] = useState<PhotoOrder>('new');
+  const [photoOrder, setPhotoOrder] = useState<PhotoOrder>('date');
+  const [filters, setFilters] = useState(NO_FILTERS);
+  const [people, setPeople] = useState<SubjectCluster[]>([]);
+  const [subjectPhotoIds, setSubjectPhotoIds] = useState<Set<string> | null>(null);
+  const [shuffleSeed] = useState(() => Math.floor(Math.random() * 1e9));
+
+  const [albumOrder, setAlbumOrder] = useState<AlbumPhotoOrder>('date');
+
+  useEffect(() => setAlbumOrder('date'), [route.albumId]);
+
+  const isPhotosPage = effectiveSection === 'all' && !route.albumId && route.tab === 'gallery';
+
+  useEffect(() => {
+    if (!isPhotosPage) return;
+    void api.getSubjects({ hidePrivate }).then(setPeople).catch(() => undefined);
+  }, [isPhotosPage, hidePrivate]);
+
+  useEffect(() => {
+    setSubjectPhotoIds(null);
+    if (!filters.subjectId) return;
+    let cancelled = false;
+    api
+      .getSubjectPhotos(filters.subjectId, hidePrivate)
+      .then((list) => {
+        if (!cancelled) setSubjectPhotoIds(new Set(list.map((p) => p.id)));
+      })
+      .catch(() => {
+        if (!cancelled) pushToast('Не удалось отфильтровать по персонажу', 'error');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [filters.subjectId, hidePrivate, pushToast]);
+
+  const shuffled = useMemo(() => {
+    const weight = (id: string) => {
+      let h = shuffleSeed;
+      for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+      return h >>> 0;
+    };
+    return [...photos].sort((a, b) => weight(a.id) - weight(b.id));
+  }, [photos, shuffleSeed]);
+
+  const hasFilters = Object.values(filters).some(Boolean);
+  const walks = useWalks(albums, photos);
+
+  const galleryList = useMemo(() => {
+    if (effectiveSection === 'home') return homeOrder === 'random' ? shuffled : photos;
+    if (route.albumId) return albumOrder === 'random' ? shuffled : photos;
+    if (!isPhotosPage) return photos;
+    const base = photoOrder === 'random' ? shuffled : photos;
+    if (!hasFilters) return base;
+    return base.filter(
+      (p) => matchesFilters(p, filters) && (!filters.subjectId || Boolean(subjectPhotoIds?.has(p.id)))
+    );
+  }, [effectiveSection, homeOrder, route.albumId, albumOrder, isPhotosPage, photoOrder, photos, shuffled, filters, hasFilters, subjectPhotoIds]);
+
+  const homeFeed = useMemo(() => galleryList.slice(0, 24), [galleryList]);
+
   const activePhotoList = useMemo(() => {
     if (route.shareColToken) return sharedCollection?.photos || [];
     if (effectiveSection === 'search' || (route.photoId && returnPathRef.current.startsWith('/search'))) {
       return searchActivePhotos;
     }
-    return photos;
-  }, [route.shareColToken, sharedCollection, effectiveSection, route.photoId, searchActivePhotos, photos]);
+    return galleryList;
+  }, [route.shareColToken, sharedCollection, effectiveSection, route.photoId, searchActivePhotos, galleryList]);
 
   const activePhotoListRef = useRef<Photo[]>(activePhotoList);
   activePhotoListRef.current = activePhotoList;
@@ -1750,18 +1855,32 @@ export default function App() {
     })();
   }
 
-  async function handleCreateAlbum(payload: { name: string; description: string; isPrivate: boolean }): Promise<Album> {
-    const created = await api.createAlbum(payload);
+  /** Снимки и обложка, выбранные при создании альбома. */
+  async function applyAlbumPhotos(albumId: string, payload: AlbumFormValues) {
+    const ids = payload.addPhotoIds ?? [];
+    for (let i = 0; i < ids.length; i += 500) {
+      await api.batchPhotos({ ids: ids.slice(i, i + 500), action: 'album', albumId });
+    }
+    if (payload.coverPhotoId) await api.updateAlbum(albumId, { coverPhotoId: payload.coverPhotoId });
+  }
+
+  async function handleCreateAlbum(payload: AlbumFormValues): Promise<Album> {
+    const { name, description, isPrivate } = payload;
+    const created = await api.createAlbum({ name, description, isPrivate });
+    try {
+      await applyAlbumPhotos(created.id, payload);
+      pushToast(`Альбом «${name}» создан`);
+    } catch {
+      // Альбом уже есть: повторное создание сделало бы второй такой же
+      pushToast(`Альбом «${name}» создан, но не все фото добавились`, 'error');
+    }
     await loadCountsAndAlbums();
-    pushToast(`Альбом «${payload.name}» создан`);
     return created;
   }
 
-  async function handleUpdateAlbum(
-    id: string,
-    payload: { name: string; description: string; isPrivate: boolean }
-  ) {
-    await api.updateAlbum(id, payload);
+  async function handleUpdateAlbum(id: string, payload: AlbumFormValues) {
+    const { name, description, isPrivate } = payload;
+    await api.updateAlbum(id, { name, description, isPrivate });
     await loadCountsAndAlbums();
     pushToast('Альбом обновлён');
   }
@@ -1927,11 +2046,24 @@ export default function App() {
   }
 
   const isIsolatedSharePage = Boolean(route.shareColToken || route.shareToken);
+  // Цвет раздела красит всю страницу вместе с меню
+  const pageTheme =
+    route.tab === 'about'
+      ? route.eventId
+        ? 'fyr-purple'
+        : route.aboutSubTab === 'fursuit'
+          ? 'fyr-blue'
+          : ''
+      : route.subjectId && effectiveSection === 'search'
+        ? 'fyr-blue'
+        : activeAlbum
+          ? 'fyr-album-theme'
+          : '';
 
   const canDropToPhotosPage =
     auth.isOwner &&
     route.tab === 'gallery' &&
-    effectiveSection === 'all' &&
+    (effectiveSection === 'all' || effectiveSection === 'home') &&
     !route.albumId &&
     !route.photoId &&
     !isIsolatedSharePage &&
@@ -2081,6 +2213,15 @@ export default function App() {
             navigate(`${sharePrefix}/about/photos`);
           }}
           onOpenAlbum={(albumId) => navigate(`/albums/${encodeURIComponent(albumId)}`)}
+          eventId={route.eventId}
+          onOpenEvent={(id) =>
+            navigate(
+              `${sharePrefix}/about/events${id ? `/${encodeURIComponent(id)}` : ''}`,
+              id ? undefined : { restoreScroll: true }
+            )
+          }
+          onOpenPhoto={(p) => navigate(`/photo/${p.id}`)}
+          hidePrivate={hidePrivate}
           onSubmitEventPhotos={(eventId) => {
             setSelectedWithMeEventId(eventId);
             setSubmitWithMeOpen(true);
@@ -2143,22 +2284,32 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col" style={{ backgroundColor: 'var(--bg)', color: 'var(--text)' }}>
+    <div
+      className={`fyr-shell min-h-screen flex flex-col ${pageTheme}`}
+      style={{ backgroundColor: isIsolatedSharePage ? 'var(--bg)' : 'var(--md-surface-container)', color: 'var(--text)' }}
+    >
+      <div
+        className={`flex-1 flex flex-col min-w-0 ${isIsolatedSharePage ? '' : 'fyr-panel'}`}
+        style={{ backgroundColor: 'var(--bg)' }}
+      >
       {!isIsolatedSharePage && (
-        <Header
-          siteName={about.siteName}
-          ownerName={about.displayName}
-          avatarUrl={about.avatarUrl}
-          activeTab={route.tab}
+        <AppNav
+          tab={route.tab}
           aboutSubTab={route.aboutSubTab}
+          section={effectiveSection}
+          counts={counts}
           pendingWithMeCount={counts.pendingWithMe || pendingWithMePhotos.length}
-          onNavigatePath={(p) => navigate(p)}
+          onNavigate={(p) => navigate(p)}
           isOwner={auth.isOwner}
           hidePrivate={hidePrivate}
           onToggleHidePrivate={() => setHidePrivate((v) => !v)}
           onOpenUpload={() => setUploadOpen(true)}
           onOpenHiddenAuth={() => setAuthModalOpen(true)}
           onLogout={() => void handleLogout()}
+          onOpenSearch={() => {
+            navigate('/search');
+            window.setTimeout(() => window.dispatchEvent(new Event('fyr:focus-search')), 420);
+          }}
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           showExifOverlay={showExifOverlay}
@@ -2172,11 +2323,8 @@ export default function App() {
           {/* Flat full-width header matching main site style */}
           <div className="sticky top-0 z-40 shrink-0">
             <header
-              className="h-14 border-b backdrop-blur-xl px-2.5 sm:px-4 md:px-5 flex items-center justify-between gap-1.5 sm:gap-3"
-              style={{
-                backgroundColor: 'var(--header-bg)',
-                borderColor: 'var(--border)',
-              }}
+              className="h-16 px-3 sm:px-4 md:px-5 flex items-center justify-between gap-1.5 sm:gap-3"
+              style={{ background: 'var(--bg)' }}
             >
               <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
                 <a
@@ -2186,7 +2334,7 @@ export default function App() {
                     navigate('/');
                   }}
                   title="Перейти на основной сайт"
-                  className="text-[15px] sm:text-lg font-bold tracking-tight px-1 sm:px-2 py-1 rounded-lg mr-0.5 sm:mr-2 shrink-0 max-w-[72px] sm:max-w-none truncate select-none transition-opacity hover:opacity-80"
+                  className="font-brand text-[17px] sm:text-[20px] px-1 sm:px-2 py-1 rounded-lg mr-0.5 sm:mr-2 shrink-0 max-w-[72px] sm:max-w-none truncate select-none transition-opacity hover:opacity-80"
                   style={{ color: 'var(--text)' }}
                 >
                   {about.siteName || 'фыр'}
@@ -2199,22 +2347,14 @@ export default function App() {
                       e.preventDefault();
                       navigate(`/share/${encodeURIComponent(route.shareColToken!)}`);
                     }}
-                    className="px-2 sm:px-3.5 py-1.5 rounded-xl text-[12.5px] sm:text-[13px] font-medium whitespace-nowrap transition-all cursor-pointer border"
+                    className="fx-chip h-10 px-3 sm:px-4 inline-flex items-center text-sm font-medium whitespace-nowrap cursor-pointer shrink-0"
                     style={
                       route.tab === 'gallery'
-                        ? {
-                            backgroundColor: 'var(--nav-pill)',
-                            borderColor: 'var(--nav-pill-border)',
-                            color: 'var(--text)',
-                          }
-                        : {
-                            backgroundColor: 'transparent',
-                            borderColor: 'transparent',
-                            color: 'var(--muted)',
-                          }
+                        ? { background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }
+                        : { color: 'var(--text-2)' }
                     }
                   >
-                    галерея
+                    Галерея
                   </a>
                   <a
                     href={`/share/${encodeURIComponent(route.shareColToken)}/about`}
@@ -2222,22 +2362,14 @@ export default function App() {
                       e.preventDefault();
                       navigate(`/share/${encodeURIComponent(route.shareColToken!)}/about`);
                     }}
-                    className="px-2 sm:px-3.5 py-1.5 rounded-xl text-[12.5px] sm:text-[13px] font-medium whitespace-nowrap transition-all cursor-pointer border"
+                    className="fx-chip h-10 px-3 sm:px-4 inline-flex items-center text-sm font-medium whitespace-nowrap cursor-pointer shrink-0"
                     style={
                       route.tab === 'about'
-                        ? {
-                            backgroundColor: 'var(--nav-pill)',
-                            borderColor: 'var(--nav-pill-border)',
-                            color: 'var(--text)',
-                          }
-                        : {
-                            backgroundColor: 'transparent',
-                            borderColor: 'transparent',
-                            color: 'var(--muted)',
-                          }
+                        ? { background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }
+                        : { color: 'var(--text-2)' }
                     }
                   >
-                    обо мне
+                    Обо мне
                   </a>
                 </nav>
 
@@ -2250,10 +2382,10 @@ export default function App() {
                     <div className="hidden md:flex items-center gap-1 shrink-0 animate-fade">
                       {(
                         [
-                          { id: 'overview', label: 'обзор', suffix: '/about' },
-                          { id: 'fursuit', label: 'персонаж', suffix: '/about/fursuit' },
-                          { id: 'photos', label: 'фото со мной', suffix: '/about/photos' },
-                          { id: 'events', label: 'ивенты', suffix: '/about/events' },
+                          { id: 'overview', label: 'Обзор', suffix: '/about' },
+                          { id: 'fursuit', label: 'Персонаж', suffix: '/about/fursuit' },
+                          { id: 'photos', label: 'Фото со мной', suffix: '/about/photos' },
+                          { id: 'events', label: 'Ивенты', suffix: '/about/events' },
                         ] as Array<{ id: AboutSubTab; label: string; suffix: string }>
                       ).map((item) => {
                         const active = route.aboutSubTab === item.id;
@@ -2266,19 +2398,11 @@ export default function App() {
                               e.preventDefault();
                               navigate(href);
                             }}
-                            className="px-3.5 py-1.5 rounded-xl text-[13px] font-medium whitespace-nowrap transition-all cursor-pointer border"
+                            className="fx-chip h-10 px-3 sm:px-4 inline-flex items-center text-sm font-medium whitespace-nowrap cursor-pointer shrink-0"
                             style={
                               active
-                                ? {
-                                    backgroundColor: 'var(--nav-pill)',
-                                    borderColor: 'var(--nav-pill-border)',
-                                    color: 'var(--text)',
-                                  }
-                                : {
-                                    backgroundColor: 'transparent',
-                                    borderColor: 'transparent',
-                                    color: 'var(--muted)',
-                                  }
+                                ? { background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }
+                                : { color: 'var(--text-2)' }
                             }
                           >
                             {item.label}
@@ -2298,15 +2422,12 @@ export default function App() {
                     navigate('/');
                   }}
                   title="Открыть основной сайт"
-                  className="inline-flex items-center justify-center gap-1 h-7 px-2 sm:h-8 sm:px-3 rounded-full border text-[11.5px] sm:text-xs font-medium whitespace-nowrap transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
-                  style={{
-                    backgroundColor: 'var(--surface)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--text-2)',
-                  }}
+                  aria-label="Открыть основной сайт"
+                  className="inline-flex items-center justify-center gap-1.5 h-10 w-10 sm:w-auto sm:px-4 rounded-full text-sm font-medium whitespace-nowrap hover:bg-[var(--surface-hover)] cursor-pointer"
+                  style={{ color: 'var(--md-primary)' }}
                 >
-                  <span>на сайт</span>
-                  <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">На сайт</span>
+                  <ArrowUpRight className="w-5 h-5 shrink-0" />
                 </a>
 
                 {route.tab === 'gallery' &&
@@ -2331,29 +2452,25 @@ export default function App() {
                   onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
                   title={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
                   aria-label="Сменить тему"
-                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer"
-                  style={{
-                    backgroundColor: 'var(--surface)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--text-2)',
-                  }}
+                  className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
+                  style={{ color: 'var(--md-primary)' }}
                 >
-                  {theme === 'dark' ? <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
+                  {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
                 </button>
               </div>
             </header>
 
             {route.tab === 'about' && (
               <div
-                className="md:hidden border-b px-3 py-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar backdrop-blur-xl"
-                style={{ backgroundColor: 'var(--header-bg)', borderColor: 'var(--border)' }}
+                className="md:hidden px-3 pb-2 flex items-center gap-1 overflow-x-auto no-scrollbar"
+                style={{ background: 'var(--bg)' }}
               >
                 {(
                   [
-                    { id: 'overview', label: 'обзор', suffix: '/about' },
-                    { id: 'fursuit', label: 'персонаж', suffix: '/about/fursuit' },
-                    { id: 'photos', label: 'фото со мной', suffix: '/about/photos' },
-                    { id: 'events', label: 'ивенты', suffix: '/about/events' },
+                    { id: 'overview', label: 'Обзор', suffix: '/about' },
+                    { id: 'fursuit', label: 'Персонаж', suffix: '/about/fursuit' },
+                    { id: 'photos', label: 'Фото со мной', suffix: '/about/photos' },
+                    { id: 'events', label: 'Ивенты', suffix: '/about/events' },
                   ] as Array<{ id: AboutSubTab; label: string; suffix: string }>
                 ).map((item) => {
                   const active = route.aboutSubTab === item.id;
@@ -2366,19 +2483,11 @@ export default function App() {
                         e.preventDefault();
                         navigate(href);
                       }}
-                      className="px-3 py-1 rounded-xl text-xs font-medium border whitespace-nowrap transition-colors cursor-pointer shrink-0"
+                      className="fx-chip h-10 px-3 sm:px-4 inline-flex items-center text-sm font-medium whitespace-nowrap cursor-pointer shrink-0"
                       style={
                         active
-                          ? {
-                              backgroundColor: 'var(--nav-pill)',
-                              borderColor: 'var(--nav-pill-border)',
-                              color: 'var(--text)',
-                            }
-                          : {
-                              backgroundColor: 'transparent',
-                              borderColor: 'transparent',
-                              color: 'var(--muted)',
-                            }
+                          ? { background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }
+                          : { color: 'var(--text-2)' }
                       }
                     >
                       {item.label}
@@ -2394,7 +2503,7 @@ export default function App() {
           ) : (
             <main className="flex-1 w-full px-3 md:px-4 py-3 space-y-3">
               {sharedCollection && !sharedCollection.requiresPassword && sharedCollection.description && (
-                <p className="text-sm px-1" style={{ color: 'var(--text-secondary)' }}>
+                <p className="text-base px-1">
                   {sharedCollection.description}
                 </p>
               )}
@@ -2402,43 +2511,36 @@ export default function App() {
               {sharedCollection?.requiresPassword ? (
                 <form
                   onSubmit={(e) => void handleUnlockShare(e)}
-                  className="max-w-sm mx-auto mt-12 rounded-2xl border p-6 space-y-4"
-                  style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+                  className="max-w-[420px] mx-auto mt-10 md:mt-20 rounded-[28px] p-6 flex flex-col gap-4"
+                  style={{ background: 'var(--surface)' }}
                 >
-                  <div className="flex items-center gap-2.5">
-                    <Lock className="w-5 h-5" style={{ color: 'var(--accent)' }} />
-                    <div className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
-                      Доступ по паролю
-                    </div>
-                  </div>
-                  {sharedCollection.description && (
-                    <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                      {sharedCollection.description}
-                    </p>
-                  )}
-                  <input
-                    type="password"
+                  <Shape shape="cookie12" hover="sunny" className="w-20 h-20" style={{ background: 'var(--md-primary-container)' }}>
+                    <span
+                      className="w-full h-full flex items-center justify-center"
+                      style={{ color: 'var(--md-on-primary-container)' }}
+                    >
+                      <Icon name="lock" size={32} />
+                    </span>
+                  </Shape>
+                  <h1 className="font-brand text-[23px]">Доступ по паролю</h1>
+                  {sharedCollection.description && <p className="text-base">{sharedCollection.description}</p>}
+                  <OutlinedField
+                    label="Пароль"
+                    password
                     autoFocus
                     value={sharePassword}
                     onChange={(e) => setSharePassword(e.target.value)}
-                    placeholder="Пароль"
-                    className="w-full px-3 py-2.5 rounded-xl border text-xs focus:outline-none"
-                    style={{
-                      backgroundColor: 'var(--surface-2)',
-                      borderColor: 'var(--border)',
-                      color: 'var(--text)',
-                    }}
                   />
                   {sharePasswordError && (
-                    <div className="text-xs" style={{ color: 'var(--private-text)' }}>
+                    <div className="text-sm" role="alert" style={{ color: 'var(--danger)' }}>
                       {sharePasswordError}
                     </div>
                   )}
                   <button
                     type="submit"
                     disabled={unlockingShare || !sharePassword.trim()}
-                    className="w-full py-2.5 rounded-full text-xs font-semibold cursor-pointer disabled:opacity-45"
-                    style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                    className="h-12 rounded-full text-base font-medium cursor-pointer disabled:opacity-45"
+                    style={{ background: 'var(--md-primary)', color: 'var(--md-on-primary)' }}
                   >
                     {unlockingShare ? 'Проверяю...' : 'Открыть'}
                   </button>
@@ -2462,21 +2564,87 @@ export default function App() {
               )}
             </main>
           )}
+          <SiteFooter />
         </div>
       ) : route.tab === 'about' ? (
-        <main className="flex-1">{renderAboutContent(false)}</main>
+        <div className="flex-1 flex flex-col pb-20 md:pb-0">
+          <main className="flex-1 w-full max-w-[1328px] mx-auto">{renderAboutContent(false)}</main>
+          <SiteFooter />
+        </div>
       ) : (
-        <div className="flex-1 flex min-w-0">
-          <Sidebar
-            section={effectiveSection}
-            onSelectSection={handleSelectSection}
-            counts={counts}
-            isOwner={auth.isOwner}
-            hidePrivate={hidePrivate}
-          />
-
-          <main className="flex-1 min-w-0 px-4 md:px-7 py-5 md:py-6 pb-24 md:pb-16">
-            {effectiveSection === 'trash' && auth.isOwner ? (
+        <div className="flex-1 flex flex-col min-w-0 pb-20 md:pb-0">
+          <main
+            className={`flex-1 min-w-0 w-full mx-auto px-3 md:px-6 py-2 ${
+              effectiveSection === 'map' ? 'md:py-6' : `max-w-[1328px] ${effectiveSection === 'search' ? 'md:py-6' : 'md:py-3'}`
+            }`}
+          >
+            {effectiveSection === 'home' ? (
+              <div className="space-y-8 md:space-y-10">
+                <HomeView
+                  about={about}
+                  albums={albums}
+                  photos={photos}
+                  counts={counts}
+                  hidePrivate={hidePrivate}
+                  onNavigate={(p) => navigate(p)}
+                />
+                <section>
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <h2 className="font-brand text-[23px] md:text-[26px] md:mr-auto">Все снимки</h2>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/photos')}
+                      className="md:order-last h-10 px-4 rounded-full text-sm font-medium cursor-pointer hover:bg-[var(--accent-soft)]"
+                      style={{ color: 'var(--md-primary)' }}
+                    >
+                      Все фото
+                    </button>
+                    <OrderSwitch
+                      value={homeOrder}
+                      onChange={(next) => {
+                        if (next === 'date') {
+                          setPhotoOrder('date');
+                          navigate('/photos');
+                        } else setHomeOrder(next);
+                      }}
+                    />
+                  </div>
+                  <PhotoGrid
+                    key={homeOrder}
+                    photos={homeFeed}
+                    loading={loadingPhotos}
+                    isOwner={auth.isOwner}
+                    showExifOverlay={showExifOverlay}
+                    groupMode="flat"
+                    selectedIds={selectedIds}
+                    selectionMode={selectionMode}
+                    onOpenPhoto={handleOpenPhoto}
+                    onToggleSelect={handleToggleSelect}
+                    onToggleFavorite={handleToggleFavoriteVoid}
+                    emptyTitle="Фотографий пока нет"
+                    emptySubtitle=""
+                    scrubber={false}
+                    rhythm={HOME_RHYTHM}
+                    maxRows={3}
+                  />
+                  {counts.all > homeFeed.length && (
+                    <div className="flex justify-center mt-6">
+                      <button
+                        type="button"
+                        onClick={() => navigate('/photos')}
+                        className="group h-14 px-6 w-full md:w-auto inline-flex items-center justify-center gap-2 rounded-full text-base font-medium cursor-pointer"
+                        style={{ background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }}
+                      >
+                        Смотреть все {counts.all} фото
+                        <span className="fx-arrow">
+                          <Icon name="right" />
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </section>
+              </div>
+            ) : effectiveSection === 'trash' && auth.isOwner ? (
               <TrashView
                 photos={photos}
                 loading={loadingPhotos}
@@ -2495,6 +2663,7 @@ export default function App() {
                 }}
                 onOpenLink={(token) => navigate(`/share/${token}`)}
                 onDeleteShare={handleDeleteShare}
+                onCreated={() => void loadCountsAndAlbums()}
               />
             ) : effectiveSection === 'search' ? (
               <SearchView
@@ -2525,6 +2694,7 @@ export default function App() {
                 albums={albums}
                 loading={loadingAlbums}
                 isOwner={auth.isOwner}
+                hidePrivate={hidePrivate}
                 onOpenAlbum={(album) => navigate(`/albums/${album.id}`)}
                 onShareAlbum={handleShareAlbum}
                 onCreateAlbum={handleCreateAlbum}
@@ -2539,96 +2709,59 @@ export default function App() {
               />
             ) : (
               <div className="space-y-5">
-                {activeAlbum && (
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => navigate('/albums', { restoreScroll: true })}
-                        className="w-9 h-9 rounded-full border flex items-center justify-center shrink-0 cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
-                        style={{
-                          backgroundColor: 'var(--surface)',
-                          borderColor: 'var(--border)',
-                          color: 'var(--text)',
-                        }}
-                        aria-label="Назад к альбомам"
-                      >
-                        <ArrowLeft className="w-4 h-4" />
-                      </button>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <h1 className="text-base font-semibold truncate" style={{ color: 'var(--text)' }}>
-                            {activeAlbum.name}
-                          </h1>
-                          {activeAlbum.isPrivate && (
-                            <Lock className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--muted)' }} />
-                          )}
-                        </div>
-                        <p className="text-xs font-mono mt-0.5 truncate" style={{ color: 'var(--muted)' }}>
-                          {activeAlbum.description || `${photos.length} фото`}
-                        </p>
+                {isPhotosPage && (
+                  <div className="space-y-4">
+                    <h1 className="font-brand text-[29px] md:text-[36px]">Фото</h1>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="max-sm:order-last">
+                        <FilterRow photos={photos} people={people} filters={filters} onChange={setFilters} />
                       </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 flex-wrap shrink-0">
-                      {photos.length > 0 && (
-                        <ZipDownloadButton
-                          originalUrl={api.getAlbumZipUrl(activeAlbum.id, { quality: 'original', hidePrivate })}
-                          webUrl={api.getAlbumZipUrl(activeAlbum.id, { quality: 'web', hidePrivate })}
-                          count={photos.length}
-                          label="ZIP"
-                          variant="compact"
-                          onStartDownload={() => pushToast('Архив собирается и начинает скачиваться…')}
-                        />
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => void handleShareAlbum(activeAlbum)}
-                        title="Поделиться альбомом"
-                        aria-label="Поделиться альбомом"
-                        className="w-8 h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer hover:bg-[var(--surface-hover)]"
-                        style={{
-                          backgroundColor: 'var(--surface)',
-                          borderColor: 'var(--border)',
-                          color: 'var(--text-2)',
-                        }}
-                      >
-                        <Share2 className="w-3.5 h-3.5" />
-                      </button>
-                      {auth.isOwner && activeAlbum.isPrivate && activeAlbum.shareToken && (
-                        <button
-                          type="button"
-                          onClick={() => void handleRevokeAlbumShare(activeAlbum)}
-                          title="Отозвать ссылку на альбом"
-                          aria-label="Отозвать ссылку на альбом"
-                          className="w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
-                          style={{
-                            backgroundColor: 'var(--surface)',
-                            borderColor: 'var(--border)',
-                            color: 'var(--muted)',
-                          }}
-                        >
-                          <Link2Off className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                      <OrderSwitch value={photoOrder} onChange={setPhotoOrder} />
                     </div>
                   </div>
                 )}
+                {activeAlbum && (
+                  <AlbumHeader
+                    key={activeAlbum.id}
+                    album={activeAlbum}
+                    photos={photos}
+                    isOwner={auth.isOwner}
+                    hidePrivate={hidePrivate}
+                    order={albumOrder}
+                    onOrderChange={setAlbumOrder}
+                    onBack={() => navigate('/albums', { restoreScroll: true })}
+                    onShare={(a) => void handleShareAlbum(a)}
+                    onRevokeShare={(a) => void handleRevokeAlbumShare(a)}
+                    onOpenSubject={(id) => navigate(`/search/person/${encodeURIComponent(id)}`)}
+                    onStartDownload={() => pushToast('Архив собирается и начинает скачиваться…')}
+                  />
+                )}
 
                 <PhotoGrid
-                  photos={photos}
-                  loading={loadingPhotos}
+                  key={isPhotosPage ? photoOrder : route.albumId ? `album-${albumOrder}` : 'list'}
+                  photos={galleryList}
+                  loading={loadingPhotos || Boolean(isPhotosPage && filters.subjectId && !subjectPhotoIds)}
                   isOwner={auth.isOwner}
                   showExifOverlay={showExifOverlay}
-                  groupMode="day"
+                  groupMode={(isPhotosPage && photoOrder !== 'date') || (route.albumId && albumOrder === 'random') ? 'flat' : 'day'}
                   selectedIds={selectedIds}
                   selectionMode={selectionMode}
                   onOpenPhoto={handleOpenPhoto}
                   onToggleSelect={handleToggleSelect}
                   onToggleSelectGroup={handleToggleSelectGroup}
                   onToggleFavorite={handleToggleFavoriteVoid}
+                  scrubber={!route.albumId}
+                  rhythm={isPhotosPage ? PHOTOS_RHYTHM : undefined}
+                  monthPanel={isPhotosPage && photoOrder === 'date'}
+                  afterFirstGroup={
+                    isPhotosPage && photoOrder === 'date' && !hasFilters && walks.length > 0 ? (
+                      <EarlierWalks walks={walks} onOpen={navigate} />
+                    ) : undefined
+                  }
                   emptyTitle={
-                    route.section === 'favorites'
+                    isPhotosPage && hasFilters
+                      ? 'По этим фильтрам ничего нет'
+                      : route.section === 'favorites'
                       ? 'В избранном пока пусто'
                       : route.section === 'private'
                         ? hidePrivate
@@ -2647,7 +2780,27 @@ export default function App() {
               </div>
             )}
           </main>
+          {!['map', 'private', 'shares', 'trash'].includes(effectiveSection) && <SiteFooter />}
         </div>
+      )}
+      </div>
+
+      {isPhotosPage && !isIsolatedSharePage && (
+        <FloatingToolbar
+          hidden={selectedIds.size > 0 || Boolean(route.photoId)}
+          items={[
+            {
+              icon: 'check',
+              label: selectionMode ? 'Закончить выбор' : 'Выбрать снимки',
+              pressed: selectionMode,
+              onClick: () => setSelectionMode((v) => !v),
+            },
+            { icon: 'heart', label: 'Избранное', onClick: () => navigate('/favorites') },
+            ...(auth.isOwner
+              ? [{ icon: 'upload' as const, label: 'Загрузить фото', onClick: () => setUploadOpen(true) }]
+              : []),
+          ]}
+        />
       )}
 
       {route.tab === 'gallery' && (
@@ -2716,6 +2869,18 @@ export default function App() {
         onDeletePhoto={handleDeletePhoto}
       />
 
+      <AboutEditorModal
+        open={aboutEditorOpen && auth.isOwner && aboutLoaded}
+        initialTab="profile"
+        profile={about}
+        onClose={() => setAboutEditorOpen(false)}
+        onSaveProfile={handleSaveAbout}
+        onUploadAvatar={handleUploadAvatar}
+        onDeleteAvatar={handleDeleteAvatar}
+        onUploadRefSheet={handleUploadRefSheet}
+        onDeleteRefSheet={handleDeleteRefSheet}
+      />
+
       <ShareModal
         target={shareModalTarget}
         onClose={() => setShareModalTarget(null)}
@@ -2770,7 +2935,6 @@ export default function App() {
 
       <ToastStack
         toasts={toasts}
-        offsetBottom={Boolean(uploadJob)}
         onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
       />
 

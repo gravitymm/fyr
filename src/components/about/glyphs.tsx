@@ -1,0 +1,141 @@
+// Значки Material Symbols для страниц «Обо мне» и персонажа.
+// Размер задаётся классами w-*/h-*, цвет наследуется.
+import type { CSSProperties } from 'react';
+import arrowDownSvg from '@material-symbols/svg-400/rounded/arrow_downward.svg?raw';
+import arrowUpSvg from '@material-symbols/svg-400/rounded/arrow_upward.svg?raw';
+import arrowUpToLineSvg from '@material-symbols/svg-400/rounded/vertical_align_top.svg?raw';
+import arrowLeftRightSvg from '@material-symbols/svg-400/rounded/swap_horiz.svg?raw';
+import arrowRightSvg from '@material-symbols/svg-400/rounded/arrow_right.svg?raw';
+import arrowUpRightSvg from '@material-symbols/svg-400/rounded/arrow_outward.svg?raw';
+import banSvg from '@material-symbols/svg-400/rounded/block.svg?raw';
+import calendarSvg from '@material-symbols/svg-400/rounded/calendar_today.svg?raw';
+import cameraSvg from '@material-symbols/svg-400/rounded/photo_camera.svg?raw';
+import barChart3Svg from '@material-symbols/svg-400/rounded/bar_chart.svg?raw';
+import checkSvg from '@material-symbols/svg-400/rounded/check.svg?raw';
+import chevronDownSvg from '@material-symbols/svg-400/rounded/keyboard_arrow_down.svg?raw';
+import chevronLeftSvg from '@material-symbols/svg-400/rounded/chevron_left.svg?raw';
+import chevronRightSvg from '@material-symbols/svg-400/rounded/chevron_right.svg?raw';
+import chevronUpSvg from '@material-symbols/svg-400/rounded/keyboard_arrow_up.svg?raw';
+import code2Svg from '@material-symbols/svg-400/rounded/code.svg?raw';
+import copySvg from '@material-symbols/svg-400/rounded/content_copy.svg?raw';
+import crosshairSvg from '@material-symbols/svg-400/rounded/my_location.svg?raw';
+import downloadSvg from '@material-symbols/svg-400/rounded/download.svg?raw';
+import fileTextSvg from '@material-symbols/svg-400/rounded/description.svg?raw';
+import flameSvg from '@material-symbols/svg-400/rounded/local_fire_department.svg?raw';
+import folderOpenSvg from '@material-symbols/svg-400/rounded/folder.svg?raw';
+import globeSvg from '@material-symbols/svg-400/rounded/public.svg?raw';
+import gripHorizontalSvg from '@material-symbols/svg-400/rounded/drag_indicator.svg?raw';
+import heartSvg from '@material-symbols/svg-400/rounded/favorite.svg?raw';
+import heartFilledSvg from '@material-symbols/svg-400/rounded/favorite-fill.svg?raw';
+import imageSvg from '@material-symbols/svg-400/rounded/image.svg?raw';
+import imagesSvg from '@material-symbols/svg-400/rounded/photo_library.svg?raw';
+import layersSvg from '@material-symbols/svg-400/rounded/layers.svg?raw';
+import layoutGridSvg from '@material-symbols/svg-400/rounded/dashboard.svg?raw';
+import link2Svg from '@material-symbols/svg-400/rounded/link.svg?raw';
+import listSvg from '@material-symbols/svg-400/rounded/list.svg?raw';
+import mailSvg from '@material-symbols/svg-400/rounded/mail.svg?raw';
+import mapPinSvg from '@material-symbols/svg-400/rounded/location_on.svg?raw';
+import maximize2Svg from '@material-symbols/svg-400/rounded/fullscreen.svg?raw';
+import messageCircleSvg from '@material-symbols/svg-400/rounded/chat_bubble.svg?raw';
+import minusSvg from '@material-symbols/svg-400/rounded/remove.svg?raw';
+import monitorSvg from '@material-symbols/svg-400/rounded/desktop_windows.svg?raw';
+import moveSvg from '@material-symbols/svg-400/rounded/open_with.svg?raw';
+import pawPrintSvg from '@material-symbols/svg-400/rounded/pets.svg?raw';
+import pencilSvg from '@material-symbols/svg-400/rounded/edit.svg?raw';
+import playSvg from '@material-symbols/svg-400/rounded/play_arrow.svg?raw';
+import plusSvg from '@material-symbols/svg-400/rounded/add.svg?raw';
+import radioSvg from '@material-symbols/svg-400/rounded/sensors.svg?raw';
+import redo2Svg from '@material-symbols/svg-400/rounded/redo.svg?raw';
+import rotateCcwSvg from '@material-symbols/svg-400/rounded/restart_alt.svg?raw';
+import searchSvg from '@material-symbols/svg-400/rounded/search.svg?raw';
+import sendSvg from '@material-symbols/svg-400/rounded/send.svg?raw';
+import share2Svg from '@material-symbols/svg-400/rounded/share.svg?raw';
+import shuffleSvg from '@material-symbols/svg-400/rounded/shuffle.svg?raw';
+import smartphoneSvg from '@material-symbols/svg-400/rounded/mobile.svg?raw';
+import sparklesSvg from '@material-symbols/svg-400/rounded/wand_stars.svg?raw';
+import trash2Svg from '@material-symbols/svg-400/rounded/delete.svg?raw';
+import tvSvg from '@material-symbols/svg-400/rounded/live_tv.svg?raw';
+import undo2Svg from '@material-symbols/svg-400/rounded/undo.svg?raw';
+import uploadSvg from '@material-symbols/svg-400/rounded/upload.svg?raw';
+import userSvg from '@material-symbols/svg-400/rounded/person.svg?raw';
+import usersSvg from '@material-symbols/svg-400/rounded/group.svg?raw';
+import volume2Svg from '@material-symbols/svg-400/rounded/volume_up.svg?raw';
+import volumeXSvg from '@material-symbols/svg-400/rounded/volume_off.svg?raw';
+import xSvg from '@material-symbols/svg-400/rounded/close.svg?raw';
+
+export interface GlyphProps {
+  className?: string;
+  style?: CSSProperties;
+}
+
+function glyph(svg: string) {
+  return function Glyph({ className = 'w-6 h-6', style }: GlyphProps) {
+    return (
+      <span aria-hidden="true" className={`m3-icon ${className}`} style={style} dangerouslySetInnerHTML={{ __html: svg }} />
+    );
+  };
+}
+
+export type GlyphComponent = ReturnType<typeof glyph>;
+
+export const ArrowDown = glyph(arrowDownSvg);
+export const ArrowUp = glyph(arrowUpSvg);
+export const ArrowUpToLine = glyph(arrowUpToLineSvg);
+export const ArrowLeftRight = glyph(arrowLeftRightSvg);
+export const ArrowRight = glyph(arrowRightSvg);
+export const ArrowUpRight = glyph(arrowUpRightSvg);
+export const Ban = glyph(banSvg);
+export const Calendar = glyph(calendarSvg);
+export const Camera = glyph(cameraSvg);
+export const BarChart3 = glyph(barChart3Svg);
+export const Check = glyph(checkSvg);
+export const ChevronDown = glyph(chevronDownSvg);
+export const ChevronLeft = glyph(chevronLeftSvg);
+export const ChevronRight = glyph(chevronRightSvg);
+export const ChevronUp = glyph(chevronUpSvg);
+export const Code2 = glyph(code2Svg);
+export const Copy = glyph(copySvg);
+export const Crosshair = glyph(crosshairSvg);
+export const Download = glyph(downloadSvg);
+export const FileText = glyph(fileTextSvg);
+export const Flame = glyph(flameSvg);
+export const FolderOpen = glyph(folderOpenSvg);
+export const Globe = glyph(globeSvg);
+export const GripHorizontal = glyph(gripHorizontalSvg);
+export const Heart = glyph(heartSvg);
+export const HeartFilled = glyph(heartFilledSvg);
+export const Image = glyph(imageSvg);
+export const Images = glyph(imagesSvg);
+export const Layers = glyph(layersSvg);
+export const LayoutGrid = glyph(layoutGridSvg);
+export const Link2 = glyph(link2Svg);
+export const List = glyph(listSvg);
+export const Mail = glyph(mailSvg);
+export const MapPin = glyph(mapPinSvg);
+export const Maximize2 = glyph(maximize2Svg);
+export const MessageCircle = glyph(messageCircleSvg);
+export const Minus = glyph(minusSvg);
+export const Monitor = glyph(monitorSvg);
+export const Move = glyph(moveSvg);
+export const PawPrint = glyph(pawPrintSvg);
+export const Pencil = glyph(pencilSvg);
+export const Play = glyph(playSvg);
+export const Plus = glyph(plusSvg);
+export const Radio = glyph(radioSvg);
+export const Redo2 = glyph(redo2Svg);
+export const RotateCcw = glyph(rotateCcwSvg);
+export const Search = glyph(searchSvg);
+export const Send = glyph(sendSvg);
+export const Share2 = glyph(share2Svg);
+export const Shuffle = glyph(shuffleSvg);
+export const Smartphone = glyph(smartphoneSvg);
+export const Sparkles = glyph(sparklesSvg);
+export const Trash2 = glyph(trash2Svg);
+export const Tv = glyph(tvSvg);
+export const Undo2 = glyph(undo2Svg);
+export const Upload = glyph(uploadSvg);
+export const User = glyph(userSvg);
+export const Users = glyph(usersSvg);
+export const Volume2 = glyph(volume2Svg);
+export const VolumeX = glyph(volumeXSvg);
+export const X = glyph(xSvg);

@@ -1,7 +1,10 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Check, Heart, ImageOff, Loader2, Lock, ThumbsUp } from 'lucide-react';
+import { Heart, ImageOff, Lock, ThumbsUp } from 'lucide-react';
 import { hasOpenModalDialog, isEditableTarget } from '../utils/keyboard';
 import { TimelineScrubber, type TimelineStop } from './TimelineScrubber';
+import { DayPicker, MonthPanel } from './PhotosExtras';
+import { Icon } from './m3/Icon';
+import { Shape } from './m3/shapes';
 import type { Photo } from '../../shared/types';
 
 export type GroupMode = 'day' | 'month' | 'flat';
@@ -22,6 +25,16 @@ interface PhotoGridProps {
   onToggleLike?: (photo: Photo) => void;
   emptyTitle: string;
   emptySubtitle: string;
+  /** Полоса с датами справа; на главной не нужна */
+  scrubber?: boolean;
+  /** Высоты рядов по кругу для широкого экрана; на узком уменьшаются */
+  rhythm?: number[];
+  /** Показать только первые ряды: для главной */
+  maxRows?: number;
+  /** Панель месяцев справа вместо полосы дат */
+  monthPanel?: boolean;
+  /** Блок после первого дня */
+  afterFirstGroup?: React.ReactNode;
 }
 
 interface LayoutRow {
@@ -29,7 +42,27 @@ interface LayoutRow {
   items: Array<{ photo: Photo; width: number; height: number }>;
 }
 
-const GAP = 6;
+const GAP = 8;
+const HEADER_HEIGHT = 72;
+const DEFAULT_RHYTHM = [250, 300, 210];
+
+let tileObserver: IntersectionObserver | null = null;
+/** Снимки проявляются, когда доезжают до экрана; уже виденные остаются на месте. */
+function watchTile(el: HTMLElement | null) {
+  if (!el || el.dataset.in !== undefined) return;
+  tileObserver ??= new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        const above = entry.boundingClientRect.top <= 0;
+        if (!entry.isIntersecting && !above) continue;
+        (entry.target as HTMLElement).dataset.in = above ? 'seen' : 'new';
+        tileObserver!.unobserve(entry.target);
+      }
+    },
+    { rootMargin: '0px 0px -2% 0px' }
+  );
+  tileObserver.observe(el);
+}
 
 function getPhotoAspect(photo: Photo): number {
   if (photo.width > 0 && photo.height > 0) {
@@ -38,17 +71,18 @@ function getPhotoAspect(photo: Photo): number {
   return 4 / 3;
 }
 
-function buildJustifiedRows(list: Photo[], containerWidth: number): LayoutRow[] {
+function buildJustifiedRows(list: Photo[], containerWidth: number, rhythm: number[]): LayoutRow[] {
   if (list.length === 0) return [];
   const safeWidth = Math.max(220, Math.floor(containerWidth));
   const isMobile = safeWidth < 520;
-  const targetHeight = isMobile ? 156 : safeWidth < 900 ? 198 : 230;
+  const fit = isMobile ? 0.62 : safeWidth < 900 ? 0.8 : 1;
   const minComfortHeight = isMobile ? 105 : 135;
   const maxItemsPerRow = isMobile ? 3 : safeWidth < 900 ? 4 : 7;
 
   const rows: LayoutRow[] = [];
   let current: Array<{ photo: Photo; aspect: number }> = [];
   let aspectSum = 0;
+  let targetHeight = rhythm[0] * fit;
 
   function flushRow(entries: Array<{ photo: Photo; aspect: number }>, sumAspect: number, justify: boolean) {
     const totalGap = GAP * (entries.length - 1);
@@ -92,6 +126,7 @@ function buildJustifiedRows(list: Photo[], containerWidth: number): LayoutRow[] 
 
   for (const photo of list) {
     const aspect = getPhotoAspect(photo);
+    targetHeight = rhythm[rows.length % rhythm.length] * fit;
 
     if (current.length > 0) {
       const nextCount = current.length + 1;
@@ -184,7 +219,22 @@ function formatShortDateCached(d: Date): string {
   return cached;
 }
 
+const DAY_MONTH = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long' });
+const WEEKDAY = new Intl.DateTimeFormat('ru-RU', { weekday: 'long' });
+
+function groupDate(list: Photo[]): Date | null {
+  const d = new Date(list[0]?.takenAt || list[0]?.createdAt || NaN);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** «20 декабря» без числа: само число стоит рядом на фигуре. */
+function monthWord(d: Date): string {
+  const word = DAY_MONTH.format(d).replace(/^\d+\s*/, '');
+  return d.getFullYear() === new Date().getFullYear() ? word : `${word} ${d.getFullYear()}`;
+}
+
 type VirtualItem =
+  | { kind: 'slot'; key: string; top: number; height: number }
   | {
       kind: 'header';
       key: string;
@@ -203,6 +253,7 @@ type VirtualItem =
 
 interface PhotoTileProps {
   photo: Photo;
+  order: number;
   width: number;
   height: number;
   isSelected: boolean;
@@ -219,6 +270,7 @@ interface PhotoTileProps {
 
 const PhotoTile = memo(function PhotoTile({
   photo,
+  order,
   width,
   height,
   isSelected,
@@ -248,22 +300,23 @@ const PhotoTile = memo(function PhotoTile({
   return (
     <article
       data-photo-id={photo.id}
-      className={`fyr-photo-tile group/tile relative rounded-[6px] overflow-hidden select-none cursor-pointer shrink-0 ${
-        isSelected ? 'p-[7px]' : 'p-0'
-      }`}
-      style={{
-        width: `${width}px`,
-        height: `${height}px`,
-        backgroundColor: isSelected ? 'var(--accent-soft)' : 'var(--surface-2)',
-        boxShadow: isFocused
-          ? '0 0 0 2.5px var(--accent), 0 0 18px var(--accent-soft)'
-          : isSelected
-            ? 'inset 0 0 0 2px var(--accent)'
+      ref={watchTile}
+      data-selected={isSelected || undefined}
+      className="fyr-photo-tile group/tile relative overflow-hidden select-none cursor-pointer shrink-0"
+      style={
+        {
+          '--i': order,
+          width: `${width}px`,
+          height: `${height}px`,
+          backgroundColor: isSelected ? 'var(--md-secondary-container)' : 'var(--surface-2)',
+          boxShadow: isFocused
+            ? '0 0 0 2.5px var(--accent), 0 0 18px var(--accent-soft)'
             : photo.isPrivate
               ? 'inset 0 0 0 1.5px var(--private-border)'
               : undefined,
-        zIndex: isFocused ? 5 : undefined,
-      }}
+          zIndex: isFocused ? 5 : undefined,
+        } as React.CSSProperties
+      }
       onClick={(e) => {
         if (canSelect && (anySelectedRef.current || e.shiftKey || e.ctrlKey || e.metaKey)) {
           e.preventDefault();
@@ -273,18 +326,6 @@ const PhotoTile = memo(function PhotoTile({
         }
       }}
     >
-      {!loaded && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 flex items-center justify-center"
-        >
-          <Loader2
-            className="w-5 h-5 animate-spin opacity-55"
-            style={{ color: 'var(--muted)' }}
-          />
-        </div>
-      )}
-
       <img
         ref={(el) => {
           if (el && el.complete && el.naturalWidth > 0 && !loaded) {
@@ -298,9 +339,7 @@ const PhotoTile = memo(function PhotoTile({
         decoding="async"
         onLoad={() => setLoaded(true)}
         onError={() => setLoaded(true)}
-        className={`w-full h-full object-cover block transition-opacity duration-200 ${
-          loaded ? 'opacity-100' : 'opacity-0'
-        } ${isSelected ? 'rounded-[4px]' : 'group-hover/tile:brightness-[1.04]'}`}
+        className={`w-full h-full object-cover block ${loaded ? 'opacity-100' : 'opacity-0'}`}
       />
 
       {/* Top subtle scrim on hover / selection (CSS-driven via .fyr-selecting so 0 sibling re-renders!) */}
@@ -320,26 +359,21 @@ const PhotoTile = memo(function PhotoTile({
           }}
           aria-label={isSelected ? 'Снять выделение' : 'Выбрать фото'}
           aria-pressed={isSelected}
-          className={`fyr-sel-circle absolute top-2.5 left-2.5 w-6 h-6 rounded-full border-2 flex items-center justify-center transition-opacity duration-100 cursor-pointer ${
-            isSelected
-              ? 'opacity-100 scale-100'
-              : 'opacity-0 scale-90 group-hover/tile:opacity-100 group-hover/tile:scale-100'
+          className={`fyr-sel-circle absolute top-1 left-1 w-10 h-10 flex items-center justify-center cursor-pointer transition-opacity duration-100 ${
+            isSelected ? 'opacity-100' : 'opacity-0 group-hover/tile:opacity-100'
           }`}
-          style={
-            isSelected
-              ? {
-                  backgroundColor: 'var(--accent)',
-                  borderColor: 'var(--accent)',
-                  color: '#fff',
-                }
-              : {
-                  backgroundColor: 'rgba(0, 0, 0, 0.28)',
-                  borderColor: 'rgba(255, 255, 255, 0.88)',
-                  color: '#ffffff',
-                }
-          }
         >
-          {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+          {isSelected ? (
+            <span className="fx-check w-8 h-8">
+              <Shape shape="sunny" className="w-full h-full" style={{ background: 'var(--md-primary)', color: 'var(--md-on-primary)' }}>
+                <span className="w-full h-full flex items-center justify-center">
+                  <Icon name="check" size={18} />
+                </span>
+              </Shape>
+            </span>
+          ) : (
+            <span className="w-6 h-6 rounded-full border-2" style={{ background: 'rgba(0, 0, 0, 0.28)', borderColor: 'rgba(255, 255, 255, 0.88)' }} />
+          )}
         </button>
       )}
 
@@ -430,6 +464,11 @@ export function PhotoGrid({
   canSelect = true,
   showExifOverlay,
   groupMode,
+  scrubber = true,
+  rhythm = DEFAULT_RHYTHM,
+  maxRows,
+  monthPanel = false,
+  afterFirstGroup,
   selectedIds,
   selectionMode,
   onOpenPhoto,
@@ -444,6 +483,11 @@ export function PhotoGrid({
   const [containerWidth, setContainerWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? Math.max(220, window.innerWidth - 32) : 1120
   );
+
+  const [pickerKey, setPickerKey] = useState<string | null>(null);
+  const [slotHeight, setSlotHeight] = useState(380);
+  const slotRef = useRef<HTMLDivElement>(null);
+  const hasSlot = Boolean(afterFirstGroup);
 
   const anySelected = selectionMode || selectedIds.size > 0;
   const anySelectedRef = useRef(anySelected);
@@ -530,9 +574,9 @@ export function PhotoGrid({
       groups.map(([label, list]) => ({
         label,
         list,
-        rows: buildJustifiedRows(list, containerWidth),
+        rows: buildJustifiedRows(list, containerWidth, rhythm).slice(0, maxRows),
       })),
-    [groups, containerWidth]
+    [groups, containerWidth, rhythm, maxRows]
   );
 
   // Exact virtual layout + timeline stops computed deterministically from justified row heights
@@ -542,7 +586,7 @@ export function PhotoGrid({
     const posMap = new Map<string, { top: number; height: number }>();
     let y = 0;
     const SECTION_GAP = 28; // space-y-7
-    const HEADER_H = 34; // date heading (24px) + 10px gap before first row
+    const HEADER_H = HEADER_HEIGHT + 12;
 
     for (let gi = 0; gi < laidOutGroups.length; gi += 1) {
       const g = laidOutGroups[gi];
@@ -553,7 +597,7 @@ export function PhotoGrid({
           kind: 'header',
           key: `h-${gi}-${g.label}`,
           top: y,
-          height: 24,
+          height: HEADER_HEIGHT,
           label: g.label,
           list: g.list,
         });
@@ -592,10 +636,17 @@ export function PhotoGrid({
         shortLabel,
         year,
         monthKey,
+        day: validDate && g.label ? `${monthKey}-${String(validDate.getDate()).padStart(2, '0')}` : undefined,
         topOffset: sectionStart,
         height: sectionHeight,
         count: g.list.length,
       });
+
+      if (gi === 0 && hasSlot) {
+        y += SECTION_GAP;
+        items.push({ kind: 'slot', key: 'slot', top: y, height: slotHeight });
+        y += slotHeight;
+      }
 
       if (gi < laidOutGroups.length - 1) {
         y += SECTION_GAP;
@@ -608,7 +659,7 @@ export function PhotoGrid({
       totalGridHeight: y,
       photoTopMap: posMap,
     };
-  }, [laidOutGroups]);
+  }, [laidOutGroups, hasSlot, slotHeight]);
 
   // Track visible vertical viewport window relative to containerRef so only rows in view + buffer mount
   const [visibleRange, setVisibleRange] = useState<{ start: number; end: number }>({
@@ -678,6 +729,18 @@ export function PhotoGrid({
     }
     return out;
   }, [virtualItems, visibleRange]);
+
+  // Высота вставного блока зависит от ширины экрана, поэтому измеряем её
+  const slotVisible = visibleItems.some((item) => item.kind === 'slot');
+  useLayoutEffect(() => {
+    const el = slotRef.current;
+    if (!slotVisible || !el) return;
+    const measure = () => setSlotHeight(el.offsetHeight);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [slotVisible]);
 
   // Keyboard cursor navigation across justified rows (Arrows, Enter, Space, L, F)
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -830,15 +893,12 @@ export function PhotoGrid({
 
   if (loading) {
     return (
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2" aria-busy="true">
         {Array.from({ length: 8 }).map((_, i) => (
           <div
             key={i}
-            className="h-52 rounded-xl border animate-pulse"
-            style={{
-              backgroundColor: 'var(--surface)',
-              borderColor: 'var(--border)',
-            }}
+            className="h-52 rounded-2xl animate-pulse"
+            style={{ backgroundColor: 'var(--surface-2)', animationDelay: `${i * 90}ms` }}
           />
         ))}
       </div>
@@ -870,70 +930,100 @@ export function PhotoGrid({
   }
 
   return (
-    <div className="w-full min-w-0">
+    <div className="w-full min-w-0 flex gap-4">
       <div
         ref={containerRef}
         onPointerDown={() => {
           if (focusedId) setFocusedId(null);
         }}
-        className={`relative w-full min-w-0 overflow-x-hidden ${anySelected ? 'fyr-selecting' : ''}`}
+        className={`relative flex-1 min-w-0 overflow-x-clip ${anySelected ? 'fyr-selecting' : ''}`}
         style={{ height: `${totalGridHeight}px` }}
       >
         {visibleItems.map((item) => {
+          if (item.kind === 'slot') {
+            return (
+              <div key={item.key} ref={slotRef} className="absolute left-0 right-0" style={{ top: item.top }}>
+                {afterFirstGroup}
+              </div>
+            );
+          }
           if (item.kind === 'header') {
             const { label, list } = item;
-            const allInGroupSelected = list.length > 0 && list.every((p) => selectedIds.has(p.id));
-            const someInGroupSelected = !allInGroupSelected && list.some((p) => selectedIds.has(p.id));
-            const showCircle = allInGroupSelected || someInGroupSelected || anySelected;
-
+            const all = list.length > 0 && list.every((p) => selectedIds.has(p.id));
+            const date = groupMode === 'day' ? groupDate(list) : null;
+            const pickerOpen = pickerKey === item.key;
+            const heading = (
+              <>
+                {date && (
+                  <span className="w-14 h-14 shrink-0">
+                    <Shape
+                      shape="cookie9"
+                      hover="sunny"
+                      className="w-full h-full"
+                      style={{ background: 'var(--md-primary-container)', color: 'var(--md-on-primary-container)' }}
+                    >
+                      <span className="w-full h-full flex items-center justify-center font-brand text-[20px]">{date.getDate()}</span>
+                    </Shape>
+                  </span>
+                )}
+                <span className="min-w-0 text-left">
+                  <span className="block font-brand text-[20px] md:text-[26px] md:leading-8 truncate">{date ? monthWord(date) : label}</span>
+                  <span className="block text-sm md:text-base truncate" style={{ color: 'var(--text-2)' }}>
+                    {date ? `${WEEKDAY.format(date)}, ` : ''}
+                    {list.length} фото
+                  </span>
+                </span>
+              </>
+            );
             return (
               <div
                 key={item.key}
-                className="absolute left-0 right-0 top-0 flex items-center select-none"
-                style={{
-                  height: `${item.height}px`,
-                  transform: `translate3d(0, ${item.top}px, 0)`,
-                }}
+                className="absolute left-0 right-0 flex items-center justify-between gap-3 select-none"
+                style={{ top: item.top, height: item.height, zIndex: pickerOpen ? 20 : undefined }}
               >
-                {canSelect && onToggleSelectGroup ? (
+                {date && timelineStops.length > 1 ? (
                   <button
                     type="button"
-                    onClick={() => onToggleSelectGroup(list)}
-                    aria-label={allInGroupSelected ? `Снять выделение за ${label}` : `Выбрать все за ${label}`}
-                    aria-pressed={allInGroupSelected}
-                    title={allInGroupSelected ? 'Снять выделение за эту дату' : 'Выбрать все фото за эту дату'}
-                    className="group/datebtn inline-flex items-center py-0.5 pr-3 rounded-lg transition-colors cursor-pointer"
+                    data-day-toggle
+                    title="Перейти к другому дню"
+                    aria-expanded={pickerOpen}
+                    onClick={() => setPickerKey(pickerOpen ? null : item.key)}
+                    className="group flex items-center gap-3 md:gap-4 pr-2 min-w-0 cursor-pointer"
                   >
-                    <span
-                      className={`inline-flex items-center justify-center rounded-full overflow-hidden shrink-0 transition-all duration-150 ${
-                        showCircle
-                          ? 'w-[18px] h-[18px] mr-2 opacity-100 scale-100 border-2'
-                          : 'w-0 h-[18px] mr-0 opacity-0 scale-75 border-0 group-hover/datebtn:w-[18px] group-hover/datebtn:mr-2 group-hover/datebtn:opacity-100 group-hover/datebtn:scale-100 group-hover/datebtn:border-2'
-                      }`}
-                      style={{
-                        backgroundColor: allInGroupSelected ? 'var(--accent)' : 'transparent',
-                        borderColor:
-                          allInGroupSelected || someInGroupSelected ? 'var(--accent)' : 'var(--border-strong)',
-                        color: '#fff',
-                      }}
-                    >
-                      {allInGroupSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                      {someInGroupSelected && (
-                        <span className="w-2 h-0.5 rounded-full" style={{ backgroundColor: 'var(--accent)' }} />
-                      )}
+                    {heading}
+                    <span className="fx-chevron hidden md:inline-flex shrink-0" style={{ color: 'var(--text-2)' }}>
+                      <Icon name="dropDown" />
                     </span>
-
-                    <h2
-                      className="text-[14px] font-semibold tracking-tight transition-colors group-hover/datebtn:text-[var(--accent)]"
-                      style={{ color: allInGroupSelected ? 'var(--accent)' : 'var(--text)' }}
-                    >
-                      {label}
-                    </h2>
                   </button>
                 ) : (
-                  <h2 className="text-[14px] font-semibold tracking-tight py-0.5" style={{ color: 'var(--text)' }}>
-                    {label}
-                  </h2>
+                  <div className="flex items-center gap-3 md:gap-4 min-w-0">{heading}</div>
+                )}
+                {pickerOpen && date && (
+                  <DayPicker stops={timelineStops} current={date} containerRef={containerRef} onClose={() => setPickerKey(null)} />
+                )}
+                {canSelect && onToggleSelectGroup && (
+                  <button
+                    type="button"
+                    aria-pressed={all}
+                    title={all ? 'Снять выделение за этот день' : 'Выбрать все фото за этот день'}
+                    onClick={() => onToggleSelectGroup(list)}
+                    className="h-10 px-4 shrink-0 inline-flex items-center gap-2 text-sm font-medium cursor-pointer"
+                    style={{
+                      borderRadius: all ? 12 : 20,
+                      background: all ? 'var(--md-primary)' : 'var(--md-secondary-container)',
+                      color: all ? 'var(--md-on-primary)' : 'var(--md-on-secondary-container)',
+                    }}
+                  >
+                    {all && <Icon name="check" size={18} />}
+                    {all || anySelected ? (
+                      'Весь день'
+                    ) : (
+                      <>
+                        <span className="md:hidden">Выбрать</span>
+                        <span className="hidden md:inline">Выбрать день</span>
+                      </>
+                    )}
+                  </button>
                 )}
               </div>
             );
@@ -949,9 +1039,10 @@ export function PhotoGrid({
                 transform: `translate3d(0, ${item.top}px, 0)`,
               }}
             >
-              {item.items.map(({ photo, width, height }) => (
+              {item.items.map(({ photo, width, height }, order) => (
                 <PhotoTile
                   key={photo.id}
+                  order={order}
                   photo={photo}
                   width={width}
                   height={height}
@@ -971,14 +1062,16 @@ export function PhotoGrid({
           );
         })}
 
-        <TimelineScrubber
+        {scrubber && <TimelineScrubber
           stops={timelineStops}
           totalGridHeight={totalGridHeight}
           containerRef={containerRef}
           isDateGrouped={groupMode !== 'flat'}
           totalPhotos={photos.length}
-        />
+          mobileOnly={monthPanel}
+        />}
       </div>
+      {monthPanel && <MonthPanel stops={timelineStops} containerRef={containerRef} />}
     </div>
   );
 }

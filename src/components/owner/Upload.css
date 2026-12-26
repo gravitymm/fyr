@@ -1,0 +1,248 @@
+/* Окна «Загрузка фото» и «Прислать фото»: лист на телефоне, диалог на компьютере */
+.upl-dialog {
+  --upl-bg: var(--surface);
+  --upl-inset: var(--surface-2);
+  background: var(--upl-bg);
+  color: var(--text);
+}
+@media (min-width: 768px) {
+  .upl-dialog {
+    --upl-bg: var(--surface-2);
+    --upl-inset: var(--surface);
+  }
+}
+.upl-scrim {
+  animation: fxFade 240ms ease-out;
+}
+
+/* Кнопки: форма поджимается при нажатии */
+.upl-btn {
+  border-radius: 28px;
+  transition: border-radius 420ms var(--ease-emphasized), background-color 200ms, color 200ms, opacity 200ms,
+    scale 420ms var(--spring);
+}
+.upl-btn:active:not(:disabled) {
+  border-radius: 12px;
+}
+@media (hover: hover) {
+  .upl-btn:hover:not(:disabled) .m3-icon {
+    animation: uplNudge 520ms var(--spring);
+  }
+}
+@keyframes uplNudge {
+  from {
+    transform: translateY(5px) scale(0.8);
+  }
+}
+/* Небольшой кнопке зона нажатия не меньше 44px */
+.upl-hit::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, 44px);
+  height: max(100%, 44px);
+  transform: translate(-50%, -50%);
+}
+
+/* Пунктирная рамка: бежит, когда над ней держат файлы */
+.upl-drop {
+  position: relative;
+  border-radius: 28px;
+  background: var(--upl-inset);
+  transition: background-color 300ms, scale 480ms var(--spring), opacity 200ms;
+}
+.upl-drop:active:not(:disabled) {
+  scale: 0.98;
+}
+.upl-drop > svg.upl-dash {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.upl-dash rect {
+  x: 1px;
+  y: 1px;
+  width: calc(100% - 2px);
+  height: calc(100% - 2px);
+  rx: 27px;
+  fill: none;
+  stroke: var(--md-primary);
+  stroke-width: 2;
+  stroke-dasharray: 10 8;
+}
+@keyframes uplDash {
+  to {
+    stroke-dashoffset: -36;
+  }
+}
+.upl-drop[data-over='true'] {
+  background: var(--accent-soft);
+  scale: 1.015;
+}
+.upl-drop[data-over='true'] rect {
+  animation: uplDash 900ms linear infinite;
+}
+.upl-drop[data-over='true'] .fx-shape {
+  clip-path: var(--fx-hover);
+  scale: 1.15;
+}
+@media (hover: hover) {
+  .upl-drop:hover:not(:disabled) rect {
+    animation: uplDash 1600ms linear infinite;
+  }
+}
+
+/* Снимки */
+@keyframes uplThumb {
+  from {
+    opacity: 0;
+    transform: translateY(20px) scale(0.7);
+  }
+}
+.upl-thumb {
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--surface-hover);
+  animation: uplThumb 560ms var(--spring-soft) calc(var(--i, 0) * 45ms) backwards;
+  transition: border-radius 420ms var(--ease-emphasized);
+}
+.upl-thumb > img {
+  animation: fxFade 260ms ease-out;
+  transition: opacity 400ms, scale 700ms var(--ease-emphasized);
+}
+.upl-thumb[data-status='queued'] > :is(img, .upl-file) {
+  opacity: 0.35;
+}
+.upl-thumb[data-status='skipped'] > :is(img, .upl-file) {
+  opacity: 0.5;
+}
+.upl-badge {
+  animation: fxPop 520ms var(--spring);
+}
+.upl-remove {
+  transition: opacity 200ms, scale 420ms var(--spring);
+}
+@media (hover: hover) {
+  .upl-thumb:hover {
+    border-radius: 28px;
+  }
+  .upl-thumb:hover > img {
+    scale: 1.06;
+  }
+  .upl-remove:not(:focus-visible) {
+    opacity: 0;
+    scale: 0.5;
+  }
+  .upl-thumb:hover .upl-remove {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+/* Поле с подписью внутри рамки */
+.upl-field {
+  position: relative;
+  display: block;
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 1px var(--md-outline-variant);
+  transition: box-shadow 200ms;
+}
+.upl-field:focus-within {
+  box-shadow: inset 0 0 0 2px var(--md-primary);
+}
+.upl-field:focus-within > .upl-label {
+  color: var(--md-primary);
+}
+.upl-label {
+  position: absolute;
+  top: 9px;
+  left: 16px;
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  color: var(--text-2);
+  pointer-events: none;
+  transition: color 200ms;
+}
+.upl-field[data-icon] > .upl-label {
+  left: 56px;
+}
+.upl-input {
+  display: block;
+  width: 100%;
+  min-height: 56px;
+  padding: 24px 16px 8px;
+  background: transparent;
+  border-radius: inherit;
+  font-size: 16px;
+  line-height: 24px;
+  color: var(--text);
+  outline: none;
+  resize: none;
+  field-sizing: content;
+  max-height: 128px;
+}
+.upl-field[data-icon] > .upl-input {
+  padding-left: 56px;
+}
+.upl-input::placeholder {
+  color: var(--text-2);
+  opacity: 0.85;
+}
+
+/* Альбомы */
+.upl-album {
+  position: relative;
+  overflow: hidden;
+  border-radius: 20px;
+  background: var(--upl-inset);
+  animation: uplThumb 560ms var(--spring-soft) calc(var(--i, 0) * 45ms) backwards;
+  transition: border-radius 420ms var(--ease-emphasized), scale 420ms var(--spring);
+}
+.upl-album::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 0 var(--md-primary);
+  transition: box-shadow 320ms var(--ease-emphasized);
+  pointer-events: none;
+}
+.upl-album[aria-pressed='true'] {
+  border-radius: 28px;
+}
+.upl-album[aria-pressed='true']::after {
+  box-shadow: inset 0 0 0 3px var(--md-primary);
+}
+
+/* Блок, который раскрывается по высоте */
+@keyframes uplOpen {
+  from {
+    opacity: 0;
+    transform: translateY(-12px) scale(0.97);
+  }
+}
+.upl-open {
+  animation: uplOpen 420ms var(--spring-soft);
+}
+
+/* Плавающая карточка */
+.upl-widget {
+  animation: fxSheet 560ms var(--spring-soft);
+}
+.upl-row {
+  animation: uplThumb 480ms var(--spring-soft) calc(var(--i, 0) * 35ms) backwards;
+}
+@keyframes uplShapeSpin {
+  to {
+    rotate: 360deg;
+  }
+}
+.upl-spin {
+  animation: uplShapeSpin 5s linear infinite;
+}

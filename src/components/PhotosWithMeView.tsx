@@ -1,23 +1,27 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import {
-  ArrowUpRight,
-  Calendar,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  ImageOff,
-  Link2,
-  Loader2,
-  Pencil,
-  Search,
-  Trash2,
-  Upload,
-  X,
-} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useConfirm } from './ConfirmDialog';
 import { CustomSelect } from './CustomSelect';
-import { isEditableTarget } from '../utils/keyboard';
+import { Icon } from './m3/Icon';
+import { aspectOf, buildJustifiedRows, GAP } from './events/justified';
+import { authorUrl, eventDays, plural, shownName, useEscape } from './events/lib';
+import {
+  btn,
+  btnLarge,
+  CountUp,
+  danger,
+  EventIcon,
+  filled,
+  PageTitle,
+  PhotoLabel,
+  SectionTitle,
+  Segmented,
+  Shape,
+  tonal,
+  variantText,
+} from './events/ui';
+import { useReveal } from './events/useReveal';
+import { useWidth } from './events/useWidth';
+import { photoDate, WithMeViewer, type WithMePatch } from './events/WithMeViewer';
 import type { EventItem, PhotoWithMe } from '../../shared/types';
 
 interface PhotosWithMeViewProps {
@@ -34,153 +38,92 @@ interface PhotosWithMeViewProps {
   onApproveOne: (id: string) => Promise<void>;
   onApproveBatch: (batchId: string) => Promise<void>;
   onRejectBatch: (batchId: string) => Promise<void>;
-  onUpdateOne: (
-    id: string,
-    patch: Partial<{
-      photographer: string;
-      photographerLink: string;
-      eventId: string | null;
-      caption: string;
-      takenAt: string | null;
-    }>
-  ) => Promise<PhotoWithMe>;
+  onUpdateOne: (id: string, patch: WithMePatch) => Promise<PhotoWithMe>;
   onDeleteOne: (id: string) => Promise<void>;
 }
 
-const DATE_FMT_LONG = new Intl.DateTimeFormat('ru-RU', {
-  day: 'numeric',
-  month: 'long',
-  year: 'numeric',
-});
+const NO_EVENT = '__none__';
+const cardStyle = { background: 'var(--surface-2)' };
 
-function normalizeUrl(raw: string): string | null {
-  const s = raw.trim();
-  if (!s) return null;
-  if (/^https?:\/\//i.test(s)) return s;
-  if (s.startsWith('@')) return `https://t.me/${s.slice(1)}`;
-  if (/^t\.me\//i.test(s)) return `https://${s}`;
-  if (/^[a-z0-9.-]+\.[a-z]{2,}/i.test(s)) return `https://${s}`;
-  return null;
-}
-
-function formatDate(iso: string | null): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return DATE_FMT_LONG.format(d);
-}
-
-function toInputYmd(iso: string | null): string {
-  if (!iso) return '';
-  const m = iso.match(/^(\d{4}-\d{2}-\d{2})/);
-  return m ? m[1] : '';
-}
-
-interface LayoutRow {
-  height: number;
-  items: Array<{ photo: PhotoWithMe; index: number; width: number; height: number }>;
-}
-
-const GAP = 6;
-
-function getPhotoAspect(photo: PhotoWithMe): number {
-  if (photo.width > 0 && photo.height > 0) {
-    return Math.min(2.6, Math.max(0.48, photo.width / photo.height));
-  }
-  return 4 / 3;
-}
-
-function buildJustifiedRows(list: PhotoWithMe[], containerWidth: number): LayoutRow[] {
-  if (list.length === 0) return [];
-  const safeWidth = Math.max(240, Math.floor(containerWidth));
-  const isMobile = safeWidth < 520;
-  const targetHeight = isMobile ? 168 : safeWidth < 960 ? 220 : 260;
-  const minComfortHeight = isMobile ? 112 : 150;
-  const maxItemsPerRow = isMobile ? 3 : safeWidth < 960 ? 4 : 6;
-
-  const rows: LayoutRow[] = [];
-  let current: Array<{ photo: PhotoWithMe; index: number; aspect: number }> = [];
-  let aspectSum = 0;
-
-  function flushRow(
-    entries: Array<{ photo: PhotoWithMe; index: number; aspect: number }>,
-    sumAspect: number,
-    justify: boolean
-  ) {
-    const totalGap = GAP * (entries.length - 1);
-    const available = Math.max(1, safeWidth - totalGap);
-    const exactHeight = available / sumAspect;
-
-    if (justify) {
-      const height = Math.round(Math.min(targetHeight * 1.4, exactHeight));
-      const rawWidths = entries.map((e) => e.aspect * (available / sumAspect));
-      const floored = rawWidths.map((w) => Math.max(1, Math.floor(w)));
-      let rem = available - floored.reduce((acc, w) => acc + w, 0);
-      for (let i = 0; i < floored.length && rem > 0; i += 1) {
-        floored[i] += 1;
-        rem -= 1;
-      }
-      rows.push({
-        height,
-        items: entries.map((entry, idx) => ({
-          photo: entry.photo,
-          index: entry.index,
-          width: floored[idx],
-          height,
-        })),
-      });
-    } else {
-      const height = Math.round(Math.min(targetHeight, exactHeight));
-      const widths = entries.map((e) => Math.max(1, Math.floor(e.aspect * height)));
-      const used = widths.reduce((acc, w) => acc + w, 0);
-      if (used > available && widths.length > 0) {
-        widths[widths.length - 1] = Math.max(1, widths[widths.length - 1] - (used - available));
-      }
-      rows.push({
-        height,
-        items: entries.map((entry, idx) => ({
-          photo: entry.photo,
-          index: entry.index,
-          width: widths[idx],
-          height,
-        })),
-      });
+/** Split button: прислать просто так или сразу к конкретному ивенту. */
+function SubmitButton({
+  events,
+  isOwner,
+  onSubmit,
+}: {
+  events: EventItem[];
+  isOwner: boolean;
+  onSubmit: (eventId?: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEscape(open, () => setOpen(false));
+  useEffect(() => {
+    if (!open) return;
+    function outside(e: PointerEvent) {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
     }
-  }
+    document.addEventListener('pointerdown', outside);
+    return () => document.removeEventListener('pointerdown', outside);
+  }, [open]);
 
-  list.forEach((photo, index) => {
-    const aspect = getPhotoAspect(photo);
-
-    if (current.length > 0) {
-      const nextCount = current.length + 1;
-      const nextGap = GAP * (nextCount - 1);
-      const nextHeight = (safeWidth - nextGap) / (aspectSum + aspect);
-      const curFill = (aspectSum * targetHeight + GAP * (current.length - 1)) / safeWidth;
-
-      if (current.length >= maxItemsPerRow || (nextHeight < minComfortHeight && curFill >= 0.58)) {
-        flushRow(current, aspectSum, true);
-        current = [];
-        aspectSum = 0;
-      }
-    }
-
-    current.push({ photo, index, aspect });
-    aspectSum += aspect;
-
-    const totalGap = GAP * (current.length - 1);
-    if (aspectSum * targetHeight + totalGap >= safeWidth) {
-      flushRow(current, aspectSum, true);
-      current = [];
-      aspectSum = 0;
-    }
-  });
-
-  if (current.length > 0) {
-    const fill = (aspectSum * targetHeight + GAP * (current.length - 1)) / safeWidth;
-    flushRow(current, aspectSum, fill >= 0.72);
-  }
-
-  return rows;
+  const segment = 'h-12 flex items-center justify-center gap-2 text-sm font-medium cursor-pointer';
+  return (
+    <div ref={ref} className="relative flex gap-0.5">
+      <button
+        type="button"
+        onClick={() => onSubmit()}
+        className={`${segment} pl-5 pr-4`}
+        style={{ ...filled, borderRadius: events.length ? '24px 4px 4px 24px' : 24 }}
+      >
+        <Icon name="upload" size={20} />
+        {isOwner ? 'Добавить фото' : 'Прислать фото'}
+      </button>
+      {events.length > 0 && (
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-label="Выбрать ивент"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          className={`${segment} w-12`}
+          style={{ ...filled, borderRadius: open ? 24 : '4px 24px 24px 4px' }}
+        >
+          <span className="inline-flex" style={{ rotate: open ? '180deg' : '0deg', transition: 'rotate 420ms var(--ease-spring)' }}>
+            <Icon name="down" size={22} />
+          </span>
+        </button>
+      )}
+      {open && (
+        <div
+          role="menu"
+          className="fyrev-menu absolute left-0 bottom-[calc(100%+8px)] z-20 w-[280px] max-h-60 overflow-y-auto rounded-2xl p-2 shadow-2xl"
+          style={{ background: 'var(--surface-2)', color: 'var(--text)', transformOrigin: 'bottom right' }}
+        >
+          <div className="px-3 py-2 text-xs font-medium" style={variantText}>
+            С какого ивента фото
+          </div>
+          {events.map((ev) => (
+            <button
+              key={ev.id}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onSubmit(ev.id);
+              }}
+              className="w-full px-3 py-2 rounded-xl text-left cursor-pointer hover:bg-[var(--surface-hover)]"
+            >
+              <span className="block text-sm font-medium truncate">{ev.title}</span>
+              <span className="block text-xs" style={variantText}>
+                {eventDays(ev)}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function PhotosWithMeView({
@@ -191,6 +134,7 @@ export function PhotosWithMeView({
   onSelectEventId,
   loading,
   isOwner,
+  onBack,
   onOpenSubmit,
   onCopySuccess,
   onApproveOne,
@@ -200,468 +144,410 @@ export function PhotosWithMeView({
   onDeleteOne,
 }: PhotosWithMeViewProps) {
   const confirm = useConfirm();
-  const gridWrapRef = useRef<HTMLDivElement>(null);
-  const activeThumbRef = useRef<HTMLButtonElement>(null);
-  const touchStartXRef = useRef<number | null>(null);
+  const revealRef = useReveal<HTMLDivElement>();
+  const framesRef = useRef<HTMLElement>(null);
+  const [gridRef, width] = useWidth<HTMLDivElement>();
 
-  const [containerWidth, setContainerWidth] = useState<number>(() =>
-    typeof window !== 'undefined' ? Math.max(320, window.innerWidth - 32) : 1200
-  );
-  const [searchQuery, setSearchQuery] = useState('');
-  const [draggingFiles, setDraggingFiles] = useState(false);
+  const [query, setQuery] = useState('');
+  const [withoutEvent, setWithoutEvent] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [viewer, setViewer] = useState<{ list: PhotoWithMe[]; index: number; edit: boolean } | null>(null);
 
-  // Lightbox viewer
-  const [viewerList, setViewerList] = useState<PhotoWithMe[]>([]);
-  const [viewerIdx, setViewerIdx] = useState<number>(-1);
-  const [loadedViewerUrl, setLoadedViewerUrl] = useState<string | null>(null);
-  const [copiedLink, setCopiedLink] = useState(false);
-
-  // Inline editor inside lightbox floating card
-  const [editingInViewer, setEditingInViewer] = useState(false);
-  const [editPhotographer, setEditPhotographer] = useState('');
-  const [editLink, setEditLink] = useState('');
-  const [editEventId, setEditEventId] = useState('');
-  const [editCaption, setEditCaption] = useState('');
-  const [editDate, setEditDate] = useState('');
-  const [savingEdit, setSavingEdit] = useState(false);
-
-  useLayoutEffect(() => {
-    const el = gridWrapRef.current;
-    if (!el) return;
-
-    let lastW = 0;
-    let prevW = 0;
-    let lastWinW = typeof window !== 'undefined' ? window.innerWidth : 0;
-    let lastChangeAt = 0;
-    let lockedAtMinW = false;
-
-    const measure = () => {
-      const w = Math.floor(el.getBoundingClientRect().width);
-      if (w <= 0) return;
-
-      const winW = window.innerWidth;
-      const now = performance.now();
-
-      if (winW !== lastWinW) {
-        lastWinW = winW;
-        lockedAtMinW = false;
-        prevW = 0;
-      }
-
-      if (w === lastW) return;
-
-      if (prevW > 0 && w === prevW && Math.abs(w - lastW) <= 24 && now - lastChangeAt < 400) {
-        const stableW = Math.min(w, lastW);
-        lockedAtMinW = true;
-        if (stableW !== lastW) {
-          lastW = stableW;
-          setContainerWidth(stableW);
-        }
-        return;
-      }
-
-      if (lockedAtMinW && Math.abs(w - lastW) <= 24) return;
-
-      prevW = lastW;
-      lastW = w;
-      lastChangeAt = now;
-      setContainerWidth(w);
-    };
-
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    window.addEventListener('resize', measure, { passive: true });
-    return () => {
-      ro.disconnect();
-      window.removeEventListener('resize', measure);
-    };
-  }, [loading, photos.length]);
-
-  const currentViewerPhoto = viewerIdx >= 0 ? viewerList[viewerIdx] || null : null;
-
-  // Auto-open shared ?photo=<id> query parameter if present
-  const deepLinkHandledRef = useRef(false);
+  // Ссылка вида ?photo=<id> сразу открывает снимок
+  const deepLinkDone = useRef(false);
   useEffect(() => {
-    if (deepLinkHandledRef.current || photos.length === 0) return;
-    const params = new URLSearchParams(window.location.search);
-    const targetId = params.get('photo');
-    if (targetId) {
-      const idx = photos.findIndex((p) => p.id === targetId);
-      if (idx >= 0) {
-        deepLinkHandledRef.current = true;
-        setViewerList(photos);
-        setViewerIdx(idx);
-      }
-    }
+    if (deepLinkDone.current || photos.length === 0) return;
+    deepLinkDone.current = true;
+    const id = new URLSearchParams(window.location.search).get('photo');
+    const index = id ? photos.findIndex((p) => p.id === id) : -1;
+    if (index >= 0) setViewer({ list: photos, index, edit: false });
   }, [photos]);
 
-  // Keep viewer list synced when parent state updates
-  useEffect(() => {
-    if (viewerIdx < 0 || viewerList.length === 0) return;
-    const byId = new Map<string, PhotoWithMe>();
-    for (const p of photos) byId.set(p.id, p);
-    for (const p of pendingPhotos) byId.set(p.id, p);
-    setViewerList((prev) => prev.map((item) => byId.get(item.id) || item));
-  }, [photos, pendingPhotos]);
+  const viewerList = useMemo(() => {
+    if (!viewer) return [];
+    const fresh = new Map([...photos, ...pendingPhotos].map((p) => [p.id, p]));
+    return viewer.list.map((p) => fresh.get(p.id) || p);
+  }, [viewer, photos, pendingPhotos]);
 
-  useEffect(() => {
-    if (viewerIdx >= 0 && activeThumbRef.current) {
-      activeThumbRef.current.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-    }
-  }, [viewerIdx]);
-
-  useEffect(() => {
-    if (!currentViewerPhoto) return;
-    function onKey(e: KeyboardEvent) {
-      if (editingInViewer) {
-        if (e.key === 'Escape' && !savingEdit) {
-          e.preventDefault();
-          setEditingInViewer(false);
-        }
-        return;
-      }
-      if (isEditableTarget(e.target)) return;
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setViewerIdx(-1);
-      } else if ((e.key === 'ArrowLeft' || e.code === 'KeyA') && viewerIdx > 0) {
-        e.preventDefault();
-        setViewerIdx((i) => i - 1);
-      } else if ((e.key === 'ArrowRight' || e.code === 'KeyD') && viewerIdx < viewerList.length - 1) {
-        e.preventDefault();
-        setViewerIdx((i) => i + 1);
-      } else if (e.key === 'Home' && viewerIdx > 0) {
-        e.preventDefault();
-        setViewerIdx(0);
-      } else if (e.key === 'End' && viewerIdx < viewerList.length - 1) {
-        e.preventDefault();
-        setViewerIdx(viewerList.length - 1);
-      }
-    }
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [currentViewerPhoto, viewerIdx, viewerList.length, editingInViewer, savingEdit]);
-
-  const eventsWithCounts = useMemo(() => {
+  const eventCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const p of photos) {
-      if (p.eventId) counts.set(p.eventId, (counts.get(p.eventId) || 0) + 1);
-    }
+    for (const p of photos) if (p.eventId) counts.set(p.eventId, (counts.get(p.eventId) || 0) + 1);
     return events
-      .filter((e) => (counts.get(e.id) || 0) > 0 || e.id === selectedEventId)
-      .map((e) => ({ event: e, count: counts.get(e.id) || 0 }));
+      .filter((e) => counts.has(e.id) || e.id === selectedEventId)
+      .map((event) => ({ event, count: counts.get(event.id) || 0 }));
   }, [events, photos, selectedEventId]);
+  const noEventCount = photos.filter((p) => !p.eventId).length;
 
-  const filteredPhotos = useMemo(() => {
-    let list = [...photos];
-    if (selectedEventId) {
-      list = list.filter((p) => p.eventId === selectedEventId);
-    }
+  const scope = selectedEventId || (withoutEvent ? NO_EVENT : '');
+  function setScope(next: string) {
+    setWithoutEvent(next === NO_EVENT);
+    onSelectEventId(next === NO_EVENT ? '' : next);
+    setExpanded(false);
+  }
+
+  const filtered = useMemo(() => {
     const norm = (s: string) => s.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');
-    const tokens = norm(searchQuery.trim()).split(/\s+/).filter(Boolean);
-    if (tokens.length > 0) {
-      list = list.filter((p) => {
-        const hay = norm(
-          [
-            p.photographer,
-            p.photographerLink,
-            p.eventTitle || '',
-            p.caption,
-            formatDate(p.takenAt || p.createdAt),
-          ].join(' ')
-        );
+    const tokens = norm(query.trim()).split(/\s+/).filter(Boolean);
+    return photos
+      .filter((p) => (scope === NO_EVENT ? !p.eventId : !scope || p.eventId === scope))
+      .filter((p) => {
+        if (tokens.length === 0) return true;
+        const hay = norm([p.photographer, shownName(p.photographer), p.photographerLink, p.eventTitle || '', p.caption, photoDate(p)].join(' '));
         return tokens.every((t) => hay.includes(t));
-      });
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [photos, scope, query]);
+
+  const authors = useMemo(() => {
+    const map = new Map<string, PhotoWithMe[]>();
+    for (const p of photos) {
+      const name = shownName(p.photographer);
+      if (name) map.set(name, [...(map.get(name) || []), p]);
     }
-    list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    return list;
-  }, [photos, selectedEventId, searchQuery]);
+    return Array.from(map, ([name, list]) => ({ name, list })).sort((a, b) => b.list.length - a.list.length);
+  }, [photos]);
 
-  const justifiedRows = useMemo(
-    () => buildJustifiedRows(filteredPhotos, containerWidth),
-    [filteredPhotos, containerWidth]
-  );
-
-  const pendingBatches = useMemo(() => {
+  const batches = useMemo(() => {
     const map = new Map<string, PhotoWithMe[]>();
     for (const p of pendingPhotos) {
       const key = p.batchId || p.id;
-      const arr = map.get(key) || [];
-      arr.push(p);
-      map.set(key, arr);
+      map.set(key, [...(map.get(key) || []), p]);
     }
-    return Array.from(map.entries());
+    return Array.from(map);
   }, [pendingPhotos]);
 
-  function startEditInViewer(photo: PhotoWithMe) {
-    setEditPhotographer(photo.photographer || '');
-    setEditLink(photo.photographerLink || '');
-    setEditEventId(photo.eventId || '');
-    setEditCaption(photo.caption || '');
-    setEditDate(toInputYmd(photo.takenAt));
-    setEditingInViewer(true);
+  const landscape = photos.filter((p) => p.width > p.height);
+  const hero = landscape.find((p) => p.caption) || landscape[0] || photos[0];
+  const badge = photos.find((p) => p !== hero && p.height >= p.width) || photos.find((p) => p !== hero) || hero;
+
+  const open = (list: PhotoWithMe[], photo: PhotoWithMe, edit = false) =>
+    setViewer({ list, index: Math.max(0, list.indexOf(photo)), edit });
+
+  function submitTo(eventId?: string) {
+    if (eventId !== undefined) setScope(eventId);
+    onOpenSubmit();
   }
 
-  function openViewer(list: PhotoWithMe[], idx: number, openEdit = false) {
-    setViewerList(list);
-    setViewerIdx(idx);
-    setCopiedLink(false);
-    if (openEdit && list[idx]) {
-      startEditInViewer(list[idx]);
-    } else {
-      setEditingInViewer(false);
+  async function removeOne(photo: PhotoWithMe) {
+    if (await confirm({ title: 'Удалить это фото?', confirmLabel: 'Удалить', danger: true })) await onDeleteOne(photo.id);
+  }
+
+  /** «5 фото, Прогулка 5 декабря», если все кадры автора с одного ивента. */
+  function authorCaption(list: PhotoWithMe[]): string {
+    const ids = new Set(list.map((p) => p.eventId));
+    const event = ids.size === 1 ? events.find((e) => e.id === list[0].eventId) : undefined;
+    return event ? `${list.length} фото, ${event.title} ${eventDays(event)}` : `${list.length} фото`;
+  }
+
+  const tile = (photo: PhotoWithMe, order: number, style: React.CSSProperties, className = '') => {
+    const meta = [shownName(photo.photographer), photo.eventTitle].filter(Boolean).join(', ');
+    return (
+      <div
+        key={photo.id}
+        className={`group fyrev-tile fyrev-in relative min-w-0 ${className}`}
+        style={{ ...style, animationDelay: `${(order % 6) * 60}ms` }}
+      >
+        <button
+          type="button"
+          onClick={() => open(filtered, photo)}
+          aria-label={photo.caption || meta || 'Открыть фото'}
+          className="block w-full h-full cursor-pointer"
+        >
+          <img src={photo.mediumUrl} alt="" loading="lazy" decoding="async" className="fyrev-zoom w-full h-full object-cover" />
+        </button>
+        {meta && (
+          <span
+            className="fyrev-tile-meta pointer-events-none absolute left-2 bottom-2 max-w-[calc(100%-16px)] rounded-xl px-3 py-1.5 text-xs font-medium truncate"
+            style={{ background: 'var(--md-surface)' }}
+          >
+            {meta}
+          </span>
+        )}
+        {isOwner && (
+          <div className="fyrev-tile-tools absolute top-2 right-2 flex gap-1">
+            <button
+              type="button"
+              onClick={() => open(filtered, photo, true)}
+              title="Изменить"
+              aria-label="Изменить"
+              className="fyrev-btn w-9 h-9 flex items-center justify-center cursor-pointer"
+              style={tonal}
+            >
+              <EventIcon name="edit" size={18} />
+            </button>
+            <button
+              type="button"
+              onClick={() => void removeOne(photo)}
+              title="Удалить"
+              aria-label="Удалить"
+              className="fyrev-btn w-9 h-9 flex items-center justify-center cursor-pointer"
+              style={tonal}
+            >
+              <Icon name="trash" size={18} />
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const moreCard = (rest: number, className: string, order: number) => (
+    <div
+      className={`group fyrev-tile fyrev-in flex items-center gap-5 ${className}`}
+      style={{ background: 'var(--md-surface-container-highest)', animationDelay: `${order * 60}ms` }}
+    >
+      <div className="flex flex-col items-start gap-3">
+        <span className="font-brand text-[17px]">
+          Ещё {rest} {plural(rest, 'кадр', 'кадра', 'кадров')}
+        </span>
+        <button type="button" onClick={() => setExpanded(true)} className={btn} style={tonal}>
+          Показать все
+        </button>
+      </div>
+      <Shape
+        name="burst"
+        color="var(--md-secondary-container)"
+        className="w-[104px] h-[104px] xl:w-[130px] xl:h-[130px]"
+        style={{ color: 'var(--md-on-secondary-container)' }}
+      >
+        <span className="font-brand text-[17px] xl:text-[26px]">
+          +<CountUp value={rest} />
+        </span>
+      </Shape>
+    </div>
+  );
+
+  function mosaic() {
+    const collapsed = !expanded && !query.trim();
+    if (collapsed && width >= 860 && filtered.length > 6) {
+      // Слева высокий кадр, справа два ряда, последняя ячейка ведёт ко всем
+      const tall = filtered.find((p) => p.height > p.width) || filtered[0];
+      const rest = filtered.filter((p) => p !== tall);
+      const cell = (p: PhotoWithMe, i: number) => tile(p, i + 1, { flex: `${aspectOf(p)} 1 0`, height: 266 });
+      return (
+        <div className="flex" style={{ gap: GAP }}>
+          {tile(tall, 0, { width: '28.1%', height: 540 }, 'shrink-0')}
+          <div className="flex-1 min-w-0 flex flex-col" style={{ gap: GAP }}>
+            <div className="flex" style={{ gap: GAP }}>
+              {rest.slice(0, 3).map(cell)}
+            </div>
+            <div className="flex" style={{ gap: GAP }}>
+              {rest.slice(3, 5).map((p, i) => cell(p, i + 3))}
+              {moreCard(filtered.length - 6, 'flex-[1.5_1_0] min-w-[300px] h-[266px] justify-center px-4', 5)}
+            </div>
+          </div>
+        </div>
+      );
     }
-  }
-
-  async function handleCopyPhotoLink(photo: PhotoWithMe) {
-    const url = `${window.location.origin}${window.location.pathname}?photo=${encodeURIComponent(photo.id)}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopiedLink(true);
-      onCopySuccess?.('Ссылка на фото скопирована');
-      window.setTimeout(() => setCopiedLink(false), 1800);
-    } catch {
-      onCopySuccess?.(url);
+    if (collapsed && width < 860 && filtered.length > 4) {
+      const four = filtered.slice(0, 4);
+      const col = (a: PhotoWithMe, b: PhotoWithMe, order: number, tallFirst: boolean) => (
+        <div className="flex flex-col gap-2 min-w-0">
+          {tile(a, order, { aspectRatio: tallFirst ? '186 / 279' : '186 / 124' })}
+          {tile(b, order + 2, { aspectRatio: tallFirst ? '186 / 124' : '186 / 279' })}
+        </div>
+      );
+      const byHeight = [...four].sort((a, b) => aspectOf(a) - aspectOf(b));
+      return (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-2">
+            {col(byHeight[0], byHeight[2], 0, true)}
+            {col(byHeight[3], byHeight[1], 1, false)}
+          </div>
+          {moreCard(filtered.length - 4, 'min-h-[136px] justify-between px-5 py-4', 4)}
+        </div>
+      );
     }
+    return (
+      <div className="flex flex-col" style={{ gap: GAP }}>
+        {buildJustifiedRows(filtered, width).map((row) => (
+          <div key={row.items[0].item.id} className="flex" style={{ gap: GAP }}>
+            {row.items.map(({ item, index, width: w }) => tile(item, index, { width: w, height: row.height }, 'shrink-0'))}
+          </div>
+        ))}
+      </div>
+    );
   }
 
-  async function handleSaveEdit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!currentViewerPhoto || savingEdit) return;
-    setSavingEdit(true);
-    try {
-      const updated = await onUpdateOne(currentViewerPhoto.id, {
-        photographer: editPhotographer.trim(),
-        photographerLink: editLink.trim(),
-        eventId: editEventId || null,
-        caption: editCaption.trim(),
-        takenAt: editDate ? `${editDate}T12:00:00.000Z` : null,
-      });
-      setViewerList((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-      setEditingInViewer(false);
-    } finally {
-      setSavingEdit(false);
-    }
-  }
+  const [first, second, ...others] = authors;
+  const authorRow = ({ name, list }: { name: string; list: PhotoWithMe[] }, i: number) => (
+    <button
+      key={name}
+      type="button"
+      onClick={() => open(list, list[0])}
+      className="group fyrev-tile fyrev-in w-full h-20 flex items-center text-left cursor-pointer"
+      style={{ background: 'var(--md-surface-container-highest)', animationDelay: `${(i + 2) * 70}ms` }}
+    >
+      <span className="flex-1 min-w-0 px-4">
+        <span className="block text-base font-medium truncate">{name}</span>
+        <span className="block text-sm mt-0.5 truncate" style={variantText}>
+          {authorCaption(list)}
+        </span>
+      </span>
+      <span className="w-20 h-20 overflow-hidden shrink-0">
+        <img src={list[0].thumbUrl} alt="" loading="lazy" className="fyrev-zoom w-full h-full object-cover" />
+      </span>
+    </button>
+  );
 
-  function handleDropzoneDrop(e: React.DragEvent) {
-    e.preventDefault();
-    e.stopPropagation();
-    setDraggingFiles(false);
-    const types = Array.from(e.dataTransfer.types || []);
-    if (types.includes('text/uri-list') || types.includes('text/html')) return;
-    const files = Array.from(e.dataTransfer.files || []).filter((f) => f.type.startsWith('image/'));
-    if (files.length > 0) onOpenSubmit(files);
-  }
+  const scopes = [
+    { id: '', label: `Все ${photos.length}` },
+    ...eventCounts.map(({ event, count }) => ({ id: event.id, label: `${event.title} ${count}` })),
+    ...(noEventCount > 0 && eventCounts.length > 0 ? [{ id: NO_EVENT, label: `Без ивента ${noEventCount}` }] : []),
+  ];
 
   return (
     <div
-      className="relative w-full px-3 sm:px-5 md:px-6 py-4 pb-20 md:pb-12 space-y-4 animate-fade-in"
+      ref={revealRef}
+      className="relative px-3 md:px-6 py-2 md:py-3 space-y-8 md:space-y-10"
       onDragOver={(e) => {
         if (Array.from(e.dataTransfer.types || []).includes('Files')) {
           e.preventDefault();
-          setDraggingFiles(true);
+          setDragging(true);
         }
       }}
       onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setDraggingFiles(false);
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
       }}
-      onDrop={handleDropzoneDrop}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setDragging(false);
+        const types = Array.from(e.dataTransfer.types || []);
+        if (types.includes('text/uri-list') || types.includes('text/html')) return;
+        const files = Array.from(e.dataTransfer.files || []).filter((f) => f.type.startsWith('image/'));
+        if (files.length > 0) onOpenSubmit(files);
+      }}
     >
-      {/* Subtle full-page drop hint when dragging OS files */}
-      {draggingFiles && (
+      {dragging && (
         <div
-          className="pointer-events-none fixed inset-4 z-40 rounded-3xl border-2 border-dashed flex items-center justify-center backdrop-blur-sm"
-          style={{ backgroundColor: 'rgba(15, 17, 22, 0.72)', borderColor: 'var(--accent)' }}
+          className="fyrev-scrim pointer-events-none fixed inset-4 z-50 rounded-[28px] flex flex-col items-center justify-center gap-4"
+          style={{ background: 'var(--md-primary-container)', color: 'var(--md-on-primary-container)' }}
         >
-          <div className="flex items-center gap-2.5 px-5 py-3 rounded-full text-sm font-semibold" style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}>
-            <Upload className="w-4 h-4" />
-            <span>Отпусти фото, чтобы загрузить</span>
-          </div>
+          <Shape name="cookie12" color="var(--md-primary)" className="w-36 h-36" style={{ color: 'var(--md-on-primary)' }}>
+            <Icon name="upload" size={56} />
+          </Shape>
+          <span className="font-brand text-[23px] text-center px-6">Отпусти фото, чтобы загрузить</span>
         </div>
       )}
 
-      {/* 1. Single Slim Top Strip (Search + Optional Event Select + Submit Button) */}
-      <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-        <div
-          className="flex-1 min-w-[180px] flex items-center gap-2 h-9 px-3.5 rounded-full border transition-colors"
-          style={{
-            backgroundColor: 'var(--surface)',
-            borderColor: searchQuery ? 'var(--accent-border)' : 'var(--border)',
-          }}
-        >
-          <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--muted)' }} />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="поиск по автору, ивенту или подписи..."
-            className="w-full bg-transparent text-xs focus:outline-none"
-            style={{ color: 'var(--text)' }}
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label="Очистить поиск"
-              className="cursor-pointer"
-              style={{ color: 'var(--muted)' }}
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
+      <PageTitle title="Фото со мной" onBack={onBack} />
 
-        {eventsWithCounts.length > 0 && (
-          <CustomSelect
-            value={selectedEventId}
-            onChange={(v) => onSelectEventId(v)}
-            ariaLabel="Фильтр по ивенту"
-            active={Boolean(selectedEventId)}
-            className="h-9"
-            maxWidthClass="max-w-[200px]"
-            options={[
-              { value: '', label: `Все ивенты (${photos.length})` },
-              ...eventsWithCounts.map(({ event, count }) => ({
-                value: event.id,
-                label: `${event.title} (${count})`,
-              })),
-            ]}
-          />
+      <section className={`!mt-2 grid gap-8 lg:gap-4 ${hero ? 'lg:grid-cols-[1.77fr_1fr]' : ''}`}>
+        {hero && (
+          <button
+            type="button"
+            onClick={() => open(photos, hero)}
+            aria-label={hero.caption || 'Открыть фото'}
+            className="group fyrev-card fyrev-in relative h-[300px] lg:h-[460px] cursor-pointer"
+            style={cardStyle}
+          >
+            <img src={hero.mediumUrl} alt="" className="fyrev-zoom fyrev-drift absolute inset-0 w-full h-full object-cover" />
+            <PhotoLabel
+              title={hero.caption || hero.eventTitle || 'Фыр в кадре'}
+              sub={hero.photographer ? `Фото: ${shownName(hero.photographer)}` : undefined}
+            />
+          </button>
         )}
-
-        <button
-          type="button"
-          onClick={() => onOpenSubmit()}
-          className="h-9 px-4 rounded-full inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer transition-opacity hover:opacity-90 shrink-0"
-          style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+        <div
+          className="group fyrev-card fyrev-in relative min-h-[392px] lg:h-[460px] p-6 lg:p-7 flex flex-col items-start justify-end gap-5"
+          style={{ background: 'var(--md-primary-container)', color: 'var(--md-on-primary-container)', animationDelay: '90ms' }}
         >
-          <Upload className="w-3.5 h-3.5" />
-          <span>{isOwner ? 'Добавить' : 'Прислать'}</span>
-        </button>
-      </div>
-
-      {/* 2. Compact Owner Moderation Queue (only when there are pending guest uploads) */}
-      {isOwner && pendingBatches.length > 0 && (
-        <section
-          className="rounded-2xl border p-3.5 space-y-3"
-          style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--accent-border)' }}
-        >
-          <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--text)' }}>
-            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--accent)' }} />
-            <span>На проверке</span>
-            <span
-              className="px-2 py-0.5 rounded-full text-[11px] font-mono"
-              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-            >
-              {pendingPhotos.length}
-            </span>
+          <Shape
+            name="cookie12"
+            src={badge?.mediumUrl}
+            color="var(--md-primary)"
+            className="!absolute right-0 -top-5 lg:-right-4 lg:-top-6 w-[210px] h-[210px] lg:w-[250px] lg:h-[250px]"
+            style={{ color: 'var(--md-on-primary)' }}
+          >
+            {badge ? null : <Icon name="camera" size={72} />}
+          </Shape>
+          <div className="relative">
+            <h2 className="font-brand text-[26px] xl:text-[29px]">Сфоткали Фыра?</h2>
+            <p className="text-base font-medium lg:font-normal xl:text-[22px] xl:leading-7 mt-2">
+              {photos.length > 0
+                ? `Уже ${photos.length} ${plural(photos.length, 'такой кадр', 'таких кадра', 'таких кадров')}. Пришли свой, он появится здесь после проверки`
+                : 'Пришли свой кадр, он появится здесь после проверки'}
+            </p>
           </div>
+          <SubmitButton events={events} isOwner={isOwner} onSubmit={submitTo} />
+        </div>
+      </section>
 
-          <div className="space-y-2.5">
-            {pendingBatches.map(([batchId, batchPhotos]) => {
-              const first = batchPhotos[0];
-              const authorHref = normalizeUrl(first.photographerLink);
+      {isOwner && batches.length > 0 && (
+        <section>
+          <SectionTitle title={`На проверке ${pendingPhotos.length}`} />
+          <div className="space-y-4">
+            {batches.map(([batchId, list]) => {
+              const author = authorUrl(list[0].photographerLink);
               return (
-                <div
-                  key={batchId}
-                  className="rounded-xl border p-3 space-y-2.5"
-                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
-                      <span className="font-semibold" style={{ color: 'var(--text)' }}>
-                        {first.photographer ? first.photographer : 'Автор не указан'}
-                      </span>
-                      {authorHref && (
-                        <a
-                          href={authorHref}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-0.5 hover:underline"
-                          style={{ color: 'var(--accent)' }}
-                        >
-                          <span>профиль</span>
-                          <ArrowUpRight className="w-3 h-3" />
-                        </a>
-                      )}
-                      {first.eventTitle && (
-                        <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                          · {first.eventTitle}
-                        </span>
-                      )}
-                      <span className="font-mono text-[11px]" style={{ color: 'var(--muted)' }}>
-                        · {batchPhotos.length} фото
-                      </span>
+                <div key={batchId} className="fyrev-card fyrev-in p-5 space-y-4" style={cardStyle}>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-base font-medium flex items-center gap-2">
+                        {shownName(list[0].photographer) || 'Автор не указан'}
+                        {author && (
+                          <a href={author} target="_blank" rel="noreferrer" aria-label="Профиль автора" style={{ color: 'var(--md-primary)' }}>
+                            <EventIcon name="external" size={18} />
+                          </a>
+                        )}
+                      </div>
+                      <div className="text-sm" style={variantText}>
+                        {[`${list.length} фото`, list[0].eventTitle].filter(Boolean).join(', ')}
+                      </div>
                     </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => void onApproveBatch(batchId)}
-                        className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold cursor-pointer"
-                        style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Принять все</span>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" onClick={() => void onApproveBatch(batchId)} className={btn} style={filled}>
+                        <EventIcon name="check" />
+                        Принять все
                       </button>
                       <button
                         type="button"
                         onClick={() => {
                           void (async () => {
                             const ok = await confirm({
-                              title: `Отклонить ${batchPhotos.length} фото?`,
+                              title: `Отклонить ${list.length} фото?`,
                               description: 'Файлы этой отправки будут удалены без публикации.',
                               confirmLabel: 'Отклонить',
                             });
                             if (ok) await onRejectBatch(batchId);
                           })();
                         }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs cursor-pointer"
-                        style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
+                        className={btn}
+                        style={danger}
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Отклонить</span>
+                        <Icon name="trash" size={20} />
+                        Отклонить
                       </button>
                     </div>
                   </div>
-
-                  <div className="grid grid-cols-4 sm:grid-cols-8 md:grid-cols-10 gap-1.5">
-                    {batchPhotos.map((p, idx) => (
-                      <div
-                        key={p.id}
-                        className="rounded-lg overflow-hidden border cursor-pointer flex flex-col"
-                        style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-                        onClick={() => openViewer(batchPhotos, idx)}
-                      >
-                        <img src={p.thumbUrl} alt="" className="aspect-square w-full object-cover block" />
-                        <div className="flex items-center gap-0.5 p-0.5 border-t" style={{ borderColor: 'var(--border)' }}>
+                  <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-8 gap-2">
+                    {list.map((p) => (
+                      <div key={p.id} className="space-y-1">
+                        <button type="button" onClick={() => open(list, p)} aria-label="Открыть фото" className="group fyrev-tile block w-full aspect-square cursor-pointer">
+                          <img src={p.thumbUrl} alt="" className="fyrev-zoom w-full h-full object-cover" />
+                        </button>
+                        <div className="grid grid-cols-2 gap-1">
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void onApproveOne(p.id);
-                            }}
+                            onClick={() => void onApproveOne(p.id)}
                             title="Принять"
-                            className="flex-1 py-0.5 rounded flex items-center justify-center cursor-pointer"
-                            style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                            aria-label="Принять"
+                            className="fyrev-btn h-10 flex items-center justify-center cursor-pointer"
+                            style={tonal}
                           >
-                            <Check className="w-3 h-3" />
+                            <EventIcon name="check" />
                           </button>
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void onDeleteOne(p.id);
-                            }}
+                            onClick={() => void onDeleteOne(p.id)}
                             title="Удалить"
-                            className="flex-1 py-0.5 rounded flex items-center justify-center cursor-pointer"
-                            style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
+                            aria-label="Удалить"
+                            className="fyrev-btn h-10 flex items-center justify-center cursor-pointer"
+                            style={danger}
                           >
-                            <X className="w-3 h-3" />
+                            <Icon name="close" size={20} />
                           </button>
                         </div>
                       </div>
@@ -674,605 +560,141 @@ export function PhotosWithMeView({
         </section>
       )}
 
-      {/* 3. Pure Photo Masonry Grid (just photos, no permanent overlays or footers) */}
-      <div ref={gridWrapRef} className="w-full">
-        {loading ? (
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
-            {Array.from({ length: 12 }).map((_, i) => (
-              <div
-                key={i}
-                className="rounded-xl animate-pulse"
-                style={{
-                  height: i % 3 === 0 ? '240px' : i % 3 === 1 ? '320px' : '280px',
-                  backgroundColor: 'var(--surface)',
-                }}
-              />
-            ))}
-          </div>
-        ) : filteredPhotos.length === 0 ? (
-          <div
-            className="rounded-2xl border py-16 px-6 flex flex-col items-center text-center gap-2.5"
-            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-          >
-            <ImageOff className="w-5 h-5" style={{ color: 'var(--muted)' }} />
-            <div className="text-xs font-medium" style={{ color: 'var(--text-2)' }}>
-              {searchQuery || selectedEventId ? 'Ничего не найдено' : 'Фотографий пока нет'}
-            </div>
-            {!(searchQuery || selectedEventId) && (
+      {first && (
+        <section>
+          <SectionTitle title="Кто снимал" />
+          <div className="grid grid-cols-[1.36fr_1fr] lg:grid-cols-[1.3fr_0.82fr_1fr] gap-3 lg:gap-4">
+            <button
+              type="button"
+              onClick={() => open(first.list, first.list[0])}
+              className={`group fyrev-card fyrev-in h-[200px] lg:h-[176px] p-5 lg:px-7 flex flex-col lg:flex-row-reverse items-start lg:items-center justify-between gap-3 text-left cursor-pointer min-w-0 ${
+                second ? '' : 'col-span-2 lg:col-span-3'
+              }`}
+              style={cardStyle}
+            >
+              <Shape
+                name="cookie9"
+                color="var(--md-secondary-container)"
+                className="w-[100px] h-[100px] lg:w-[150px] lg:h-[150px]"
+                style={{ color: 'var(--md-on-secondary-container)' }}
+              >
+                <span className="font-brand text-[26px] lg:text-[36px]">
+                  <CountUp value={first.list.length} />
+                </span>
+              </Shape>
+              <span className="block min-w-0 max-w-full">
+                <span className="block font-brand text-[17px] lg:text-[29px] truncate">{first.name}</span>
+                <span className="block text-sm lg:text-base font-medium" style={variantText}>
+                  {first.list.length} фото{second && first.list.length > second.list.length ? ', больше всех' : ''}
+                </span>
+              </span>
+            </button>
+            {second && (
               <button
                 type="button"
-                onClick={() => onOpenSubmit()}
-                className="mt-1 inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-medium cursor-pointer"
-                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                onClick={() => open(second.list, second.list[0])}
+                className={`group fyrev-card fyrev-in h-[200px] lg:h-[176px] p-5 lg:px-6 flex flex-col items-start justify-between text-left cursor-pointer min-w-0 ${
+                  others.length ? '' : 'lg:col-span-2'
+                }`}
+                style={{ background: 'var(--surface)', animationDelay: '70ms' }}
               >
-                <Upload className="w-3.5 h-3.5" />
-                <span>{isOwner ? 'Добавить фото' : 'Прислать фото'}</span>
+                <Shape name="flower" color="var(--md-tertiary)" className="w-[84px] h-[84px] lg:w-20 lg:h-20" style={{ color: 'var(--md-surface)' }}>
+                  <span className="font-brand text-[17px]">{second.list.length}</span>
+                </Shape>
+                <span className="block min-w-0 max-w-full">
+                  <span className="block text-base font-medium lg:font-normal lg:text-[22px] lg:leading-7 truncate">{second.name}</span>
+                  <span className="block text-sm font-medium truncate" style={variantText}>
+                    <span className="lg:hidden">{second.list.length} фото</span>
+                    <span className="hidden lg:inline">{authorCaption(second.list)}</span>
+                  </span>
+                </span>
+              </button>
+            )}
+            {others.length > 0 && (
+              <div className="col-span-2 lg:col-span-1 flex flex-col gap-3 lg:gap-4 min-w-0">{others.slice(0, 2).map(authorRow)}</div>
+            )}
+          </div>
+          {others.length > 2 && (
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 lg:gap-4 mt-3 lg:mt-4">{others.slice(2).map(authorRow)}</div>
+          )}
+        </section>
+      )}
+
+      <section ref={framesRef} className="scroll-mt-24">
+        <SectionTitle title="Все кадры">
+          {eventCounts.length > 0 &&
+            (scopes.length <= 3 ? (
+              <Segmented label="Фильтр по ивенту" value={scope} onChange={setScope} items={scopes} />
+            ) : (
+              <CustomSelect
+                value={scope}
+                onChange={setScope}
+                ariaLabel="Фильтр по ивенту"
+                active={Boolean(scope)}
+                className="!h-10 !px-4 !text-sm"
+                maxWidthClass="max-w-[260px]"
+                options={scopes.map((s) => ({ value: s.id, label: s.label }))}
+              />
+            ))}
+        </SectionTitle>
+        {photos.length > 6 && (
+          <div className="fyrev-field flex items-center gap-2 h-12 px-4 rounded-full mb-4 md:max-w-[480px]" style={{ borderRadius: 24 }}>
+            <Icon name="search" size={20} />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Автор, ивент или подпись"
+              aria-label="Поиск по кадрам"
+              className="flex-1 min-w-0 bg-transparent text-base md:text-sm outline-none"
+            />
+            {query && (
+              <button type="button" onClick={() => setQuery('')} aria-label="Очистить поиск" className="inline-flex cursor-pointer">
+                <Icon name="close" size={20} />
               </button>
             )}
           </div>
-        ) : (
-          <div className="flex flex-col" style={{ gap: `${GAP}px` }}>
-            {justifiedRows.map((row, rowIdx) => (
-              <div
-                key={`row-${rowIdx}-${row.items[0]?.photo.id || rowIdx}`}
-                className="flex items-start"
-                style={{ gap: `${GAP}px` }}
-              >
-                {row.items.map(({ photo, index, width, height }) => {
-                  const metaLine = [photo.photographer, photo.eventTitle].filter(Boolean).join(' · ');
-
-                  return (
-                    <div
-                      key={photo.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => openViewer(filteredPhotos, index)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          openViewer(filteredPhotos, index);
-                        }
-                      }}
-                      className="group relative rounded-xl overflow-hidden cursor-pointer shrink-0"
-                      style={{
-                        width: `${width}px`,
-                        height: `${height}px`,
-                        backgroundColor: 'var(--surface-2)',
-                      }}
-                    >
-                      <img
-                        src={photo.mediumUrl}
-                        alt={photo.caption || photo.photographer || 'Фото со мной'}
-                        loading="lazy"
-                        decoding="async"
-                        className="w-full h-full object-cover block transition-transform duration-300 ease-out group-hover:scale-[1.02]"
-                      />
-
-                      {metaLine && (
-                        <div className="pointer-events-none absolute inset-x-0 bottom-0 pt-10 pb-2 px-2.5 bg-gradient-to-t from-black/75 via-black/30 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-150">
-                          <div className="text-[11px] font-medium text-white/95 truncate drop-shadow">
-                            {metaLine}
-                          </div>
-                        </div>
-                      )}
-
-                      {isOwner && (
-                        <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openViewer(filteredPhotos, index, true);
-                            }}
-                            title="Редактировать"
-                            aria-label="Редактировать"
-                            className="w-7 h-7 rounded-full bg-black/65 text-white hover:bg-black flex items-center justify-center cursor-pointer"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void (async () => {
-                                const ok = await confirm({
-                                  title: 'Удалить это фото?',
-                                  confirmLabel: 'Удалить',
-                                  danger: true,
-                                });
-                                if (ok) await onDeleteOne(photo.id);
-                              })();
-                            }}
-                            title="Удалить"
-                            aria-label="Удалить"
-                            className="w-7 h-7 rounded-full bg-black/65 text-white hover:bg-rose-600 flex items-center justify-center cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
-          </div>
         )}
-      </div>
-
-      {/* 4. Lightbox Viewer */}
-      {currentViewerPhoto && (
-        <div
-          className="fixed inset-0 z-50 bg-[#0c0d10]/98 backdrop-blur-md flex flex-col overflow-hidden"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => {
-            if (!editingInViewer) setViewerIdx(-1);
-          }}
-        >
-          <div className="h-14 px-4 md:px-6 flex items-center justify-between shrink-0" onClick={(e) => e.stopPropagation()}>
-            <div className="px-3 py-1 rounded-full bg-white/10 border border-white/15 text-xs font-mono text-zinc-200">
-              {viewerIdx + 1} / {viewerList.length}
+        <div ref={gridRef}>
+          {loading && photos.length === 0 ? (
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+              {Array.from({ length: 8 }, (_, i) => (
+                <div key={i} className="fyrev-tile h-[180px] lg:h-[266px] animate-pulse" />
+              ))}
             </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void handleCopyPhotoLink(currentViewerPhoto)}
-                title="Скопировать ссылку на фото"
-                aria-label="Скопировать ссылку на фото"
-                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-zinc-100 cursor-pointer transition-colors"
-              >
-                {copiedLink ? <Check className="w-4 h-4" /> : <Link2 className="w-4 h-4" />}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setViewerIdx(-1);
-                  setEditingInViewer(false);
-                }}
-                title="Закрыть (Esc)"
-                aria-label="Закрыть"
-                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-zinc-100 cursor-pointer transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          <div className="flex-1 min-h-0 flex flex-col md:flex-row items-center justify-center gap-5 md:gap-7 px-4 md:px-8 py-1 overflow-y-auto md:overflow-hidden">
-            <div
-              className="relative flex-1 min-w-0 w-full h-full max-h-[54vh] md:max-h-full flex items-center justify-center"
-              onClick={(e) => e.stopPropagation()}
-              onTouchStart={(e) => {
-                touchStartXRef.current = e.touches[0]?.clientX ?? null;
-              }}
-              onTouchEnd={(e) => {
-                const startX = touchStartXRef.current;
-                touchStartXRef.current = null;
-                if (startX === null || editingInViewer) return;
-                const endX = e.changedTouches[0]?.clientX ?? startX;
-                const delta = endX - startX;
-                if (delta > 50 && viewerIdx > 0) setViewerIdx((i) => i - 1);
-                else if (delta < -50 && viewerIdx < viewerList.length - 1) setViewerIdx((i) => i + 1);
-              }}
-            >
-              {viewerIdx > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingInViewer(false);
-                    setViewerIdx((i) => i - 1);
-                  }}
-                  aria-label="Предыдущее фото"
-                  className="absolute left-2 md:left-3 z-20 w-10 h-10 rounded-full bg-black/60 hover:bg-black/85 border border-white/15 flex items-center justify-center text-white cursor-pointer transition-colors"
-                >
-                  <ChevronLeft className="w-5 h-5" />
-                </button>
-              )}
-
-              {loadedViewerUrl !== currentViewerPhoto.mediumUrl && (
-                <div
-                  role="status"
-                  aria-label="Загрузка фото"
-                  className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center"
-                >
-                  <div className="w-11 h-11 rounded-full bg-black/60 backdrop-blur-md border border-white/15 shadow-2xl flex items-center justify-center text-white">
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                  </div>
-                </div>
-              )}
-
-              <img
-                key={currentViewerPhoto.id}
-                ref={(el) => {
-                  if (el && el.complete && el.naturalWidth > 0 && loadedViewerUrl !== currentViewerPhoto.mediumUrl) {
-                    setLoadedViewerUrl(currentViewerPhoto.mediumUrl);
-                  }
-                }}
-                src={currentViewerPhoto.mediumUrl}
-                alt={currentViewerPhoto.caption || currentViewerPhoto.photographer || ''}
-                onLoad={() => setLoadedViewerUrl(currentViewerPhoto.mediumUrl)}
-                onError={() => setLoadedViewerUrl(currentViewerPhoto.mediumUrl)}
-                className={`max-w-full max-h-full rounded-2xl object-contain shadow-2xl transition-opacity duration-200 ${
-                  loadedViewerUrl === currentViewerPhoto.mediumUrl ? 'opacity-100' : 'opacity-0'
-                }`}
-              />
-
-              {viewerIdx < viewerList.length - 1 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingInViewer(false);
-                    setViewerIdx((i) => i + 1);
-                  }}
-                  aria-label="Следующее фото"
-                  className="absolute right-2 md:right-3 z-20 w-10 h-10 rounded-full bg-black/60 hover:bg-black/85 border border-white/15 flex items-center justify-center text-white cursor-pointer transition-colors"
-                >
-                  <ChevronRight className="w-5 h-5" />
+          ) : filtered.length === 0 ? (
+            <div className="fyrev-in fyrev-card py-12 px-6 flex flex-col items-center text-center gap-4" style={cardStyle}>
+              <Shape name="heart" color="var(--md-secondary-container)" className="w-28 h-28" style={{ color: 'var(--md-on-secondary-container)' }}>
+                <Icon name="image" size={36} />
+              </Shape>
+              <span className="font-brand text-[20px]">{query || scope ? 'Ничего не найдено' : 'Кадров пока нет'}</span>
+              {!(query || scope) && (
+                <button type="button" onClick={() => onOpenSubmit()} className={btnLarge} style={filled}>
+                  <Icon name="upload" size={20} />
+                  {isOwner ? 'Добавить фото' : 'Прислать фото'}
                 </button>
               )}
             </div>
-
-            <aside
-              onClick={(e) => e.stopPropagation()}
-              className="w-full md:w-[320px] lg:w-[350px] shrink-0 rounded-2xl border p-5 space-y-4 shadow-2xl max-h-full overflow-y-auto"
-              style={{
-                backgroundColor: 'var(--surface)',
-                borderColor: 'var(--border)',
-                color: 'var(--text)',
-              }}
-            >
-              {editingInViewer && isOwner ? (
-                <form onSubmit={(e) => void handleSaveEdit(e)} className="space-y-3 text-xs">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
-                      Редактировать фото
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => setEditingInViewer(false)}
-                      className="p-1 cursor-pointer"
-                      style={{ color: 'var(--muted)' }}
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <label className="block space-y-1">
-                    <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                      Фотограф / автор
-                    </span>
-                    <input
-                      type="text"
-                      value={editPhotographer}
-                      onChange={(e) => setEditPhotographer(e.target.value)}
-                      placeholder="Имя или @ник"
-                      className="w-full px-3 py-2 rounded-xl border text-xs focus:outline-none"
-                      style={{
-                        backgroundColor: 'var(--surface-2)',
-                        borderColor: 'var(--border)',
-                        color: 'var(--text)',
-                      }}
-                    />
-                  </label>
-
-                  <label className="block space-y-1">
-                    <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                      Ссылка автора
-                    </span>
-                    <input
-                      type="text"
-                      value={editLink}
-                      onChange={(e) => setEditLink(e.target.value)}
-                      placeholder="@username или https://..."
-                      className="w-full px-3 py-2 rounded-xl border text-xs focus:outline-none"
-                      style={{
-                        backgroundColor: 'var(--surface-2)',
-                        borderColor: 'var(--border)',
-                        color: 'var(--text)',
-                      }}
-                    />
-                  </label>
-
-                  <div className="block space-y-1">
-                    <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                      Ивент
-                    </span>
-                    <CustomSelect
-                      variant="field"
-                      fullWidth
-                      value={editEventId}
-                      onChange={setEditEventId}
-                      ariaLabel="Ивент"
-                      options={[
-                        { value: '', label: 'Без ивента' },
-                        ...events.map((ev) => ({
-                          value: ev.id,
-                          label: `${ev.startDate} — ${ev.title}`,
-                        })),
-                      ]}
-                    />
-                  </div>
-
-                  <label className="block space-y-1">
-                    <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                      Дата съёмки
-                    </span>
-                    <input
-                      type="date"
-                      value={editDate}
-                      onChange={(e) => setEditDate(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border text-xs focus:outline-none"
-                      style={{
-                        backgroundColor: 'var(--surface-2)',
-                        borderColor: 'var(--border)',
-                        color: 'var(--text)',
-                      }}
-                    />
-                  </label>
-
-                  <label className="block space-y-1">
-                    <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                      Описание
-                    </span>
-                    <textarea
-                      rows={3}
-                      value={editCaption}
-                      onChange={(e) => setEditCaption(e.target.value)}
-                      placeholder="Кто на фото или заметка..."
-                      className="w-full px-3 py-2 rounded-xl border text-xs leading-relaxed focus:outline-none resize-y"
-                      style={{
-                        backgroundColor: 'var(--surface-2)',
-                        borderColor: 'var(--border)',
-                        color: 'var(--text)',
-                      }}
-                    />
-                  </label>
-
-                  <div className="flex items-center gap-2 pt-1">
-                    <button
-                      type="submit"
-                      disabled={savingEdit}
-                      className="flex-1 py-2 rounded-full text-xs font-semibold cursor-pointer disabled:opacity-50"
-                      style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                    >
-                      {savingEdit ? 'Сохраняю...' : 'Сохранить'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={savingEdit}
-                      onClick={() => setEditingInViewer(false)}
-                      className="px-4 py-2 rounded-full border text-xs cursor-pointer"
-                      style={{
-                        backgroundColor: 'var(--surface-2)',
-                        borderColor: 'var(--border)',
-                        color: 'var(--text-secondary)',
-                      }}
-                    >
-                      Отмена
-                    </button>
-                  </div>
-                </form>
-              ) : (
-                <>
-                  <div className="space-y-2.5">
-                    <h2 className="text-base font-semibold tracking-tight" style={{ color: 'var(--text)' }}>
-                      {currentViewerPhoto.eventTitle || 'Фото со мной'}
-                    </h2>
-
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {currentViewerPhoto.eventTitle && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (currentViewerPhoto.eventId) {
-                              onSelectEventId(currentViewerPhoto.eventId);
-                              setViewerIdx(-1);
-                            }
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer"
-                          style={{
-                            backgroundColor: 'var(--accent)',
-                            color: 'var(--accent-fg)',
-                          }}
-                        >
-                          <Calendar className="w-3 h-3" />
-                          <span>{currentViewerPhoto.eventTitle}</span>
-                        </button>
-                      )}
-                      {currentViewerPhoto.status === 'pending' && (
-                        <span
-                          className="px-2.5 py-0.5 rounded-full border text-[11px] font-medium"
-                          style={{
-                            backgroundColor: 'var(--accent-soft)',
-                            borderColor: 'var(--accent-border)',
-                            color: 'var(--accent)',
-                          }}
-                        >
-                          На проверке
-                        </span>
-                      )}
-                      {currentViewerPhoto.width > 0 && currentViewerPhoto.height > 0 && (
-                        <span
-                          className="px-2.5 py-0.5 rounded-full border text-[11px] font-mono"
-                          style={{
-                            backgroundColor: 'var(--surface-2)',
-                            borderColor: 'var(--border)',
-                            color: 'var(--muted)',
-                          }}
-                        >
-                          {currentViewerPhoto.width} × {currentViewerPhoto.height}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="pt-3.5 border-t space-y-3 text-xs" style={{ borderColor: 'var(--border)' }}>
-                    {currentViewerPhoto.caption && (
-                      <div className="space-y-0.5">
-                        <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                          Описание
-                        </div>
-                        <p className="text-sm leading-relaxed whitespace-pre-line" style={{ color: 'var(--text)' }}>
-                          {currentViewerPhoto.caption}
-                        </p>
-                      </div>
-                    )}
-
-                    <div className="space-y-0.5">
-                      <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                        Фотограф
-                      </div>
-                      {normalizeUrl(currentViewerPhoto.photographerLink) ? (
-                        <a
-                          href={normalizeUrl(currentViewerPhoto.photographerLink)!}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-sm font-medium hover:underline"
-                          style={{ color: 'var(--accent)' }}
-                        >
-                          <span>{currentViewerPhoto.photographer || currentViewerPhoto.photographerLink}</span>
-                          <ArrowUpRight className="w-3.5 h-3.5" />
-                        </a>
-                      ) : (
-                        <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
-                          {currentViewerPhoto.photographer || 'Не указан'}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="space-y-0.5">
-                      <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                        Снято
-                      </div>
-                      <div className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
-                        {formatDate(currentViewerPhoto.takenAt || currentViewerPhoto.createdAt) || 'Дата не указана'}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="pt-1 flex items-center gap-2">
-                    <a
-                      href={currentViewerPhoto.originalUrl}
-                      download={`with-me-${currentViewerPhoto.id}.jpg`}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-4 rounded-full text-xs font-semibold transition-opacity hover:opacity-90"
-                      style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Скачать</span>
-                    </a>
-
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyPhotoLink(currentViewerPhoto)}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-4 rounded-full border text-xs font-medium cursor-pointer transition-colors"
-                      style={{
-                        backgroundColor: 'var(--surface-2)',
-                        borderColor: 'var(--border)',
-                        color: 'var(--text)',
-                      }}
-                    >
-                      {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
-                      <span>{copiedLink ? 'Скопировано' : 'Поделиться'}</span>
-                    </button>
-                  </div>
-
-                  {isOwner && (
-                    <div
-                      className="pt-3 border-t flex items-center gap-2"
-                      style={{ borderColor: 'var(--border)' }}
-                    >
-                      {currentViewerPhoto.status === 'pending' && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await onApproveOne(currentViewerPhoto.id);
-                            setViewerIdx(-1);
-                          }}
-                          className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-3 rounded-full text-xs font-semibold cursor-pointer"
-                          style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                          <span>Принять</span>
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => startEditInViewer(currentViewerPhoto)}
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-full border text-xs font-medium cursor-pointer"
-                        style={{
-                          backgroundColor: 'var(--surface-2)',
-                          borderColor: 'var(--border)',
-                          color: 'var(--text-secondary)',
-                        }}
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                        <span>Изменить</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const ok = await confirm({
-                            title: 'Удалить это фото?',
-                            confirmLabel: 'Удалить',
-                            danger: true,
-                          });
-                          if (!ok) return;
-                          await onDeleteOne(currentViewerPhoto.id);
-                          setViewerIdx(-1);
-                        }}
-                        className="inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-full text-xs font-medium cursor-pointer"
-                        style={{ backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Удалить</span>
-                      </button>
-                    </div>
-                  )}
-                </>
-              )}
-            </aside>
-          </div>
-
-          <div
-            className="px-4 md:px-6 pb-4 pt-2 flex items-center justify-between gap-4 shrink-0"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1 min-w-0">
-              {viewerList.map((p, idx) => {
-                const active = idx === viewerIdx;
-                return (
-                  <button
-                    key={p.id}
-                    ref={active ? activeThumbRef : undefined}
-                    type="button"
-                    onClick={() => {
-                      setEditingInViewer(false);
-                      setViewerIdx(idx);
-                    }}
-                    className={`w-12 h-12 rounded-lg overflow-hidden shrink-0 cursor-pointer transition-all ${
-                      active ? 'opacity-100 scale-105' : 'opacity-50 hover:opacity-85'
-                    }`}
-                    style={{
-                      outline: active ? '2px solid var(--accent)' : '1px solid rgba(255,255,255,0.14)',
-                      outlineOffset: active ? '1px' : '0px',
-                    }}
-                  >
-                    <img src={p.thumbUrl} alt="" className="w-full h-full object-cover block" />
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="hidden sm:block text-[11px] font-mono text-zinc-400 shrink-0">
-              ← → листать · Esc закрыть
-            </div>
-          </div>
+          ) : (
+            <div key={`${scope}-${expanded}`}>{mosaic()}</div>
+          )}
         </div>
+      </section>
+
+      {viewer && (
+        <WithMeViewer
+          list={viewerList}
+          startIndex={viewer.index}
+          startEditing={viewer.edit}
+          onClose={() => setViewer(null)}
+          onCopySuccess={onCopySuccess}
+          onSelectEvent={(id) => {
+            setViewer(null);
+            setScope(id);
+            framesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }}
+          owner={isOwner ? { events, onApprove: onApproveOne, onUpdate: onUpdateOne, onDelete: onDeleteOne } : undefined}
+        />
       )}
     </div>
   );

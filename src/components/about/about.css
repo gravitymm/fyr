@@ -1,0 +1,179 @@
+/* Материальные фигуры */
+.fyr-shape {
+  clip-path: var(--shape);
+  transition: scale 420ms var(--ease-spring), rotate 700ms var(--ease-spring);
+}
+/* Перетекание контура дороже transform, поэтому только там, где есть мышь */
+@media (hover: hover) and (pointer: fine) {
+  .fyr-shape {
+    transition: clip-path 520ms var(--ease-spring), scale 420ms var(--ease-spring), rotate 700ms var(--ease-spring);
+  }
+  .group:hover .fyr-shape {
+    clip-path: var(--shape-hover);
+  }
+  .fyr-lift:hover {
+    translate: 0 -6px;
+  }
+  .group:hover .fyr-turn {
+    rotate: 45deg;
+  }
+}
+
+/* Карточки: пружина при наведении и нажатии */
+.fyr-lift {
+  transition: translate 420ms var(--ease-spring), scale 320ms var(--ease-spring), background-color 200ms;
+}
+.fyr-lift:active {
+  scale: 0.96;
+}
+.group:active .fyr-turn {
+  rotate: 45deg;
+}
+
+/* Контур крутится, снимок внутри стоит ровно */
+@keyframes fyrTurn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.fyr-shape-spin {
+  animation: fyrTurn 80s linear infinite;
+}
+.fyr-roll {
+  animation: fyrTurn 48s linear infinite;
+}
+.fyr-roll > * {
+  animation: fyrTurn 48s linear infinite reverse;
+}
+
+/* Появление при прокрутке */
+@keyframes fyrReveal {
+  from {
+    transform: translateY(36px) scale(0.93);
+  }
+}
+@keyframes fyrFade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fyrShapeIn {
+  from {
+    opacity: 0;
+    transform: scale(0.3) rotate(-90deg);
+  }
+}
+@keyframes fyrSlide {
+  from {
+    opacity: 0;
+    transform: translateY(22px);
+  }
+}
+.fyr-reveal:not(.is-in) {
+  opacity: 0;
+}
+.fyr-reveal.is-in {
+  animation: fyrReveal 720ms var(--ease-spring) var(--reveal-delay, 0ms) backwards,
+    fyrFade 260ms linear var(--reveal-delay, 0ms) backwards;
+}
+.fyr-reveal.is-in .fyr-shape-in {
+  animation: fyrShapeIn 820ms var(--ease-spring) calc(var(--reveal-delay, 0ms) + var(--i, 0) * 80ms + 120ms) backwards;
+}
+.fyr-reveal.is-in .fyr-step {
+  animation: fyrSlide 560ms var(--ease-spring) calc(var(--reveal-delay, 0ms) + var(--i, 0) * 70ms + 160ms) backwards;
+}
+
+/* Меню split button и стрелка */
+@keyframes fyrMenu {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.86);
+  }
+}
+.fyr-menu {
+  animation: fyrMenu 360ms var(--ease-spring);
+  transform-origin: bottom left;
+}
+.fyr-chevron {
+  transition: transform 420ms var(--ease-spring);
+}
+.fyr-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fyr-shape-spin,
+  .fyr-roll,
+  .fyr-roll > * {
+    animation: none;
+  }
+  .fyr-reveal:not(.is-in) {
+    opacity: 1;
+  }
+  .fyr-reveal.is-in,
+  .fyr-reveal.is-in .fyr-shape-in,
+  .fyr-reveal.is-in .fyr-step {
+    animation: none;
+  }
+  .fyr-lift:hover,
+  .fyr-lift:active {
+    translate: none;
+    scale: none;
+  }
+}
+
+/* Страница персонажа: палитра Blue. Производные токены повторены, потому что
+   var() вычисляется там, где переменная объявлена. */
+.fyr-blue {
+  --md-surface: #faf8ff;
+  --md-surface-container: #eeedf4;
+  --md-surface-container-high: #e8e7ef;
+  --md-surface-container-highest: #e2e2e9;
+  --md-on-surface: #1a1b20;
+  --md-on-surface-variant: #44464f;
+  --md-primary: #475d92;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #d9e2ff;
+  --md-on-primary-container: #001945;
+  --md-secondary-container: #dce2f9;
+  --md-on-secondary-container: #151b2c;
+  --md-tertiary: #725572;
+  --md-on-tertiary: #ffffff;
+  --md-outline: #757780;
+  --md-outline-variant: #c5c6d0;
+  --bg: var(--md-surface);
+  --surface: var(--md-surface-container);
+  --surface-2: var(--md-surface-container-high);
+  --surface-hover: var(--md-surface-container-highest);
+  --border: color-mix(in srgb, var(--md-on-surface) 8%, transparent);
+  --border-strong: color-mix(in srgb, var(--md-on-surface) 16%, transparent);
+  --text: var(--md-on-surface);
+  --text-2: var(--md-on-surface-variant);
+  --text-secondary: var(--md-on-surface-variant);
+  --muted: var(--md-outline);
+  --accent: var(--md-primary);
+  --accent-fg: var(--md-on-primary);
+  --accent-soft: color-mix(in srgb, var(--md-primary) 14%, transparent);
+  --accent-border: color-mix(in srgb, var(--md-primary) 42%, transparent);
+  --nav-pill: var(--md-secondary-container);
+  --header-bg: color-mix(in srgb, var(--md-surface) 90%, transparent);
+  color: var(--text);
+}
+.dark .fyr-blue {
+  --md-surface: #121318;
+  --md-surface-container: #1e1f25;
+  --md-surface-container-high: #282a2f;
+  --md-surface-container-highest: #33343a;
+  --md-on-surface: #e2e2e9;
+  --md-on-surface-variant: #c5c6d0;
+  --md-primary: #b0c6ff;
+  --md-on-primary: #152e60;
+  --md-primary-container: #2e4578;
+  --md-on-primary-container: #d9e2ff;
+  --md-secondary-container: #404659;
+  --md-on-secondary-container: #dce2f9;
+  --md-tertiary: #e0bbdd;
+  --md-on-tertiary: #412742;
+  --md-outline: #8f9099;
+  --md-outline-variant: #44464f;
+}

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, X } from 'lucide-react';
+import { Shape } from './m3/shapes';
+import { ManageIcon } from './owner/ManageScreen';
 
 export interface ConfirmOptions {
   title: string;
@@ -53,64 +54,46 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
 
       {state && (
         <div
-          className="fixed inset-0 z-[95] bg-black/65 flex items-center justify-center p-4"
+          className="manage-scrim fixed inset-0 z-[95] bg-black/60 flex items-center justify-center p-6"
           role="alertdialog"
           aria-modal="true"
           aria-label={state.title}
+          aria-describedby={state.description ? 'confirm-text' : undefined}
           onClick={() => close(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="animate-fade-in w-full max-w-sm rounded-2xl border p-5 shadow-2xl space-y-4"
-            style={{
-              backgroundColor: 'var(--surface)',
-              borderColor: 'var(--border-strong)',
-            }}
+            className="manage-dialog group w-full max-w-[400px] rounded-[28px] p-6 shadow-2xl"
+            style={{ background: 'var(--md-surface-container-high)', color: 'var(--md-on-surface)' }}
           >
-            <div className="flex items-start gap-3">
-              <div
-                className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5"
-                style={
-                  state.danger !== false
-                    ? { backgroundColor: 'var(--private-bg)', color: 'var(--private-text)' }
-                    : { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }
-                }
-              >
-                <AlertTriangle className="w-4 h-4" />
-              </div>
+            <Shape
+              shape="verySunny"
+              hover="cookie12"
+              className="manage-pop w-16 h-16 mx-auto"
+              style={
+                state.danger !== false
+                  ? { background: 'var(--danger-soft)', color: 'var(--danger)' }
+                  : { background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }
+              }
+            >
+              <span className="w-full h-full flex items-center justify-center">
+                <ManageIcon name="warning" size={26} />
+              </span>
+            </Shape>
 
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="text-sm font-semibold leading-snug" style={{ color: 'var(--text)' }}>
-                  {state.title}
-                </div>
-                {state.description && (
-                  <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                    {state.description}
-                  </p>
-                )}
-              </div>
+            <h2 className="font-brand text-[20px] text-center mt-4 break-words">{state.title}</h2>
+            {state.description && (
+              <p id="confirm-text" className="text-base leading-6 text-center mt-3" style={{ color: 'var(--md-on-surface-variant)' }}>
+                {state.description}
+              </p>
+            )}
 
+            <div className="flex flex-wrap items-center justify-end gap-2 mt-6">
               <button
                 type="button"
                 onClick={() => close(false)}
-                aria-label="Закрыть"
-                className="p-1 rounded-lg opacity-65 hover:opacity-100 cursor-pointer shrink-0"
-                style={{ color: 'var(--muted)' }}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => close(false)}
-                className="px-3.5 py-2 rounded-xl border text-xs font-medium cursor-pointer transition-colors"
-                style={{
-                  backgroundColor: 'var(--surface-2)',
-                  borderColor: 'var(--border)',
-                  color: 'var(--text-secondary)',
-                }}
+                className="h-12 px-5 rounded-full text-sm font-medium cursor-pointer hover:bg-[var(--accent-soft)]"
+                style={{ color: 'var(--md-primary)' }}
               >
                 {state.cancelLabel || 'Отмена'}
               </button>
@@ -118,18 +101,11 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
                 type="button"
                 autoFocus
                 onClick={() => close(true)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer transition-opacity hover:opacity-90"
+                className="h-12 px-6 rounded-full text-sm font-medium cursor-pointer hover:rounded-2xl focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[var(--md-outline)]"
                 style={
                   state.danger !== false
-                    ? {
-                        backgroundColor: 'var(--private-bg)',
-                        border: '1px solid var(--private-border)',
-                        color: 'var(--private-text)',
-                      }
-                    : {
-                        backgroundColor: 'var(--accent)',
-                        color: 'var(--accent-fg)',
-                      }
+                    ? { background: 'var(--danger)', color: 'var(--md-surface)' }
+                    : { background: 'var(--md-primary)', color: 'var(--md-on-primary)' }
                 }
               >
                 {state.confirmLabel || 'Удалить'}

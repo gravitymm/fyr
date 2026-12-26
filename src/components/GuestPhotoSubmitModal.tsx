@@ -1,7 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Loader2, Shield, Trash2, UploadCloud, X } from 'lucide-react';
 import { api } from '../api';
 import { CustomSelect } from './CustomSelect';
+import { Icon } from './m3/Icon';
+import { reveal } from './m3/motion';
+import { Shape } from './m3/shapes';
+import { uploadErrorText } from './owner/UploadJobStore';
+import {
+  buildTinyPreview,
+  DashedFrame,
+  footerMain,
+  footerText,
+  UploadDialog,
+  UploadField,
+  UploadSwitch,
+  UploadThumb,
+  WavyProgress,
+} from './owner/UploadParts';
 import type { EventItem } from '../../shared/types';
 
 interface GuestPhotoSubmitModalProps {
@@ -19,32 +33,10 @@ interface QueuedFile {
   id: string;
   file: File;
   thumbUrl: string | null;
+  ratio: number;
 }
 
 const MAX_GUEST_FILES = 50;
-
-async function buildTinyPreview(file: File): Promise<string | null> {
-  try {
-    if ('createImageBitmap' in window) {
-      const bitmap = await createImageBitmap(file, { resizeWidth: 200, resizeQuality: 'low' });
-      const canvas = document.createElement('canvas');
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        bitmap.close();
-        return null;
-      }
-      ctx.drawImage(bitmap, 0, 0);
-      bitmap.close();
-      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.72));
-      return blob ? URL.createObjectURL(blob) : null;
-    }
-  } catch {
-    // ignore
-  }
-  return null;
-}
 
 export function GuestPhotoSubmitModal({
   open,
@@ -68,6 +60,7 @@ export function GuestPhotoSubmitModal({
   const [submitting, setSubmitting] = useState(false);
   const [doneCount, setDoneCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
 
   const previewRunId = useRef(0);
   const queueRef = useRef<QueuedFile[]>([]);
@@ -83,6 +76,18 @@ export function GuestPhotoSubmitModal({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, submitting, onClose]);
+
+  useEffect(() => {
+    if (!open || avatarUrl) return;
+    let cancelled = false;
+    api
+      .getAbout()
+      .then((about) => !cancelled && setAvatarUrl(about.avatarUrl))
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   useEffect(() => {
     return () => {
@@ -117,6 +122,7 @@ export function GuestPhotoSubmitModal({
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
         file,
         thumbUrl: null,
+        ratio: 1,
       });
     }
     if (accepted.length === 0) return;
@@ -138,13 +144,15 @@ export function GuestPhotoSubmitModal({
         if (previewRunId.current !== runToken) return;
         await new Promise<void>((r) => requestAnimationFrame(() => r()));
         if (previewRunId.current !== runToken) return;
-        const url = await buildTinyPreview(entry.file);
+        const preview = await buildTinyPreview(entry.file);
         if (previewRunId.current !== runToken) {
-          if (url) URL.revokeObjectURL(url);
+          if (preview) URL.revokeObjectURL(preview.url);
           return;
         }
-        if (url) {
-          setQueue((prev) => prev.map((q) => (q.id === entry.id ? { ...q, thumbUrl: url } : q)));
+        if (preview) {
+          setQueue((prev) =>
+            prev.map((q) => (q.id === entry.id ? { ...q, thumbUrl: preview.url, ratio: preview.ratio } : q))
+          );
         }
       }
     })();
@@ -208,7 +216,7 @@ export function GuestPhotoSubmitModal({
           succeeded += 1;
           setDoneCount((c) => c + 1);
         } catch (err) {
-          if (!firstError) firstError = err instanceof Error ? err.message : 'Ошибка загрузки';
+          if (!firstError) firstError = uploadErrorText(err instanceof Error ? err.message : 'Ошибка загрузки');
         }
       }
     }
@@ -245,73 +253,152 @@ export function GuestPhotoSubmitModal({
 
   const pct = queue.length > 0 ? Math.round((doneCount / queue.length) * 100) : 0;
 
-  return (
-    <div
-      className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Добавить фото со мной"
-      onClick={resetAndClose}
-    >
-      <form
-        onSubmit={handleSubmit}
-        onClick={(e) => e.stopPropagation()}
-        className="animate-fade-in w-full max-w-lg rounded-t-3xl sm:rounded-2xl border p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto pb-safe-5"
-        style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+  const avatar = (size: string, icon: number) => (
+    <span className="fx-pop block shrink-0" ref={reveal}>
+      <Shape
+        shape="cookie12"
+        hover="heart"
+        idle="sway"
+        className={size}
+        style={{ background: 'var(--md-primary)', color: 'var(--md-on-primary)' }}
       >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <h2 className="text-sm font-semibold truncate" style={{ color: 'var(--text)' }}>
-              Добавить фото со мной
-            </h2>
-            {isOwner && (
-              <span
-                className="px-2 py-0.5 rounded-full text-[10px] font-medium shrink-0"
-                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-              >
-                сразу без проверки
-              </span>
-            )}
-          </div>
+        {avatarUrl ? (
+          <img src={avatarUrl} alt="Фыр" />
+        ) : (
+          <span className="w-full h-full flex items-center justify-center">
+            <Icon name="camera" size={icon} />
+          </span>
+        )}
+      </Shape>
+    </span>
+  );
+  const lead = isOwner
+    ? 'Добавь снимок. Он сразу появится на сайте, без проверки'
+    : 'Пришли свой снимок. Он появится на сайте после проверки';
+  const full = !isOwner && queue.length >= MAX_GUEST_FILES;
+
+  return (
+    <UploadDialog
+      label="Прислать фото"
+      widthClass="md:max-w-[880px]"
+      onClose={resetAndClose}
+      onSubmit={handleSubmit}
+      onDropFiles={{
+        over: (e) => {
+          e.preventDefault();
+          if (!submitting) setDragging(true);
+        },
+        leave: (e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+        },
+        drop: (e) => {
+          e.preventDefault();
+          setDragging(false);
+          if (!submitting) addFiles(e.dataTransfer.files);
+        },
+      }}
+      footer={
+        <>
           <button
             type="button"
             disabled={submitting}
             onClick={resetAndClose}
-            aria-label="Закрыть"
-            className="p-1 rounded-lg opacity-70 hover:opacity-100 cursor-pointer disabled:opacity-30 shrink-0"
+            className={footerText}
+            style={{ color: 'var(--md-primary)' }}
           >
-            <X className="w-4 h-4" />
+            Отмена
           </button>
+          <button
+            type="submit"
+            disabled={queue.length === 0 || submitting}
+            className={footerMain}
+            style={{ background: 'var(--md-primary)', color: 'var(--md-on-primary)' }}
+          >
+            <Icon name="upload" size={20} />
+            {submitting
+              ? `Отправляем ${doneCount} из ${queue.length}`
+              : `${isOwner ? 'Опубликовать' : 'Отправить'}${queue.length > 0 ? ` ${queue.length} фото` : ''}`}
+          </button>
+        </>
+      }
+    >
+      <button
+        type="button"
+        disabled={submitting}
+        onClick={resetAndClose}
+        aria-label="Закрыть"
+        className="md:hidden absolute top-0 right-2 w-11 h-10 flex items-center justify-center cursor-pointer disabled:opacity-30"
+        style={{ color: 'var(--text-2)' }}
+      >
+        <Icon name="close" size={20} />
+      </button>
+      <div className="md:grid md:grid-cols-[320px_minmax(0,1fr)] md:gap-6">
+        <div
+          className="group flex md:flex-col items-center md:items-stretch gap-6 md:justify-between rounded-[28px] p-6 md:min-h-[477px]"
+          style={{ background: 'var(--md-primary-container)', color: 'var(--md-on-primary-container)' }}
+        >
+          <span className="md:hidden">{avatar('w-24 h-24', 40)}</span>
+          <span className="hidden md:flex justify-center pt-5">{avatar('w-[222px] h-[222px]', 88)}</span>
+          <span className="min-w-0">
+            <span className="block font-brand text-[18px] md:text-[23px]">Сфоткали Фыра?</span>
+            <span className="block mt-1 md:mt-2 text-sm md:text-base font-medium">{lead}</span>
+          </span>
         </div>
 
-        {/* Dropzone */}
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            if (!submitting) setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragging(false);
-            if (!submitting) addFiles(e.dataTransfer.files);
-          }}
-          onClick={() => !submitting && inputRef.current?.click()}
-          className="rounded-2xl border-2 border-dashed p-5 flex flex-col items-center justify-center text-center gap-1.5 cursor-pointer transition-colors"
-          style={{
-            backgroundColor: dragging ? 'var(--surface-hover)' : 'var(--surface-2)',
-            borderColor: dragging ? 'var(--accent)' : 'var(--border-strong)',
-          }}
-        >
-          <UploadCloud className="w-6 h-6" style={{ color: 'var(--muted)' }} />
-          <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
-            Перетащи фото или нажми для выбора
+        <div className="mt-4 md:mt-0 min-w-0 space-y-4">
+          <div className="hidden md:flex items-center justify-between gap-3 h-8">
+            <h2 className="font-brand text-[26px]">Прислать фото</h2>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={resetAndClose}
+              aria-label="Закрыть"
+              className="upl-hit relative w-10 h-10 -mr-2 shrink-0 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)] disabled:opacity-30"
+              style={{ color: 'var(--text-2)' }}
+            >
+              <Icon name="close" />
+            </button>
           </div>
-          {!isOwner && (
-            <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-              До {MAX_GUEST_FILES} фото
-            </div>
-          )}
+
+          {/* Снимки ряда одной высоты, последняя плитка добавляет ещё */}
+          <div className="flex flex-wrap gap-2 max-h-[264px] overflow-y-auto no-scrollbar rounded-[20px]">
+            {queue.map((item, i) => (
+              <UploadThumb
+                key={item.id}
+                index={i}
+                name={item.file.name}
+                url={item.thumbUrl}
+                onRemove={submitting ? undefined : () => removeById(item.id)}
+                className="h-28 md:h-32 !rounded-[20px]"
+                style={{ flex: `${item.ratio} 1 ${Math.round(Math.min(1.45, Math.max(0.8, item.ratio)) * 88)}px`, maxWidth: 220 }}
+              />
+            ))}
+            {!full && !(submitting && queue.length > 0) && (
+              <button
+                type="button"
+                disabled={submitting}
+                data-over={dragging}
+                onClick={() => inputRef.current?.click()}
+                className="upl-drop group h-28 md:h-32 flex flex-col items-center justify-center gap-2.5 px-3 cursor-pointer text-center"
+                style={{ flex: '1 1 104px' }}
+              >
+                <DashedFrame />
+                <Shape shape="cookie9" hover="sunny" className="w-10 h-10" style={{ background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }}>
+                  <span className="w-full h-full flex items-center justify-center">
+                    <Icon name="add" size={24} />
+                  </span>
+                </Shape>
+                <span className="text-sm font-medium" style={{ color: 'var(--text-2)' }}>
+                  {queue.length === 0 && <span className="hidden md:inline">Перетащи снимки или нажми. </span>}
+                  {isOwner ? (
+                    <span className={queue.length === 0 ? 'md:hidden' : ''}>Добавить фото</span>
+                  ) : (
+                    `До ${MAX_GUEST_FILES} фото`
+                  )}
+                </span>
+              </button>
+            )}
+          </div>
           <input
             ref={inputRef}
             type="file"
@@ -323,186 +410,90 @@ export function GuestPhotoSubmitModal({
               e.target.value = '';
             }}
           />
-        </div>
 
-        {/* Previews */}
-        {queue.length > 0 && (
-          <div className="grid grid-cols-5 sm:grid-cols-6 gap-1.5 max-h-40 overflow-y-auto pr-0.5">
-            {queue.map((item) => (
-              <div
-                key={item.id}
-                className="relative aspect-square rounded-lg overflow-hidden border group"
-                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-              >
-                {item.thumbUrl ? (
-                  <img src={item.thumbUrl} alt="" decoding="async" className="w-full h-full object-cover block" />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center p-1 text-[9px] truncate" style={{ color: 'var(--muted)' }}>
-                    {item.file.name.slice(0, 10)}
-                  </div>
-                )}
-                {!submitting && (
-                  <button
-                    type="button"
-                    onClick={() => removeById(item.id)}
-                    aria-label="Убрать"
-                    className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-black/75 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                )}
+          {submitting && (
+            <div className="upl-open rounded-[20px] p-4" style={{ background: 'var(--upl-inset)' }} role="status">
+              <div className="flex items-baseline justify-between text-base font-medium mb-2.5">
+                <span>Загружаем</span>
+                <span className="tabular-nums" style={{ color: 'var(--text-2)' }}>
+                  {doneCount} из {queue.length}
+                </span>
               </div>
-            ))}
-          </div>
-        )}
+              <WavyProgress value={pct} running label="Ход отправки" />
+            </div>
+          )}
 
-        {/* Fields */}
-        <div className="space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <label className="block space-y-1">
-              <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Кто снимал</span>
-              <input
-                type="text"
-                disabled={submitting}
-                value={photographer}
-                onChange={(e) => setPhotographer(e.target.value)}
-                placeholder="Имя или @ник"
-                className="w-full px-3 py-2 rounded-xl border text-xs"
-                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Ссылка на автора</span>
-              <input
-                type="text"
-                disabled={submitting}
-                value={photographerLink}
-                onChange={(e) => setPhotographerLink(e.target.value)}
-                placeholder="t.me/... или сайт"
-                className="w-full px-3 py-2 rounded-xl border text-xs"
-                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
-              />
-            </label>
-          </div>
+          {error && (
+            <p
+              className="upl-open rounded-[20px] px-4 py-3 text-sm break-words"
+              role="alert"
+              style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}
+            >
+              {error}
+            </p>
+          )}
 
-          <div className="block space-y-1">
-            <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Ивент</span>
-            <CustomSelect
-              disabled={submitting}
-              value={eventId}
-              onChange={setEventId}
-              variant="field"
-              fullWidth
-              ariaLabel="Ивент"
-              options={[
-                { value: '', label: 'Без ивента' },
-                ...events.map((ev) => ({
-                  value: ev.id,
-                  label: `${ev.title} (${ev.startDate.slice(0, 4)})`,
-                })),
-              ]}
-            />
-          </div>
+          <fieldset disabled={submitting} className="min-w-0 space-y-3 md:space-y-4 transition-opacity duration-300 disabled:opacity-60">
+            <div className="grid md:grid-cols-2 gap-3">
+              <UploadField label="Кто снимал">
+                {(id) => (
+                  <input id={id} type="text" value={photographer} onChange={(e) => setPhotographer(e.target.value)} placeholder="Имя или @ник" className="upl-input" />
+                )}
+              </UploadField>
+              <UploadField label="Ссылка на автора">
+                {(id) => (
+                  <input id={id} type="text" value={photographerLink} onChange={(e) => setPhotographerLink(e.target.value)} placeholder="Можно пропустить" className="upl-input" />
+                )}
+              </UploadField>
+            </div>
 
-          <label className="block space-y-1">
-            <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Подпись</span>
-            <textarea
-              rows={2}
-              disabled={submitting}
-              value={caption}
-              onChange={(e) => setCaption(e.target.value)}
-              placeholder="Комментарий к фото"
-              className="w-full px-3 py-2 rounded-xl border text-xs resize-none"
-              style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
-            />
-          </label>
-
-          {/* Strip Geodata checkbox — ON by default */}
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={() => setStripGeo((v) => !v)}
-            className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-xs cursor-pointer transition-colors"
-            style={{
-              backgroundColor: 'var(--surface-2)',
-              borderColor: stripGeo ? 'var(--border-strong)' : 'var(--border)',
-              color: 'var(--text)',
-            }}
-          >
-            <span className="inline-flex items-center gap-2 font-medium">
-              <Shield className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
-              <span>Удалить геоданные</span>
-            </span>
-            <span
-              className="w-5 h-5 rounded-md border flex items-center justify-center"
-              style={
-                stripGeo
-                  ? { backgroundColor: 'var(--accent)', borderColor: 'var(--accent)', color: 'var(--accent-fg)' }
-                  : { borderColor: 'var(--border-strong)' }
+            <UploadField
+              label="Ивент"
+              icon={<Icon name="eventFill" />}
+              trailing={
+                <span className="absolute right-4 top-4 pointer-events-none flex" style={{ color: 'var(--text-2)' }}>
+                  <Icon name="dropDown" />
+                </span>
               }
             >
-              {stripGeo && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
-            </span>
-          </button>
+              {() => (
+                <CustomSelect
+                  disabled={submitting}
+                  value={eventId}
+                  onChange={setEventId}
+                  variant="field"
+                  fullWidth
+                  ariaLabel="Ивент"
+                  className="!h-14 !pt-6 !pb-2 !pl-14 !pr-12 !border-0 !bg-transparent !rounded-2xl !text-base [&>span]:!font-normal [&>.m3-icon]:!hidden"
+                  options={[
+                    { value: '', label: 'Без ивента' },
+                    ...events.map((ev) => ({
+                      value: ev.id,
+                      label: `${ev.title} (${ev.startDate.slice(0, 4)})`,
+                    })),
+                  ]}
+                />
+              )}
+            </UploadField>
+
+            <UploadField label="Подпись">
+              {(id) => (
+                <textarea id={id} rows={1} value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="Комментарий к фото" className="upl-input" />
+              )}
+            </UploadField>
+
+            {/* Strip Geodata: ON by default */}
+            <UploadSwitch
+              title="Удалить геоданные"
+              sub={stripGeo ? 'Место съёмки никто не увидит' : 'Место съёмки останется в файле'}
+              checked={stripGeo}
+              onChange={setStripGeo}
+              disabled={submitting}
+              className="h-[70px] rounded-[20px]"
+            />
+          </fieldset>
         </div>
-
-        {submitting && (
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-secondary)' }}>
-              <span className="inline-flex items-center gap-1.5">
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Загрузка...</span>
-              </span>
-              <span className="font-mono tabular-nums">
-                {doneCount} / {queue.length} ({pct}%)
-              </span>
-            </div>
-            <div className="h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--surface-2)' }}>
-              <div
-                className="h-full rounded-full transition-all duration-200"
-                style={{ width: `${pct}%`, backgroundColor: 'var(--accent)' }}
-              />
-            </div>
-          </div>
-        )}
-
-        {error && (
-          <div
-            className="px-3 py-2 rounded-xl border text-xs"
-            style={{
-              backgroundColor: 'var(--private-bg)',
-              borderColor: 'var(--private-border)',
-              color: 'var(--private-text)',
-            }}
-          >
-            {error}
-          </div>
-        )}
-
-        <div className="flex items-center justify-end gap-2 pt-1">
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={resetAndClose}
-            className="px-4 py-2 rounded-full text-xs cursor-pointer disabled:opacity-40 transition-colors hover:bg-[var(--surface-hover)]"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            Отмена
-          </button>
-          <button
-            type="submit"
-            disabled={queue.length === 0 || submitting}
-            className="px-4 py-2 rounded-full text-xs font-medium cursor-pointer disabled:opacity-45"
-            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-          >
-            {submitting
-              ? `${doneCount}/${queue.length}`
-              : isOwner
-                ? `Опубликовать (${queue.length})`
-                : `Отправить (${queue.length})`}
-          </button>
-        </div>
-      </form>
-    </div>
+      </div>
+    </UploadDialog>
   );
 }

@@ -3,7 +3,6 @@ import {
   ArrowUpRight,
   Ban,
   Check,
-  Images,
   Maximize2,
   Pencil,
   Plus,
@@ -12,9 +11,12 @@ import {
   Volume2,
   VolumeX,
   X,
-} from 'lucide-react';
+} from './about/glyphs';
 import type { AboutProfile, PhotoWithMe, TalksInSuitRule } from '../../shared/types';
 import { CustomSelect } from './CustomSelect';
+import { CharacterHero, NumberShape } from './about/CharacterOverview';
+import { Reveal } from './about/motion';
+import { filled, panel, pill, pillLarge, plural, sub, tonal } from './about/ui';
 
 interface FursuitProfileViewProps {
   profile: AboutProfile;
@@ -44,6 +46,9 @@ function talksLabel(rule: TalksInSuitRule): string {
   if (rule === 'no') return 'Только жесты';
   return 'Говорю редко';
 }
+
+const factCls = 'inline-flex items-center gap-2 h-8 pl-2 pr-4 rounded-lg border text-sm font-medium max-w-full';
+const factStyle = { borderColor: 'color-mix(in srgb, currentColor 60%, transparent)' };
 
 function extractSuitPhotoId(url: string): string | null {
   const m = url.match(/\/api\/media\/suit-photos\/([a-zA-Z0-9_-]+)/);
@@ -138,13 +143,14 @@ export function FursuitProfileView({
   const makerHref = normalizeUrl(makerUrl);
   const suitPhotos = fur.suitPhotos || [];
   const fieldStyle = {
-    backgroundColor: 'var(--surface-2)',
-    borderColor: 'var(--border)',
+    backgroundColor: 'var(--md-surface-container-highest)',
+    borderColor: 'transparent',
     color: 'var(--text)',
   };
+  const withMeCount = photosWithMe.length;
 
   return (
-    <div className="w-full px-4 md:px-8 py-5 pb-20 md:pb-14 space-y-6 animate-fade-in">
+    <div className="fyr-blue w-full px-4 md:px-6 py-3 pb-8 space-y-4">
       <input
         ref={refInputRef}
         type="file"
@@ -169,16 +175,12 @@ export function FursuitProfileView({
         }}
       />
 
-      {/* Top Row: Owner Edit Button */}
+      <h1 className="font-brand text-[23px]">Персонаж</h1>
+
       {isOwner && (
         <div className="flex items-center justify-end gap-2">
           {editing && (
-            <button
-              type="button"
-              onClick={() => setEditing(false)}
-              className="h-8 px-3 rounded-full text-xs border cursor-pointer"
-              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--muted)' }}
-            >
+            <button type="button" onClick={() => setEditing(false)} className={`${pill} hover:bg-[var(--accent-soft)]`} style={{ color: 'var(--md-primary)' }}>
               Отмена
             </button>
           )}
@@ -189,47 +191,150 @@ export function FursuitProfileView({
               if (editing) void handleSave();
               else setEditing(true);
             }}
-            className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-xs font-medium border cursor-pointer transition-colors"
-            style={
-              editing
-                ? { backgroundColor: 'var(--accent)', borderColor: 'var(--accent)', color: '#fff' }
-                : { backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-2)' }
-            }
+            className={pill}
+            style={editing ? filled : tonal}
           >
-            {editing ? <Check className="w-3.5 h-3.5" /> : <Pencil className="w-3.5 h-3.5" />}
+            {editing ? <Check className="w-5 h-5" /> : <Pencil className="w-5 h-5" />}
             <span>{editing ? (saving ? 'Сохраняю...' : 'Готово') : 'Редактировать'}</span>
           </button>
         </div>
       )}
 
-      {/* Main 12-Col Editorial Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Left: Character Info + Interactive HEX Palette */}
-        <section
-          className="lg:col-span-5 rounded-[22px] border p-5 md:p-6 flex flex-col justify-between gap-5"
-          style={{
-            backgroundColor: 'var(--surface)',
-            borderColor: editing ? 'var(--border-strong)' : 'var(--border)',
-          }}
-        >
-          <div className="space-y-4">
-            {editing ? (
+      <div className="grid lg:grid-cols-[2fr_1fr] gap-4">
+        <CharacterHero
+          name={characterName}
+          subtitle={[species, suitType].filter(Boolean).join(', ') || undefined}
+          image={profile.avatarUrl || suitPhotos[0] || fur.refSheetUrl}
+          middle={
+            maker || talksInSuit !== 'hidden' ? (
+              <div className="flex flex-wrap gap-2">
+                {talksInSuit !== 'hidden' && (
+                  <span className={factCls} style={factStyle}>
+                    {talksInSuit === 'no' ? <VolumeX className="w-[18px] h-[18px]" /> : <Volume2 className="w-[18px] h-[18px]" />}
+                    {talksLabel(talksInSuit)}
+                  </span>
+                )}
+                {maker &&
+                  (makerHref ? (
+                    <a href={makerHref} target="_blank" rel="noreferrer" className={`${factCls} cursor-pointer`} style={factStyle}>
+                      <ArrowUpRight className="w-[18px] h-[18px]" />
+                      Мастер: {maker}
+                    </a>
+                  ) : (
+                    <span className={`${factCls} !pl-4`} style={factStyle}>
+                      Мастер: {maker}
+                    </span>
+                  ))}
+              </div>
+            ) : undefined
+          }
+          actions={
+            <>
+              <button type="button" onClick={onOpenSubmitWithMe} className={pillLarge} style={filled}>
+                <Upload />
+                Прислать фото
+              </button>
+              {withMeCount > 0 && (
+                <button type="button" onClick={onOpenAboutPhotos} className={pillLarge} style={tonal}>
+                  Фото со мной
+                </button>
+              )}
+            </>
+          }
+        />
+
+        <div className="flex flex-col gap-4">
+          {withMeCount > 0 && (
+            <NumberShape
+              value={String(withMeCount)}
+              label={plural(withMeCount, 'кадр со мной', 'кадра со мной', 'кадров со мной')}
+              onClick={onOpenAboutPhotos}
+            />
+          )}
+          <Reveal as="section" className="rounded-[28px] p-6 flex-1 flex flex-col gap-4" style={panel}>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-brand text-[17px]">Палитра</h2>
+              {editing && palette.length < 12 && (
+                <button type="button" onClick={() => setPalette((p) => [...p, '#5e8eff'])} className={pill} style={tonal}>
+                  <Plus className="w-5 h-5" />
+                  Цвет
+                </button>
+              )}
+            </div>
+            <div className="flex items-center flex-wrap gap-2">
+              {palette.map((hex, i) => (
+                <div key={`${hex}-${i}`}>
+                  {editing ? (
+                    <div
+                      className="flex items-center gap-1.5 px-2 py-1 rounded-full border"
+                      style={{ backgroundColor: 'var(--md-surface-container-highest)', borderColor: 'var(--border)' }}
+                    >
+                      <input
+                        type="color"
+                        value={hex}
+                        onChange={(e) => {
+                          const next = [...palette];
+                          next[i] = e.target.value;
+                          setPalette(next);
+                        }}
+                        className="w-5 h-5 rounded-full border-0 bg-transparent cursor-pointer"
+                      />
+                      <span className="text-xs tabular-nums">{hex}</span>
+                      <button
+                        type="button"
+                        onClick={() => setPalette((p) => p.filter((_, idx) => idx !== i))}
+                        className="cursor-pointer ml-0.5"
+                        style={{ color: 'var(--danger)' }}
+                      >
+                        <X className="w-[18px] h-[18px]" />
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(hex).catch(() => undefined);
+                        onCopySuccess(`Скопирован цвет ${hex}`);
+                      }}
+                      title={`Скопировать ${hex}`}
+                      className="inline-flex items-center gap-2 pr-2.5 pl-1 py-1 rounded-full border cursor-pointer transition-colors hover:border-[var(--accent-border)]"
+                      style={{ backgroundColor: 'var(--md-surface-container-highest)', borderColor: 'var(--border)' }}
+                    >
+                      <span
+                        className="w-5 h-5 rounded-full border"
+                        style={{ backgroundColor: hex, borderColor: 'var(--border-strong)' }}
+                      />
+                      <span className="text-sm tabular-nums" style={{ color: 'var(--text-2)' }}>
+                        {hex}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </Reveal>
+        </div>
+      </div>
+
+      {editing && (
+        <Reveal as="section" className="relative z-10 rounded-[28px] p-6" style={panel}>
+          <h2 className="font-brand text-[17px] mb-4">Данные персонажа</h2>
               <div className="space-y-3">
                 <div className="space-y-1">
-                  <label className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                  <label className="text-sm" style={{ color: 'var(--muted)' }}>
                     Имя персонажа
                   </label>
                   <input
                     type="text"
                     value={characterName}
                     onChange={(e) => setCharacterName(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border text-sm font-semibold focus:outline-none"
+                    className="w-full px-3 py-2 rounded-xl border text-base focus:outline-2 focus:outline-[var(--md-primary)]"
                     style={fieldStyle}
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
                   <div className="space-y-1">
-                    <label className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                    <label className="text-sm" style={{ color: 'var(--muted)' }}>
                       Вид
                     </label>
                     <input
@@ -237,12 +342,12 @@ export function FursuitProfileView({
                       value={species}
                       onChange={(e) => setSpecies(e.target.value)}
                       placeholder="Лисо"
-                      className="w-full px-3 py-1.5 rounded-xl border text-xs focus:outline-none"
+                      className="w-full px-3 py-1.5 rounded-xl border text-base focus:outline-2 focus:outline-[var(--md-primary)]"
                       style={fieldStyle}
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                    <label className="text-sm" style={{ color: 'var(--muted)' }}>
                       Тип сьюта
                     </label>
                     <input
@@ -250,14 +355,14 @@ export function FursuitProfileView({
                       value={suitType}
                       onChange={(e) => setSuitType(e.target.value)}
                       placeholder="Фулл / Паршиал"
-                      className="w-full px-3 py-1.5 rounded-xl border text-xs focus:outline-none"
+                      className="w-full px-3 py-1.5 rounded-xl border text-base focus:outline-2 focus:outline-[var(--md-primary)]"
                       style={fieldStyle}
                     />
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
                   <div className="space-y-1">
-                    <label className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                    <label className="text-sm" style={{ color: 'var(--muted)' }}>
                       Мастер сьюта
                     </label>
                     <input
@@ -265,12 +370,12 @@ export function FursuitProfileView({
                       value={maker}
                       onChange={(e) => setMaker(e.target.value)}
                       placeholder="Мастерская"
-                      className="w-full px-3 py-1.5 rounded-xl border text-xs focus:outline-none"
+                      className="w-full px-3 py-1.5 rounded-xl border text-base focus:outline-2 focus:outline-[var(--md-primary)]"
                       style={fieldStyle}
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                    <label className="text-sm" style={{ color: 'var(--muted)' }}>
                       Ссылка на мастера
                     </label>
                     <input
@@ -278,13 +383,13 @@ export function FursuitProfileView({
                       value={makerUrl}
                       onChange={(e) => setMakerUrl(e.target.value)}
                       placeholder="https://... или @ник"
-                      className="w-full px-3 py-1.5 rounded-xl border text-xs focus:outline-none"
+                      className="w-full px-3 py-1.5 rounded-xl border text-base focus:outline-2 focus:outline-[var(--md-primary)]"
                       style={fieldStyle}
                     />
                   </div>
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                  <label className="text-sm" style={{ color: 'var(--muted)' }}>
                     Голос в сьюте
                   </label>
                   <CustomSelect
@@ -302,7 +407,7 @@ export function FursuitProfileView({
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                  <label className="text-sm" style={{ color: 'var(--muted)' }}>
                     Описание и заметки
                   </label>
                   <textarea
@@ -310,176 +415,40 @@ export function FursuitProfileView({
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
                     placeholder="Особенности персонажа, характер и детали сьюта"
-                    className="w-full px-3 py-2 rounded-xl border text-xs leading-relaxed focus:outline-none"
+                    className="w-full px-3 py-2 rounded-xl border text-base leading-relaxed focus:outline-2 focus:outline-[var(--md-primary)]"
                     style={fieldStyle}
                   />
                 </div>
               </div>
-            ) : (
-              <>
-                <div className="flex items-start gap-4">
-                  <div
-                    className="w-16 h-16 md:w-20 md:h-20 rounded-2xl border overflow-hidden flex items-center justify-center text-2xl font-bold shrink-0 select-none"
-                    style={{
-                      backgroundColor: 'var(--surface-2)',
-                      borderColor: 'var(--accent-border)',
-                      color: 'var(--accent)',
-                    }}
-                  >
-                    {profile.avatarUrl ? (
-                      <img src={profile.avatarUrl} alt={characterName} className="w-full h-full object-cover block" />
-                    ) : (
-                      characterName.trim().charAt(0).toUpperCase() || 'Ф'
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <h1 className="text-2xl font-bold tracking-tight truncate">{characterName}</h1>
-                    <div className="text-xs mt-1.5 flex items-center flex-wrap gap-x-2 gap-y-1" style={{ color: 'var(--muted)' }}>
-                      {species && <span>{species}</span>}
-                      {suitType && (
-                        <>
-                          {species && <span>·</span>}
-                          <span>{suitType}</span>
-                        </>
-                      )}
-                      {maker && (
-                        <>
-                          {(species || suitType) && <span>·</span>}
-                          {makerHref ? (
-                            <a
-                              href={makerHref}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-0.5 hover:underline"
-                              style={{ color: 'var(--accent)' }}
-                            >
-                              <span>Мастер: {maker}</span>
-                              <ArrowUpRight className="w-3 h-3" />
-                            </a>
-                          ) : (
-                            <span>Мастер: {maker}</span>
-                          )}
-                        </>
-                      )}
-                    </div>
-                    {talksInSuit !== 'hidden' && (
-                      <div
-                        className="inline-flex items-center gap-1.5 mt-2 px-2.5 py-1 rounded-full text-[11px] border"
-                        style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-2)' }}
-                      >
-                        {talksInSuit === 'no' ? (
-                          <VolumeX className="w-3.5 h-3.5" style={{ color: 'var(--muted)' }} />
-                        ) : (
-                          <Volume2 className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                        )}
-                        <span>{talksLabel(talksInSuit)}</span>
-                      </div>
-                    )}
-                  </div>
-                </div>
+        </Reveal>
+      )}
 
-                {(note || profile.bio) && (
-                  <p className="text-[13.5px] leading-relaxed whitespace-pre-line" style={{ color: 'var(--text-2)' }}>
-                    {note || profile.bio}
-                  </p>
-                )}
-              </>
-            )}
-          </div>
-
-          {/* Interactive HEX Color Palette */}
-          <div className="space-y-2.5 pt-4 border-t" style={{ borderColor: 'var(--border)' }}>
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] uppercase tracking-wider font-semibold" style={{ color: 'var(--muted)' }}>
-                Палитра
-              </span>
-              {editing && palette.length < 12 && (
-                <button
-                  type="button"
-                  onClick={() => setPalette((p) => [...p, '#5e8eff'])}
-                  className="text-xs inline-flex items-center gap-1 cursor-pointer"
-                  style={{ color: 'var(--accent)' }}
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>добавить цвет</span>
-                </button>
-              )}
-            </div>
-
-            <div className="flex items-center flex-wrap gap-2">
-              {palette.map((hex, i) => (
-                <div key={`${hex}-${i}`}>
-                  {editing ? (
-                    <div
-                      className="flex items-center gap-1.5 px-2 py-1 rounded-full border"
-                      style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-                    >
-                      <input
-                        type="color"
-                        value={hex}
-                        onChange={(e) => {
-                          const next = [...palette];
-                          next[i] = e.target.value;
-                          setPalette(next);
-                        }}
-                        className="w-5 h-5 rounded-full border-0 bg-transparent cursor-pointer"
-                      />
-                      <span className="text-[10px] font-mono">{hex}</span>
-                      <button
-                        type="button"
-                        onClick={() => setPalette((p) => p.filter((_, idx) => idx !== i))}
-                        className="cursor-pointer ml-0.5"
-                        style={{ color: 'var(--danger)' }}
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(hex).catch(() => undefined);
-                        onCopySuccess(`Скопирован цвет ${hex}`);
-                      }}
-                      title={`Скопировать ${hex}`}
-                      className="inline-flex items-center gap-2 pr-2.5 pl-1 py-1 rounded-full border cursor-pointer transition-colors hover:border-[var(--accent-border)]"
-                      style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-                    >
-                      <span
-                        className="w-5 h-5 rounded-full border"
-                        style={{ backgroundColor: hex, borderColor: 'var(--border-strong)' }}
-                      />
-                      <span className="text-[11px] font-mono" style={{ color: 'var(--text-2)' }}>
-                        {hex}
-                      </span>
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* Right: Reference Sheet */}
-        <section
-          className="lg:col-span-7 rounded-[22px] border p-5 flex flex-col justify-between gap-3"
-          style={{
-            backgroundColor: 'var(--surface)',
-            borderColor: editing ? 'var(--border-strong)' : 'var(--border)',
-          }}
+      <div className="grid lg:grid-cols-12 gap-4">
+        {!editing && (note || profile.bio) && (
+          <Reveal as="section" className="lg:col-span-4 rounded-[28px] p-6" style={panel}>
+            <h2 className="font-brand text-[17px] mb-3">О персонаже</h2>
+            <p className="text-base leading-6 whitespace-pre-line" style={sub}>
+              {note || profile.bio}
+            </p>
+          </Reveal>
+        )}
+        <Reveal
+          as="section"
+          className={`rounded-[28px] p-6 flex flex-col gap-4 ${!editing && (note || profile.bio) ? 'lg:col-span-8' : 'lg:col-span-12'}`}
+          style={panel}
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold">Референс-лист</span>
-            <div className="flex items-center gap-1.5">
+            <h2 className="font-brand text-[17px]">Референс-лист</h2>
+            <div className="flex items-center gap-2">
               {fur.refSheetUrl && (
                 <button
                   type="button"
                   onClick={() => setRefViewerOpen(true)}
                   title="Открыть во весь экран"
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border cursor-pointer hover:border-[var(--accent-border)]"
-                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-2)' }}
+                  className="inline-flex items-center gap-2 h-10 px-4 rounded-full text-sm font-medium cursor-pointer"
+                  style={tonal}
                 >
-                  <Maximize2 className="w-3 h-3" />
+                  <Maximize2 className="w-[18px] h-[18px]" />
                   <span className="hidden sm:inline">На весь экран</span>
                 </button>
               )}
@@ -488,10 +457,10 @@ export function FursuitProfileView({
                   <button
                     type="button"
                     onClick={() => refInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs border cursor-pointer hover:border-[var(--accent-border)]"
-                    style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}
+                    className="inline-flex items-center gap-2 h-10 px-4 rounded-full text-sm font-medium cursor-pointer"
+                    style={tonal}
                   >
-                    <Upload className="w-3 h-3" />
+                    <Upload className="w-[18px] h-[18px]" />
                     <span>{fur.refSheetUrl ? 'Заменить' : 'Загрузить'}</span>
                   </button>
                   {fur.refSheetUrl && editing && (
@@ -499,10 +468,10 @@ export function FursuitProfileView({
                       type="button"
                       onClick={() => void onDeleteRefSheet()}
                       title="Удалить референс"
-                      className="w-7 h-7 rounded-full flex items-center justify-center cursor-pointer"
+                      className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer"
                       style={{ backgroundColor: 'var(--danger-soft)', color: 'var(--danger)' }}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-5 h-5" />
                     </button>
                   )}
                 </>
@@ -514,8 +483,8 @@ export function FursuitProfileView({
             <button
               type="button"
               onClick={() => setRefViewerOpen(true)}
-              className="w-full h-64 sm:h-80 rounded-2xl overflow-hidden cursor-zoom-in"
-              style={{ backgroundColor: 'var(--surface-2)' }}
+              className="w-full h-64 sm:h-[420px] rounded-[20px] overflow-hidden cursor-zoom-in"
+              style={{ backgroundColor: 'var(--md-surface-container-highest)' }}
             >
               <img src={fur.refSheetUrl} alt="Референс-лист" className="w-full h-full object-contain" />
             </button>
@@ -526,13 +495,13 @@ export function FursuitProfileView({
               className={`h-64 sm:h-80 rounded-2xl border-2 border-dashed flex flex-col items-center justify-center gap-2 text-xs ${
                 isOwner ? 'cursor-pointer hover:border-[var(--accent-border)]' : 'cursor-default'
               }`}
-              style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--surface-2)', color: 'var(--muted)' }}
+              style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--md-surface-container-highest)', color: 'var(--muted)' }}
             >
               <Upload className="w-5 h-5 opacity-60" />
               <span>{isOwner ? 'Нажми, чтобы загрузить референс-лист' : 'Референс пока не загружен'}</span>
             </button>
           )}
-        </section>
+        </Reveal>
       </div>
 
       {/* Interaction Rules: Можно / Нельзя (Inline Editable!) */}
@@ -540,24 +509,24 @@ export function FursuitProfileView({
         <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* Можно */}
           <div
-            className="rounded-[20px] border p-5 space-y-3"
-            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+            className="fyr-lift rounded-[28px] p-6 space-y-4"
+            style={panel}
           >
-            <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--accent)' }}>
+            <div className="flex items-center gap-3 font-brand text-[17px]" style={{ color: 'var(--accent)' }}>
               <span
-                className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0"
+                className="w-10 h-10 rounded-full flex items-center justify-center shrink-0"
                 style={{ backgroundColor: 'var(--accent-soft)' }}
               >
-                <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                <Check className="w-5 h-5 stroke-[2.5]" />
               </span>
               <span>Можно при встрече</span>
             </div>
 
             <ul className="space-y-2">
               {allowedRules.map((rule, idx) => (
-                <li key={idx} className="flex items-center justify-between gap-2 text-xs" style={{ color: 'var(--text)' }}>
+                <li key={idx} className="flex items-center justify-between gap-2 text-base" style={{ color: 'var(--text)' }}>
                   <span className="flex items-start gap-2 min-w-0">
-                    <Check className="w-3.5 h-3.5 shrink-0 mt-0.5" style={{ color: 'var(--accent)' }} />
+                    <Check className="w-5 h-5 shrink-0 mt-0.5" style={{ color: 'var(--accent)' }} />
                     <span>{rule}</span>
                   </span>
                   {editing && (
@@ -567,7 +536,7 @@ export function FursuitProfileView({
                       className="cursor-pointer shrink-0"
                       style={{ color: 'var(--danger)' }}
                     >
-                      <X className="w-3.5 h-3.5" />
+                      <X className="w-5 h-5" />
                     </button>
                   )}
                 </li>
@@ -588,7 +557,7 @@ export function FursuitProfileView({
                     }
                   }}
                   placeholder="Добавить пункт..."
-                  className="flex-1 px-2.5 py-1.5 rounded-xl border text-xs focus:outline-none"
+                  className="flex-1 px-2.5 py-1.5 rounded-xl border text-base focus:outline-2 focus:outline-[var(--md-primary)]"
                   style={fieldStyle}
                 />
                 <button
@@ -599,9 +568,9 @@ export function FursuitProfileView({
                     setNewAllowed('');
                   }}
                   className="px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer"
-                  style={{ backgroundColor: 'var(--accent)', color: '#fff' }}
+                  style={{ backgroundColor: 'var(--accent)', color: 'var(--md-surface)' }}
                 >
-                  <Plus className="w-3.5 h-3.5" />
+                  <Plus className="w-5 h-5" />
                 </button>
               </div>
             )}
@@ -609,24 +578,24 @@ export function FursuitProfileView({
 
           {/* Нельзя */}
           <div
-            className="rounded-[20px] border p-5 space-y-3"
-            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+            className="fyr-lift rounded-[28px] p-6 space-y-4"
+            style={panel}
           >
-            <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--danger)' }}>
+            <div className="flex items-center gap-3 font-brand text-[17px]" style={{ color: 'var(--danger)' }}>
               <span
-                className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0"
+                className="w-10 h-10 rounded-full flex items-center justify-center shrink-0"
                 style={{ backgroundColor: 'var(--danger-soft)' }}
               >
-                <Ban className="w-3.5 h-3.5" />
+                <Ban className="w-5 h-5" />
               </span>
               <span>Лучше не делать</span>
             </div>
 
             <ul className="space-y-2">
               {forbiddenRules.map((rule, idx) => (
-                <li key={idx} className="flex items-center justify-between gap-2 text-xs" style={{ color: 'var(--text)' }}>
+                <li key={idx} className="flex items-center justify-between gap-2 text-base" style={{ color: 'var(--text)' }}>
                   <span className="flex items-start gap-2 min-w-0">
-                    <Ban className="w-3.5 h-3.5 shrink-0 mt-0.5" style={{ color: 'var(--danger)' }} />
+                    <Ban className="w-5 h-5 shrink-0 mt-0.5" style={{ color: 'var(--danger)' }} />
                     <span>{rule}</span>
                   </span>
                   {editing && (
@@ -636,7 +605,7 @@ export function FursuitProfileView({
                       className="cursor-pointer shrink-0"
                       style={{ color: 'var(--danger)' }}
                     >
-                      <X className="w-3.5 h-3.5" />
+                      <X className="w-5 h-5" />
                     </button>
                   )}
                 </li>
@@ -657,7 +626,7 @@ export function FursuitProfileView({
                     }
                   }}
                   placeholder="Добавить ограничение..."
-                  className="flex-1 px-2.5 py-1.5 rounded-xl border text-xs focus:outline-none"
+                  className="flex-1 px-2.5 py-1.5 rounded-xl border text-base focus:outline-2 focus:outline-[var(--md-primary)]"
                   style={fieldStyle}
                 />
                 <button
@@ -668,9 +637,9 @@ export function FursuitProfileView({
                     setNewForbidden('');
                   }}
                   className="px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer"
-                  style={{ backgroundColor: 'var(--danger)', color: '#fff' }}
+                  style={{ backgroundColor: 'var(--danger)', color: 'var(--md-surface)' }}
                 >
-                  <Plus className="w-3.5 h-3.5" />
+                  <Plus className="w-5 h-5" />
                 </button>
               </div>
             )}
@@ -680,72 +649,47 @@ export function FursuitProfileView({
 
       {/* Suit Photos Gallery + Photos With Me Shortcut */}
       <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold">Фото сьюта</h2>
-          <div className="flex items-center gap-2">
-            {photosWithMe.length > 0 && (
-              <button
-                type="button"
-                onClick={onOpenAboutPhotos}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs border cursor-pointer hover:border-[var(--accent-border)]"
-                style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-2)' }}
-              >
-                <Images className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                <span>Фото со мной ({photosWithMe.length})</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onOpenSubmitWithMe}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs border cursor-pointer hover:border-[var(--accent-border)]"
-              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-2)' }}
-            >
-              <Upload className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-              <span>Прислать фото</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-5">
+          <h2 className="font-brand text-[23px] md:text-[26px]">Фото сьюта</h2>
+          {isOwner && (
+            <button type="button" onClick={() => suitInputRef.current?.click()} className={pill} style={filled}>
+              <Plus className="w-5 h-5" />
+              Добавить фото
             </button>
-            {isOwner && (
-              <button
-                type="button"
-                onClick={() => suitInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer"
-                style={{ backgroundColor: 'var(--accent)', color: '#fff' }}
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Добавить фото</span>
-              </button>
-            )}
-          </div>
+          )}
         </div>
 
         {suitPhotos.length === 0 ? (
           <div
-            className="rounded-2xl border border-dashed py-12 px-6 text-center text-xs"
-            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)', color: 'var(--muted)' }}
+            className="rounded-[28px] py-12 px-6 text-center text-base"
+            style={{ ...panel, ...sub }}
           >
             Фотографий сьюта пока нет
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+          <div className="flex flex-wrap gap-2">
             {suitPhotos.map((src, i) => {
               const id = extractSuitPhotoId(src);
               return (
-                <div
+                <Reveal
                   key={`${src}-${i}`}
-                  className="group relative aspect-[4/5] rounded-2xl overflow-hidden border"
-                  style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-2)' }}
+                  delay={(i % 5) * 70}
+                  className="group relative flex-auto h-[220px] md:h-[280px] min-w-[140px] max-w-full rounded-2xl overflow-hidden"
+                  style={{ backgroundColor: 'var(--md-surface-container-highest)' }}
                 >
-                  <img src={src} alt="" loading="lazy" className="w-full h-full object-cover block" />
+                  <img src={src} alt="" loading="lazy" className="h-full min-w-full max-w-none object-cover block transition-transform duration-500 group-hover:scale-105" />
                   {isOwner && editing && id && (
                     <button
                       type="button"
                       onClick={() => void onDeleteSuitPhoto(id)}
                       title="Удалить фото"
-                      className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/75 text-white hover:bg-rose-600 flex items-center justify-center cursor-pointer"
+                      className="absolute top-2 right-2 w-10 h-10 rounded-full flex items-center justify-center cursor-pointer"
+                      style={{ background: 'var(--md-surface)', color: 'var(--danger)' }}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-5 h-5" />
                     </button>
                   )}
-                </div>
+                </Reveal>
               );
             })}
           </div>
@@ -755,14 +699,15 @@ export function FursuitProfileView({
       {/* Fullscreen Refsheet Viewer */}
       {refViewerOpen && fur.refSheetUrl && (
         <div
-          className="fixed inset-0 z-50 bg-black flex items-center justify-center p-4"
+          className="animate-fade-in fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4"
           onClick={() => setRefViewerOpen(false)}
         >
           <button
             type="button"
             onClick={() => setRefViewerOpen(false)}
             aria-label="Закрыть"
-            className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
+            className="absolute top-4 right-4 w-10 h-10 rounded-full flex items-center justify-center cursor-pointer"
+            style={tonal}
           >
             <X className="w-5 h-5" />
           </button>

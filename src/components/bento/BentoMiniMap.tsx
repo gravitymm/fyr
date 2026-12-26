@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
-import { ArrowUpRight, Crosshair, MapPin, Minus, Plus } from 'lucide-react';
+import { ArrowUpRight, Crosshair, MapPin, Minus, Plus } from '../about/glyphs';
 import type { Photo } from '../../../shared/types';
 
 interface BentoMiniMapProps {
@@ -207,14 +207,14 @@ export function BentoMiniMap({
       const count = cluster.photos.length;
       const badgeHtml =
         count > 1
-          ? `<span style="position:absolute;top:-5px;right:-5px;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:#5e8eff;color:#fff;font-size:9px;font-weight:700;display:flex;align-items:center;justify-content:center;border:1.5px solid #14161b;box-shadow:0 2px 6px rgba(0,0,0,0.5);">${count}</span>`
+          ? `<span style="position:absolute;top:-5px;right:-5px;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:var(--md-primary);color:var(--md-on-primary);font-size:9px;font-weight:700;display:flex;align-items:center;justify-content:center;border:1.5px solid var(--md-surface);box-shadow:0 2px 6px rgba(0,0,0,0.5);">${count}</span>`
           : '';
 
       const icon = L.divIcon({
         className: 'fyr-map-pin',
         iconSize: [36, 36],
         iconAnchor: [18, 18],
-        html: `<div style="position:relative;width:36px;height:36px;border-radius:10px;border:2px solid #ffffff;background:#14161b;box-shadow:0 4px 12px rgba(0,0,0,0.55);overflow:visible;cursor:${interactive ? 'pointer' : 'default'};transition:transform 150ms ease;">
+        html: `<div style="position:relative;width:36px;height:36px;border-radius:14px;border:2px solid var(--md-primary);background:var(--md-surface);box-shadow:0 4px 12px rgba(0,0,0,0.55);overflow:visible;cursor:${interactive ? 'pointer' : 'default'};transition:transform 150ms ease;">
           <img src="${cover.thumbUrl.replace(/"/g, '&quot;')}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:8px;display:block;" />
           ${badgeHtml}
         </div>`,
@@ -258,10 +258,6 @@ export function BentoMiniMap({
         }`}
       />
 
-      {/* Subtle top/bottom vignette for readable overlays */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-14 z-[400] bg-gradient-to-b from-black/55 to-transparent" />
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 z-[400] bg-gradient-to-t from-black/75 via-black/30 to-transparent" />
-
       {/* Top badge + Open Full Map button */}
       <div className="pointer-events-none absolute top-3 inset-x-3 z-[410] flex items-center justify-between gap-2">
         <button
@@ -270,11 +266,11 @@ export function BentoMiniMap({
             e.stopPropagation();
             if (interactive) onOpenMap();
           }}
-          className={`pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-xs font-semibold text-white/95 min-w-0 max-w-[75%] transition-colors ${
-            interactive ? 'cursor-pointer hover:border-white/35' : 'cursor-default'
+          className={`pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--md-surface)] text-[var(--md-on-surface)] text-xs font-semibold min-w-0 max-w-[75%] transition-colors ${
+            interactive ? 'cursor-pointer' : 'cursor-default'
           }`}
         >
-          <MapPin className="w-3.5 h-3.5 shrink-0" style={{ color: '#60a5fa' }} />
+          <MapPin className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--md-primary)' }} />
           <span className="truncate">{title || 'Карта съёмок'}</span>
         </button>
 
@@ -287,7 +283,7 @@ export function BentoMiniMap({
             }}
             title="Открыть полную карту"
             aria-label="Открыть полную карту"
-            className="pointer-events-auto w-7 h-7 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-white flex items-center justify-center shrink-0 cursor-pointer transition-transform hover:scale-105 hover:border-white/35"
+            className="pointer-events-auto w-9 h-9 rounded-full bg-[var(--md-surface)] text-[var(--md-on-surface)] flex items-center justify-center shrink-0 cursor-pointer transition-transform hover:scale-105"
           >
             <ArrowUpRight className="w-3.5 h-3.5" />
           </button>
@@ -305,7 +301,7 @@ export function BentoMiniMap({
             onClick={() => mapRef.current?.zoomIn()}
             title="Приблизить"
             aria-label="Приблизить"
-            className="w-7 h-7 rounded-lg bg-black/65 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer hover:bg-black/80 hover:border-white/35 transition-colors"
+            className="w-9 h-9 rounded-full bg-[var(--md-surface)] text-[var(--md-on-surface)] flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)] transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
@@ -314,7 +310,7 @@ export function BentoMiniMap({
             onClick={() => mapRef.current?.zoomOut()}
             title="Отдалить"
             aria-label="Отдалить"
-            className="w-7 h-7 rounded-lg bg-black/65 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer hover:bg-black/80 hover:border-white/35 transition-colors"
+            className="w-9 h-9 rounded-full bg-[var(--md-surface)] text-[var(--md-on-surface)] flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)] transition-colors"
           >
             <Minus className="w-3.5 h-3.5" />
           </button>
@@ -324,7 +320,7 @@ export function BentoMiniMap({
               onClick={() => fitAllPoints(true)}
               title="Показать все точки"
               aria-label="Показать все точки"
-              className="w-7 h-7 rounded-lg bg-black/65 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer hover:bg-black/80 hover:border-white/35 transition-colors"
+              className="w-9 h-9 rounded-full bg-[var(--md-surface)] text-[var(--md-on-surface)] flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)] transition-colors"
             >
               <Crosshair className="w-3.5 h-3.5" />
             </button>
@@ -340,12 +336,12 @@ export function BentoMiniMap({
             e.stopPropagation();
             if (interactive) fitAllPoints(true);
           }}
-          className={`pointer-events-auto inline-flex items-baseline gap-1.5 px-2.5 py-1 rounded-full bg-black/65 backdrop-blur-md border border-white/15 ${
-            interactive ? 'cursor-pointer hover:border-white/35' : 'cursor-default'
+          className={`pointer-events-auto inline-flex items-baseline gap-1.5 px-2.5 py-1 rounded-full bg-[var(--md-surface)] text-[var(--md-on-surface)] ${
+            interactive ? 'cursor-pointer' : 'cursor-default'
           }`}
         >
-          <span className="text-sm font-bold font-mono tabular-nums text-white leading-none">{mapCount}</span>
-          <span className="text-[11px] text-white/80 leading-none">
+          <span className="text-sm font-bold tabular-nums tabular-nums leading-none">{mapCount}</span>
+          <span className="text-xs leading-none">
             {mapCount === 1 ? 'точка' : mapCount >= 2 && mapCount <= 4 ? 'точки' : 'точек'}
           </span>
         </button>
@@ -359,8 +355,8 @@ export function BentoMiniMap({
                 e.stopPropagation();
                 if (interactive) flyToPlace(pl);
               }}
-              className={`pointer-events-auto px-2 py-0.5 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-[10px] font-medium text-white/90 truncate max-w-[130px] ${
-                interactive ? 'cursor-pointer hover:border-white/35' : 'cursor-default'
+              className={`pointer-events-auto px-2 py-0.5 rounded-full bg-[var(--md-surface)] text-[var(--md-on-surface)] text-xs font-medium truncate max-w-[130px] ${
+                interactive ? 'cursor-pointer' : 'cursor-default'
               }`}
             >
               {pl}

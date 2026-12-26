@@ -1,6 +1,24 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, ExternalLink, Eye, EyeOff, Link2, X } from 'lucide-react';
 import { api } from '../api';
+import type { Photo } from '../../shared/types';
+import { Icon } from './m3/Icon';
+import {
+  AccessDialog,
+  AccessIcon,
+  CloseButton,
+  OutlinedField,
+  PhotoFan,
+  SwitchRow,
+  btn,
+  btnLarge,
+  dateAfter,
+  endOfDayIso,
+  errorTone,
+  filled,
+  mediumUrl,
+  shortDate,
+  tonal,
+} from './owner/AccessUi';
 
 export interface ShareTarget {
   kind: 'photo' | 'album' | 'collection';
@@ -18,24 +36,24 @@ interface ShareModalProps {
 
 type ExpiryPreset = 'never' | '1d' | '7d' | '30d' | '3m' | '1y' | 'custom';
 
-function computePresetDate(preset: ExpiryPreset): string {
-  if (preset === 'never' || preset === 'custom') return '';
-  const d = new Date();
-  if (preset === '1d') d.setDate(d.getDate() + 1);
-  else if (preset === '7d') d.setDate(d.getDate() + 7);
-  else if (preset === '30d') d.setDate(d.getDate() + 30);
-  else if (preset === '3m') d.setMonth(d.getMonth() + 3);
-  else if (preset === '1y') d.setFullYear(d.getFullYear() + 1);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+const PRESETS: Array<{ id: ExpiryPreset; label: string; date: () => string }> = [
+  { id: 'never', label: 'Всегда', date: () => '' },
+  { id: '1d', label: '1 день', date: () => dateAfter({ days: 1 }) },
+  { id: '7d', label: '7 дней', date: () => dateAfter({ days: 7 }) },
+  { id: '30d', label: '30 дней', date: () => dateAfter({ days: 30 }) },
+  { id: '3m', label: '3 месяца', date: () => dateAfter({ months: 3 }) },
+  { id: '1y', label: '1 год', date: () => dateAfter({ years: 1 }) },
+  { id: 'custom', label: 'Своя дата', date: () => dateAfter({ days: 7 }) },
+];
+
+export function ShareModal(props: ShareModalProps) {
+  if (!props.target) return null;
+  return <ShareDialog {...props} target={props.target} />;
 }
 
-export function ShareModal({ target, onClose, onCreated, onCopySuccess }: ShareModalProps) {
+function ShareDialog({ target, onClose, onCreated, onCopySuccess }: ShareModalProps & { target: ShareTarget }) {
   const [customSlug, setCustomSlug] = useState('');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [description, setDescription] = useState('');
   const [expiryPreset, setExpiryPreset] = useState<ExpiryPreset>('never');
   const [expiryDate, setExpiryDate] = useState('');
@@ -46,54 +64,38 @@ export function ShareModal({ target, onClose, onCreated, onCopySuccess }: ShareM
   const [error, setError] = useState<string | null>(null);
   const [createdUrl, setCreatedUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [photos, setPhotos] = useState<Photo[]>([]);
 
   useEffect(() => {
-    if (target) {
-      setCustomSlug('');
-      setPassword('');
-      setShowPassword(false);
-      setDescription('');
-      setExpiryPreset('never');
-      setExpiryDate('');
-      setShowMetadata(true);
-      setAllowDownload(true);
-      setSubmitting(false);
-      setError(null);
-      setCreatedUrl(null);
-      setCopied(false);
-    }
+    let cancelled = false;
+    const load =
+      target.kind === 'album'
+        ? api.getPhotos({ albumId: target.albumId })
+        : Promise.all((target.photoIds ?? []).slice(0, 4).map((id) => api.getPhoto(id)));
+    // Без превью окно работает как обычно
+    load.then((list) => !cancelled && setPhotos(list)).catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, [target]);
 
-  if (!target) return null;
-
-  const presets: Array<{ id: ExpiryPreset; label: string }> = [
-    { id: 'never', label: 'никогда' },
-    { id: '1d', label: 'через 1 день' },
-    { id: '7d', label: 'через 7 дней' },
-    { id: '30d', label: 'через 30 дней' },
-    { id: '3m', label: 'через 3 месяца' },
-    { id: '1y', label: 'через 1 год' },
-  ];
-
-  function selectPreset(id: ExpiryPreset) {
-    setExpiryPreset(id);
-    setExpiryDate(computePresetDate(id));
-  }
+  const count = target.kind === 'album' ? photos.length : (target.photoIds?.length ?? 0);
+  const taken = photos.reduce((max, p) => Math.max(max, Date.parse(p.takenAt || p.createdAt) || 0), 0);
+  const title = target.kind === 'album' ? target.label.replace(/^Альбом «(.*)»$/, '$1') : target.label;
+  const caption = [
+    { album: 'Альбом', collection: 'Подборка', photo: 'Фото' }[target.kind],
+    taken ? shortDate(new Date(taken).toISOString()) : '',
+    target.kind !== 'photo' && count ? `${count} фото` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!target || submitting) return;
+    if (submitting) return;
     setSubmitting(true);
     setError(null);
     try {
-      let expiresAt: string | null = null;
-      if (expiryDate) {
-        const endOfDay = new Date(`${expiryDate}T23:59:59`);
-        if (!Number.isNaN(endOfDay.getTime())) {
-          expiresAt = endOfDay.toISOString();
-        }
-      }
-
       const res = await api.createShare({
         kind: target.kind,
         albumId: target.albumId,
@@ -101,7 +103,7 @@ export function ShareModal({ target, onClose, onCreated, onCopySuccess }: ShareM
         customSlug: customSlug.trim() || undefined,
         password: password.trim() || undefined,
         description: description.trim() || undefined,
-        expiresAt,
+        expiresAt: endOfDayIso(expiryDate),
         showMetadata,
         allowDownload,
       });
@@ -136,301 +138,181 @@ export function ShareModal({ target, onClose, onCreated, onCopySuccess }: ShareM
   }
 
   return (
-    <div
-      className="fixed inset-0 z-[60] bg-black/75 flex items-center justify-center p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Создать ссылку общего доступа"
-      onClick={onClose}
+    <AccessDialog
+      label="Поделиться"
+      onClose={onClose}
+      className="md:max-w-[880px] bg-[var(--surface)] md:bg-[var(--surface-2)]"
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="animate-fade-in w-full max-w-md rounded-2xl border p-5 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto"
-        style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
-      >
-        {/* Header */}
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Link2 className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
+      <div className="md:grid md:grid-cols-[minmax(240px,320px)_minmax(0,1fr)] md:gap-6 px-4 pt-3 pb-safe-4 md:p-6">
+        {/* Что открываем: на компьютере веер, на телефоне лента */}
+        <div
+          className="group hidden md:flex flex-col rounded-[28px] p-6 overflow-hidden"
+          style={{ background: 'var(--surface)' }}
+        >
+          <div className="flex-1 min-h-[340px] flex items-center justify-center">
+            {photos.length > 0 ? (
+              <PhotoFan
+                urls={photos.slice(0, 3).map((p) => mediumUrl(p.thumbUrl))}
+                ringColor="var(--surface)"
+                className="w-full h-[316px] [--fan-l:-36%] [--fan-r:36%]"
+                sideClass="w-[176px] h-[264px] rounded-[24px]"
+                mainClass="w-[196px] h-[316px] rounded-[24px]"
+              />
+            ) : (
+              <span style={{ color: 'var(--text-2)' }}>
+                <Icon name="link" size={48} />
+              </span>
+            )}
+          </div>
+          <div className="font-brand text-[17px] break-words line-clamp-2">{title}</div>
+          <div className="text-base font-medium mt-1" style={{ color: 'var(--text-2)' }}>
+            {caption}
+          </div>
+        </div>
+
+        <div className="min-w-0 flex flex-col">
+          <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <h2 className="text-base font-semibold leading-tight" style={{ color: 'var(--text)' }}>
-                Создать ссылку общего доступа
-              </h2>
-              <div className="text-xs truncate mt-0.5" style={{ color: 'var(--muted)' }}>
+              <h2 className="font-brand text-[23px] md:text-[26px] md:leading-[36px]">{createdUrl ? 'Ссылка готова' : 'Поделиться'}</h2>
+              <div className="md:hidden text-base font-medium truncate" style={{ color: 'var(--text-2)' }}>
                 {target.label}
               </div>
             </div>
+            <span className="-mr-2 -mt-1">
+              <CloseButton onClick={onClose} />
+            </span>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Закрыть"
-            className="p-1 rounded-lg opacity-70 hover:opacity-100 cursor-pointer shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
 
-        {createdUrl ? (
-          <div className="space-y-4 pt-1">
-            <div
-              className="flex items-center gap-2 px-3 py-2.5 rounded-xl border font-mono text-xs"
-              style={{
-                backgroundColor: 'var(--surface-2)',
-                borderColor: 'var(--accent-border)',
-                color: 'var(--text)',
-              }}
-            >
-              <span className="truncate flex-1 select-all">{createdUrl}</span>
+          {photos.length > 0 && (
+            <div className="md:hidden flex gap-2 mt-4 h-24" aria-hidden="true">
+              {photos.slice(0, 4).map((p, i) => (
+                <img
+                  key={p.id}
+                  src={p.thumbUrl}
+                  alt=""
+                  className="fyr-rise min-w-0 h-full object-cover rounded-[20px]"
+                  style={{ flex: `${[136, 68, 92, 60][i]} 1 0`, animationDelay: `${i * 60}ms` }}
+                />
+              ))}
             </div>
+          )}
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => void handleCopyAgain()}
-                className="py-2.5 px-4 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
-                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-              >
-                {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                <span>{copied ? 'Скопировано' : 'Копировать'}</span>
+          {createdUrl ? (
+            <div className="fyr-rise flex-1 flex flex-col gap-4 mt-4">
+              <div className="flex items-center gap-4 min-h-14 px-4 py-3 rounded-2xl" style={tonal}>
+                <Icon name="link" />
+                <span className="flex-1 min-w-0 text-base break-all select-all">{createdUrl}</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => void handleCopyAgain()} className={`${btnLarge} flex-1`} style={filled}>
+                  <Icon name={copied ? 'check' : 'copy'} />
+                  {copied ? 'Скопировано' : 'Копировать'}
+                </button>
+                <a href={createdUrl} target="_blank" rel="noreferrer" className={`${btnLarge} flex-1`} style={tonal}>
+                  <AccessIcon name="external" size={24} />
+                  Открыть
+                </a>
+              </div>
+              <button type="button" onClick={onClose} className={`${btn} md:mt-auto self-end hover:bg-[var(--accent-soft)]`} style={{ color: 'var(--md-primary)' }}>
+                Готово
               </button>
-              <a
-                href={createdUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="py-2.5 px-4 rounded-full border text-xs font-medium flex items-center justify-center gap-1.5"
-                style={{
-                  backgroundColor: 'var(--surface-2)',
-                  borderColor: 'var(--border-strong)',
-                  color: 'var(--text)',
-                }}
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>Открыть</span>
-              </a>
             </div>
-          </div>
-        ) : (
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {/* Custom URL */}
-            <label className="block space-y-1.5">
-              <span className="text-xs font-medium" style={{ color: 'var(--text)' }}>
-                Свой URL-адрес
-              </span>
-              <div
-                className="flex items-center rounded-xl border overflow-hidden"
-                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-              >
-                <span className="pl-3 pr-1 text-xs font-mono shrink-0" style={{ color: 'var(--muted)' }}>
-                  /share/
-                </span>
-                <input
-                  type="text"
+          ) : (
+            <form onSubmit={handleSubmit} onChange={() => setError(null)} className="flex-1 flex flex-col mt-4 md:mt-3">
+              <div className="space-y-3 md:space-y-4">
+                <OutlinedField
+                  label="Адрес ссылки"
+                  icon={<Icon name="link" />}
+                  prefix="/share/"
                   value={customSlug}
                   onChange={(e) => setCustomSlug(e.target.value)}
-                  placeholder="slug"
-                  className="flex-1 py-2.5 pr-3 bg-transparent text-xs font-mono focus:outline-none"
-                  style={{ color: 'var(--text)' }}
+                  placeholder="случайный"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
                 />
+                <OutlinedField label="Описание" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Подпись к подборке" />
+                <OutlinedField label="Пароль" password value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Не задан" />
               </div>
-            </label>
 
-            {/* Password */}
-            <label className="block space-y-1.5">
-              <span className="text-xs font-medium" style={{ color: 'var(--text)' }}>
-                Пароль
-              </span>
-              <div className="relative">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Не задан"
-                  autoComplete="new-password"
-                  className="w-full px-3 py-2.5 pr-9 rounded-xl border text-xs focus:outline-none"
-                  style={{
-                    backgroundColor: 'var(--surface-2)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--text)',
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 opacity-65 hover:opacity-100 cursor-pointer"
-                  style={{ color: 'var(--muted)' }}
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </label>
-
-            {/* Description */}
-            <label className="block space-y-1.5">
-              <span className="text-xs font-medium" style={{ color: 'var(--text)' }}>
-                Описание
-              </span>
-              <input
-                type="text"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Подпись к подборке"
-                className="w-full px-3 py-2.5 rounded-xl border text-xs focus:outline-none"
-                style={{
-                  backgroundColor: 'var(--surface-2)',
-                  borderColor: 'var(--border)',
-                  color: 'var(--text)',
-                }}
-              />
-            </label>
-
-            {/* Expiration */}
-            <div className="space-y-2">
-              <span className="text-xs font-medium block" style={{ color: 'var(--text)' }}>
-                Истекает через
-              </span>
-              <input
-                type="date"
-                value={expiryDate}
-                onChange={(e) => {
-                  setExpiryDate(e.target.value);
-                  setExpiryPreset(e.target.value ? 'custom' : 'never');
-                }}
-                className="w-full px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none"
-                style={{
-                  backgroundColor: 'var(--surface-2)',
-                  borderColor: 'var(--border)',
-                  color: 'var(--text)',
-                }}
-              />
-              <div className="flex flex-wrap gap-1.5">
-                {presets.map((p) => {
-                  const active = expiryPreset === p.id;
+              <div className="text-base font-medium mt-4 mb-2">Сколько работает ссылка</div>
+              <div className="flex flex-wrap gap-x-2 gap-y-0 -my-1.5" role="group" aria-label="Сколько работает ссылка">
+                {PRESETS.map((p) => {
+                  const on = expiryPreset === p.id;
                   return (
                     <button
                       key={p.id}
                       type="button"
-                      onClick={() => selectPreset(p.id)}
-                      className="px-2.5 py-1 rounded-full border text-[11px] transition-colors cursor-pointer"
-                      style={
-                        active
-                          ? {
-                              backgroundColor: 'var(--accent-soft)',
-                              borderColor: 'var(--accent)',
-                              color: 'var(--accent)',
-                              fontWeight: 500,
-                            }
-                          : {
-                              backgroundColor: 'transparent',
-                              borderColor: 'var(--border-strong)',
-                              color: 'var(--text-secondary)',
-                            }
-                      }
+                      aria-pressed={on}
+                      onClick={() => {
+                        setExpiryPreset(p.id);
+                        setExpiryDate(p.date());
+                      }}
+                      className="group/chip h-11 flex items-center cursor-pointer"
                     >
-                      {p.label}
+                      <span
+                        data-on={on}
+                        className="fx-chip h-8 px-4 inline-flex items-center gap-1 text-sm font-medium border"
+                        style={on ? { ...tonal, borderColor: 'transparent' } : { borderColor: 'var(--md-outline-variant)', color: 'var(--text-2)' }}
+                      >
+                        <span className="fx-chip-check">
+                          <Icon name="check" size={18} />
+                        </span>
+                        {p.label}
+                      </span>
                     </button>
                   );
                 })}
               </div>
-            </div>
-
-            {/* Toggles: Show Metadata + Allow Download (NO add files toggle) */}
-            <div className="space-y-3 pt-1">
-              <label className="flex items-center justify-between gap-3 cursor-pointer select-none">
-                <span className="text-xs font-medium" style={{ color: 'var(--text)' }}>
-                  Показывать метаданные
-                </span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={showMetadata}
-                  onClick={() => setShowMetadata((v) => !v)}
-                  className="w-11 h-6 rounded-full p-0.5 transition-colors cursor-pointer relative shrink-0"
-                  style={{
-                    backgroundColor: showMetadata ? 'var(--accent)' : 'var(--surface-2)',
-                    border: '1px solid var(--border-strong)',
-                  }}
-                >
-                  <span
-                    className="block w-4.5 h-4.5 rounded-full transition-transform"
-                    style={{
-                      width: 18,
-                      height: 18,
-                      backgroundColor: showMetadata ? 'var(--accent-fg)' : 'var(--muted)',
-                      transform: showMetadata ? 'translateX(20px)' : 'translateX(0px)',
+              {expiryPreset === 'custom' && (
+                <div className="fyr-rise mt-3">
+                  <OutlinedField
+                    label="Работает до"
+                    type="date"
+                    value={expiryDate}
+                    min={dateAfter({})}
+                    onChange={(e) => {
+                      setExpiryDate(e.target.value);
+                      if (!e.target.value) setExpiryPreset('never');
                     }}
                   />
-                </button>
-              </label>
+                </div>
+              )}
 
-              <label className="flex items-center justify-between gap-3 cursor-pointer select-none">
-                <span className="text-xs font-medium" style={{ color: 'var(--text)' }}>
-                  Разрешить скачивание
-                </span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={allowDownload}
-                  onClick={() => setAllowDownload((v) => !v)}
-                  className="w-11 h-6 rounded-full p-0.5 transition-colors cursor-pointer relative shrink-0"
-                  style={{
-                    backgroundColor: allowDownload ? 'var(--accent)' : 'var(--surface-2)',
-                    border: '1px solid var(--border-strong)',
-                  }}
-                >
-                  <span
-                    className="block rounded-full transition-transform"
-                    style={{
-                      width: 18,
-                      height: 18,
-                      backgroundColor: allowDownload ? 'var(--accent-fg)' : 'var(--muted)',
-                      transform: allowDownload ? 'translateX(20px)' : 'translateX(0px)',
-                    }}
-                  />
-                </button>
-              </label>
-            </div>
-
-            {error && (
-              <div
-                className="px-3 py-2 rounded-xl border text-xs"
-                style={{
-                  backgroundColor: 'var(--private-bg)',
-                  borderColor: 'var(--private-border)',
-                  color: 'var(--private-text)',
-                }}
-              >
-                {error}
+              <div className="mt-4 space-y-1">
+                <SwitchRow
+                  label="Можно скачивать"
+                  checked={allowDownload}
+                  onChange={setAllowDownload}
+                  className="h-14 px-4 rounded-t-[20px] rounded-b-[4px] bg-[var(--surface-hover)] md:bg-[var(--surface)]"
+                />
+                <SwitchRow
+                  label="Показывать метаданные"
+                  checked={showMetadata}
+                  onChange={setShowMetadata}
+                  className="h-14 px-4 rounded-b-[20px] rounded-t-[4px] bg-[var(--surface-hover)] md:bg-[var(--surface)]"
+                />
               </div>
-            )}
 
-            {/* Footer Buttons */}
-            <div className="grid grid-cols-2 gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="py-2.5 px-4 rounded-full border text-xs font-medium cursor-pointer"
-                style={{
-                  backgroundColor: 'var(--surface-2)',
-                  borderColor: 'var(--border-strong)',
-                  color: 'var(--text)',
-                }}
-              >
-                Отменить
-              </button>
-              <button
-                type="submit"
-                disabled={submitting}
-                className="py-2.5 px-4 rounded-full text-xs font-semibold cursor-pointer disabled:opacity-50"
-                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-              >
-                {submitting ? 'Создаю...' : 'Создать ссылку'}
-              </button>
-            </div>
-          </form>
-        )}
+              {error && (
+                <div role="alert" className="fyr-rise mt-3 px-4 py-3 rounded-2xl text-sm" style={errorTone}>
+                  {error}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 mt-4 md:mt-6">
+                <button type="button" onClick={onClose} className={`${btn} max-md:hidden hover:bg-[var(--accent-soft)]`} style={{ color: 'var(--md-primary)' }}>
+                  Отмена
+                </button>
+                <button type="submit" disabled={submitting} className={`${btn} w-full !h-14 !text-base md:w-auto md:!h-11 md:!text-sm`} style={filled}>
+                  <Icon name="link" size={20} />
+                  {submitting ? 'Создаю...' : 'Создать ссылку'}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
       </div>
-    </div>
+    </AccessDialog>
   );
 }

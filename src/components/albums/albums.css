@@ -1,0 +1,119 @@
+/* Страницы альбомов: палитра Orange, фигуры Material 3, веер и переход карточки в альбом */
+
+/* Оттенок страницы берётся с обложки альбома (useCoverHue), по умолчанию оранжевый */
+@property --album-hue {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 52;
+}
+:root {
+  transition: --album-hue 1200ms var(--ease-emphasized);
+}
+
+.fyr-album-theme {
+  --md-surface: oklch(0.984 0.009 var(--album-hue));
+  --md-surface-container: oklch(0.949 0.023 var(--album-hue));
+  --md-surface-container-high: oklch(0.933 0.023 var(--album-hue));
+  --md-surface-container-highest: oklch(0.915 0.022 var(--album-hue));
+  --md-on-surface: oklch(0.226 0.016 var(--album-hue));
+  --md-on-surface-variant: oklch(0.399 0.023 var(--album-hue));
+  --md-primary: oklch(0.493 0.100 var(--album-hue));
+  --md-on-primary: #ffffff;
+  --md-primary-container: oklch(0.917 0.047 var(--album-hue));
+  --md-on-primary-container: oklch(0.231 0.062 var(--album-hue));
+  --md-secondary-container: oklch(0.917 0.047 var(--album-hue));
+  --md-on-secondary-container: oklch(0.226 0.040 var(--album-hue));
+  --md-tertiary: oklch(0.481 0.066 calc(var(--album-hue) + 58));
+  --md-outline: oklch(0.571 0.025 var(--album-hue));
+  --md-outline-variant: oklch(0.829 0.028 var(--album-hue));
+  /* Производные считаются там, где объявлены, поэтому повторяем их здесь */
+  --bg: var(--md-surface);
+  --surface: var(--md-surface-container);
+  --surface-2: var(--md-surface-container-high);
+  --surface-hover: var(--md-surface-container-highest);
+  --border: color-mix(in srgb, var(--md-on-surface) 8%, transparent);
+  --border-strong: color-mix(in srgb, var(--md-on-surface) 16%, transparent);
+  --text: var(--md-on-surface);
+  --text-2: var(--md-on-surface-variant);
+  --text-secondary: var(--md-on-surface-variant);
+  --muted: var(--md-outline);
+  --accent: var(--md-primary);
+  --accent-fg: var(--md-on-primary);
+  --accent-soft: color-mix(in srgb, var(--md-primary) 14%, transparent);
+  --accent-border: color-mix(in srgb, var(--md-primary) 42%, transparent);
+  --nav-pill: var(--md-secondary-container);
+  --header-bg: color-mix(in srgb, var(--md-surface) 90%, transparent);
+  background-color: var(--md-surface);
+  color: var(--md-on-surface);
+}
+
+.dark .fyr-album-theme {
+  --md-surface: oklch(0.191 0.017 var(--album-hue));
+  --md-surface-container: oklch(0.244 0.017 var(--album-hue));
+  --md-surface-container-high: oklch(0.285 0.016 var(--album-hue));
+  --md-surface-container-highest: oklch(0.330 0.018 var(--album-hue));
+  --md-on-surface: oklch(0.915 0.022 var(--album-hue));
+  --md-on-surface-variant: oklch(0.829 0.028 var(--album-hue));
+  --md-primary: oklch(0.835 0.102 var(--album-hue));
+  --md-on-primary: oklch(0.318 0.085 var(--album-hue));
+  --md-primary-container: oklch(0.405 0.092 var(--album-hue));
+  --md-on-primary-container: oklch(0.917 0.047 var(--album-hue));
+  --md-secondary-container: oklch(0.401 0.046 var(--album-hue));
+  --md-on-secondary-container: oklch(0.917 0.047 var(--album-hue));
+  --md-tertiary: oklch(0.826 0.074 calc(var(--album-hue) + 58));
+  --md-outline: oklch(0.657 0.026 var(--album-hue));
+  --md-outline-variant: oklch(0.399 0.023 var(--album-hue));
+}
+
+/* Фигуры: у всех одинаковое число вершин, поэтому одна плавно перетекает в другую */
+.fyr-shape {
+  clip-path: var(--shape);
+  transition: clip-path 520ms var(--ease-spring);
+}
+.group:hover .fyr-shape,
+.group:focus-visible .fyr-shape {
+  clip-path: var(--shape-hover, var(--shape));
+}
+
+/* Веер из пяти фото */
+.fyr-album-fan > img {
+  box-shadow: 0 0 0 8px var(--surface-2);
+  transition: transform 460ms var(--ease-spring);
+}
+.fyr-album-fan > [data-fan='-2'] { transform: translate(-123%, 8%) rotate(-16deg); }
+.fyr-album-fan > [data-fan='-1'] { transform: translate(-62%, 2%) rotate(-8deg); }
+.fyr-album-fan > [data-fan='1'] { transform: translate(62%, 2%) rotate(8deg); }
+.fyr-album-fan > [data-fan='2'] { transform: translate(123%, 8%) rotate(16deg); }
+.group:hover .fyr-album-fan > [data-fan='-2'] { transform: translate(-136%, 10%) rotate(-21deg); }
+.group:hover .fyr-album-fan > [data-fan='-1'] { transform: translate(-72%, 1%) rotate(-12deg); }
+.group:hover .fyr-album-fan > [data-fan='1'] { transform: translate(72%, 1%) rotate(12deg); }
+.group:hover .fyr-album-fan > [data-fan='2'] { transform: translate(136%, 10%) rotate(21deg); }
+.group:hover .fyr-album-fan > [data-fan='0'] { transform: scale(1.03); }
+
+/* Кнопки на карточке: где есть мышь, показываются при наведении */
+@media (hover: hover) {
+  .fyr-album-actions {
+    opacity: 0;
+    transition: opacity 200ms var(--ease-emphasized);
+  }
+  .fyr-album-tile:hover .fyr-album-actions,
+  .fyr-album-tile:focus-within .fyr-album-actions,
+  .fyr-album-actions[data-open='true'] {
+    opacity: 1;
+  }
+}
+
+/* Карточка раскрывается в страницу альбома */
+::view-transition-group(fyr-album-cover) {
+  animation-duration: 460ms;
+  animation-timing-function: var(--ease-emphasized);
+}
+::view-transition-old(fyr-album-cover),
+::view-transition-new(fyr-album-cover) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* Иначе кадр другой пропорции вылезает за рамку полупрозрачной тенью */
+  overflow: clip;
+  border-radius: 28px;
+}
