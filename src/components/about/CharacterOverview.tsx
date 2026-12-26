@@ -2,7 +2,7 @@
 // и для любого персонажа из архива (раздел поиска).
 import type { CSSProperties, ReactNode } from 'react';
 import type { SubjectCluster } from '../../../shared/types';
-import { Copy, Download, Link2, Send, Share2 } from './glyphs';
+import { Copy, Download, Link2, Share2 } from './glyphs';
 import { CountUp, Reveal, SplitButton } from './motion';
 import { FACE_SHAPES, Shape } from './shapes';
 import { filled, heroShade, heroTone, panel, pill, pillLarge, plural, sub, tonal } from './ui';
@@ -166,12 +166,6 @@ export function CharacterOverview({
                 onClick={() => void handleShare()}
                 menu={[
                   { label: 'Скопировать ссылку', Icon: Copy, onSelect: () => void copyLink() },
-                  {
-                    label: 'Отправить в Telegram',
-                    Icon: Send,
-                    onSelect: () =>
-                      window.open(`https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(name)}`, '_blank', 'noopener'),
-                  },
                   ...(zip ? [{ label: 'ZIP для веба', Icon: Download, onSelect: () => window.location.assign(zip.webUrl) }] : []),
                 ]}
               />
