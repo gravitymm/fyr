@@ -1,0 +1,329 @@
+/* Ивенты и «Фото со мной»: фигуры, движение и сиреневая палитра страницы ивента */
+
+/* Material 3, палитра Purple: светлая */
+.fyr-purple {
+  --md-surface: #fef7ff;
+  --md-surface-container: #f3ecf4;
+  --md-surface-container-high: #ede6ee;
+  --md-surface-container-highest: #e7e0e8;
+  --md-on-surface: #1d1b20;
+  --md-on-surface-variant: #4a454e;
+  --md-primary: #6b538c;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #eddcff;
+  --md-on-primary-container: #250e44;
+  --md-secondary-container: #ebddf7;
+  --md-on-secondary-container: #352d40;
+  --md-tertiary: #81515b;
+  --md-outline: #7b757f;
+  --md-outline-variant: #cbc4cf;
+}
+
+/* Тёмная, из макета */
+.dark .fyr-purple {
+  --md-surface: #151218;
+  --md-surface-container: #211e24;
+  --md-surface-container-high: #2c292f;
+  --md-surface-container-highest: #37333a;
+  --md-on-surface: #e7e0e8;
+  --md-on-surface-variant: #cbc4cf;
+  --md-primary: #d6bbfb;
+  --md-on-primary: #3b255a;
+  --md-primary-container: #523c73;
+  --md-on-primary-container: #eddcff;
+  --md-secondary-container: #4c4357;
+  --md-on-secondary-container: #ebddf7;
+  --md-tertiary: #f2b7c2;
+  --md-outline: #958e99;
+  --md-outline-variant: #4a454e;
+}
+
+/* Производные переменные считаются там, где объявлены, поэтому их нужно повторить */
+.fyr-purple {
+  --bg: var(--md-surface);
+  --surface: var(--md-surface-container);
+  --surface-2: var(--md-surface-container-high);
+  --surface-hover: var(--md-surface-container-highest);
+  --border: color-mix(in srgb, var(--md-on-surface) 8%, transparent);
+  --border-strong: color-mix(in srgb, var(--md-on-surface) 16%, transparent);
+  --text: var(--md-on-surface);
+  --text-2: var(--md-on-surface-variant);
+  --text-secondary: var(--md-on-surface-variant);
+  --muted: var(--md-outline);
+  --accent: var(--md-primary);
+  --accent-fg: var(--md-on-primary);
+  --accent-soft: color-mix(in srgb, var(--md-primary) 14%, transparent);
+  --accent-border: color-mix(in srgb, var(--md-primary) 42%, transparent);
+  --nav-pill: var(--md-secondary-container);
+  --header-bg: color-mix(in srgb, var(--md-surface) 90%, transparent);
+  background-color: var(--bg);
+  color: var(--text);
+}
+
+/* Фигуры */
+.fyrev-shape {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  mask-size: contain;
+  -webkit-mask-size: contain;
+  mask-position: center;
+  -webkit-mask-position: center;
+  mask-repeat: no-repeat;
+  -webkit-mask-repeat: no-repeat;
+  transition: opacity 260ms var(--ease-emphasized), rotate 700ms var(--ease-spring), scale 600ms var(--ease-spring);
+}
+.fyrev-shape-to {
+  opacity: 0;
+  scale: 0.7;
+  rotate: -40deg;
+}
+.fyrev-shape-photo,
+.fyrev-zoom {
+  transition: scale 700ms var(--ease-emphasized);
+}
+@media (hover: hover) {
+  .group:hover .fyrev-shape-from {
+    opacity: 0;
+    scale: 0.8;
+    rotate: 40deg;
+  }
+  .group:hover .fyrev-shape-to {
+    opacity: 1;
+    scale: 1.04;
+    rotate: 0deg;
+  }
+  .group:hover .fyrev-shape-photo,
+  .group:hover .fyrev-zoom {
+    scale: 1.06;
+  }
+}
+
+/* Собственное движение фигур: шаг на лепесток, биение, покачивание */
+@keyframes fyrevTick {
+  0%,
+  72% {
+    rotate: 0deg;
+  }
+  100% {
+    rotate: var(--step);
+  }
+}
+@keyframes fyrevBeat {
+  0%,
+  60%,
+  100% {
+    scale: 1;
+  }
+  70% {
+    scale: 1.14;
+  }
+  80% {
+    scale: 0.97;
+  }
+  88% {
+    scale: 1.08;
+  }
+}
+@keyframes fyrevSway {
+  from {
+    rotate: -5deg;
+  }
+  to {
+    rotate: 5deg;
+  }
+}
+@keyframes fyrevPopIn {
+  from {
+    opacity: 0;
+    transform: scale(0.3) rotate(-70deg);
+  }
+}
+.fyrev-shape-pop {
+  animation: fyrevPopIn 800ms var(--ease-spring) 120ms backwards;
+}
+.fyrev-shape-tick {
+  animation: fyrevPopIn 800ms var(--ease-spring) 120ms backwards, fyrevTick 4.5s var(--ease-spring) 1.2s infinite;
+}
+.fyrev-shape-beat {
+  animation: fyrevPopIn 800ms var(--ease-spring) 320ms backwards, fyrevBeat 3.6s ease-in-out 1.4s infinite;
+}
+.fyrev-shape-sway {
+  animation: fyrevPopIn 800ms var(--ease-spring) 120ms backwards, fyrevSway 3.8s ease-in-out 1s infinite alternate;
+}
+
+/* Появление по мере прокрутки: useReveal ставит data-shown */
+@keyframes fyrevSpringIn {
+  from {
+    opacity: 0;
+    transform: translateY(44px) scale(0.93);
+  }
+}
+.fyrev-in:not([data-shown]) {
+  opacity: 0;
+}
+.fyrev-in:not([data-shown]) .fyrev-shape-pop {
+  animation: none;
+}
+.fyrev-in[data-shown] {
+  animation: fyrevSpringIn 620ms cubic-bezier(0.22, 1.25, 0.36, 1) backwards;
+}
+
+/* Медленное движение кадра в больших фото */
+@keyframes fyrevDrift {
+  to {
+    transform: scale(1.08) translate(-1.5%, 1%);
+  }
+}
+.fyrev-drift {
+  animation: fyrevDrift 14s ease-in-out infinite alternate;
+}
+
+/* Снимок в просмотре приезжает с той стороны, куда листают */
+@keyframes fyrevSlide {
+  from {
+    transform: translateX(calc(var(--dir, 0) * 90px)) scale(0.94);
+  }
+}
+.fyrev-slide {
+  animation: fyrevSlide 480ms cubic-bezier(0.22, 1.25, 0.36, 1) backwards;
+}
+
+/* Выпадающее меню кнопки */
+@keyframes fyrevMenu {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.85);
+  }
+}
+.fyrev-menu {
+  transform-origin: top right;
+  animation: fyrevMenu 320ms var(--ease-spring) backwards;
+}
+
+/* Упругий отклик на нажатие */
+button.fyrev-card:active,
+button.fyrev-tile:active,
+button.fyrev-arch:active {
+  scale: 0.96;
+}
+
+/* Кнопка: круглая, при нажатии становится квадратнее */
+.fyrev-btn {
+  border-radius: 28px;
+}
+.fyrev-btn:active:not(:disabled) {
+  border-radius: 12px;
+}
+
+/* Карточка: угол меняется при наведении */
+.fyrev-card {
+  border-radius: 28px;
+  overflow: hidden;
+  transition: border-radius 420ms var(--ease-spring), background-color 200ms var(--ease-emphasized),
+    scale 320ms var(--ease-spring);
+}
+@media (hover: hover) {
+  .fyrev-card:hover {
+    border-radius: 36px;
+  }
+}
+
+/* Арка на фото: при наведении раскрывается в прямоугольник */
+.fyrev-arch {
+  border-radius: 50% 50% 28px 28px / var(--arch, 40%) var(--arch, 40%) 28px 28px;
+  overflow: hidden;
+  transition: border-radius 520ms var(--ease-emphasized), scale 320ms var(--ease-spring);
+}
+@media (hover: hover) {
+  .fyrev-arch:hover {
+    border-radius: 24% 24% 28px 28px / 18% 18% 28px 28px;
+  }
+}
+
+.fyrev-tile {
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--surface-2);
+  transition: border-radius 420ms var(--ease-spring), scale 320ms var(--ease-spring);
+}
+@media (hover: hover) {
+  .fyrev-tile:hover {
+    border-radius: 28px;
+  }
+}
+.fyrev-tile-tools {
+  opacity: 0;
+  transition: opacity 200ms var(--ease-emphasized);
+}
+.fyrev-tile:hover .fyrev-tile-tools,
+.fyrev-tile:focus-within .fyrev-tile-tools {
+  opacity: 1;
+}
+@media (hover: none) {
+  .fyrev-tile-tools {
+    opacity: 1;
+  }
+}
+
+.fyrev-field {
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface);
+  border: 2px solid transparent;
+  outline: none;
+  transition: border-color 200ms var(--ease-emphasized);
+}
+.fyrev-field:focus,
+.fyrev-field:focus-within {
+  border-color: var(--md-primary);
+}
+.dark .fyrev-field {
+  color-scheme: dark;
+}
+
+/* Окна и просмотр */
+@keyframes fyrevFade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fyrevSheet {
+  from {
+    opacity: 0;
+    transform: translateY(48px) scale(0.97);
+  }
+}
+.fyrev-scrim {
+  animation: fyrevFade 240ms var(--ease-emphasized) both;
+}
+.fyrev-sheet {
+  animation: fyrevSheet 420ms var(--ease-emphasized) both;
+}
+.fyrev-swap {
+  animation: fyrevFade 320ms var(--ease-emphasized) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fyrev-shape-pop,
+  .fyrev-drift,
+  .fyrev-slide,
+  .fyrev-menu,
+  .fyrev-in[data-shown] {
+    animation: none !important;
+  }
+  .fyrev-in:not([data-shown]) {
+    opacity: 1;
+  }
+}
+
+/* Подпись на снимке видна при наведении */
+.fyrev-tile-meta {
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 200ms var(--ease-emphasized), transform 420ms var(--ease-spring);
+}
+.fyrev-tile:hover .fyrev-tile-meta,
+.fyrev-tile:focus-within .fyrev-tile-meta {
+  opacity: 1;
+  transform: none;
+}
