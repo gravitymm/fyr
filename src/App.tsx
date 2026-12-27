@@ -64,6 +64,7 @@ import type {
   SharedCollection,
   ShareSummary,
   SubjectCluster,
+  BatchPhotoPatch,
 } from '../shared/types';
 
 const FALLBACK_ABOUT: AboutProfile = {
@@ -1188,7 +1189,8 @@ export default function App() {
   }
 
   async function handleBatchAction(payload: {
-    action: 'delete' | 'restore' | 'purge' | 'favorite' | 'private' | 'album' | 'place';
+    action: 'delete' | 'restore' | 'purge' | 'favorite' | 'private' | 'album' | 'place' | 'edit';
+    patch?: BatchPhotoPatch;
     value?: boolean;
     albumId?: string | null;
     place?: string;
@@ -1212,6 +1214,7 @@ export default function App() {
       else if (payload.action === 'private')
         pushToast(payload.value ? `Переведено в скрытое: ${res.affected}` : `Сделано публичными: ${res.affected}`);
       else if (payload.action === 'album') pushToast(`Обновлён альбом для ${res.affected} фото`);
+      else if (payload.action === 'edit') pushToast(`Изменено фото: ${res.affected}`);
       else if (payload.action === 'place') pushToast(`Обновлено место для ${res.affected} фото`);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Ошибка массового действия', 'error');

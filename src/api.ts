@@ -19,6 +19,7 @@ import type {
   SubjectReport,
   SubjectReportKind,
   SubjectSuggestion,
+  BatchPhotoPatch,
 } from '../shared/types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -288,7 +289,8 @@ export const api = {
 
   batchPhotos: (payload: {
     ids: string[];
-    action: 'delete' | 'restore' | 'purge' | 'favorite' | 'private' | 'album' | 'place';
+    action: 'delete' | 'restore' | 'purge' | 'favorite' | 'private' | 'album' | 'place' | 'edit';
+    patch?: BatchPhotoPatch;
     value?: boolean;
     albumId?: string | null;
     place?: string;
