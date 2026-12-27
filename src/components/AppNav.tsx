@@ -17,18 +17,19 @@ export type GallerySection =
   | 'shares'
   | 'trash';
 
-type NavId = 'home' | 'photos' | 'albums' | 'map' | 'events' | 'fyr';
+type NavId = 'home' | 'photos' | 'albums' | 'characters' | 'map' | 'events' | 'fyr';
 
 // Состав меню: порядок на компьютере и на телефоне меняется здесь.
 const NAV: Record<NavId, { label: string; path: string; icon: IconName; iconActive: IconName }> = {
   home: { label: 'Главная', path: '/', icon: 'home', iconActive: 'homeFill' },
   photos: { label: 'Фото', path: '/photos', icon: 'image', iconActive: 'imageFill' },
   albums: { label: 'Альбомы', path: '/albums', icon: 'folder', iconActive: 'folderFill' },
+  characters: { label: 'Персонажи', path: '/search', icon: 'groupSearch', iconActive: 'groupSearchFill' },
   map: { label: 'Карта', path: '/map', icon: 'pin', iconActive: 'pinFill' },
   events: { label: 'Ивенты', path: '/about/events', icon: 'event', iconActive: 'eventFill' },
   fyr: { label: 'Фыр', path: '/about', icon: 'person', iconActive: 'personFill' },
 };
-const DESKTOP_NAV: NavId[] = ['home', 'photos', 'albums', 'map', 'events', 'fyr'];
+const DESKTOP_NAV: NavId[] = ['home', 'photos', 'albums', 'characters', 'map', 'events', 'fyr'];
 const MOBILE_NAV: NavId[] = ['home', 'photos', 'albums', 'events', 'fyr'];
 
 const ABOUT_TABS: Array<{ id: AboutSubTab; label: string; path: string }> = [
@@ -42,6 +43,7 @@ function activeNav(tab: MainTab, sub: AboutSubTab, section: GallerySection, mobi
   if (tab === 'about') return sub === 'events' ? 'events' : 'fyr';
   if (section === 'home') return 'home';
   if (section === 'albums') return 'albums';
+  if (section === 'search') return mobile ? null : 'characters';
   if (section === 'map') return mobile ? 'photos' : 'map';
   if (section === 'all' || section === 'favorites' || section === 'private') return 'photos';
   if (section === 'shares' || section === 'trash') return 'fyr';
@@ -450,6 +452,7 @@ export function AppNav(props: AppNavProps) {
           style={{ background: 'var(--surface-2)', transformOrigin: 'top left' }}
         >
           {menuRow('heart', 'Избранное', () => onNavigate('/favorites'), counts.favorites || null)}
+          {menuRow('groupSearch', 'Персонажи', () => onNavigate('/search'))}
           {menuRow('pin', 'Карта', () => onNavigate('/map'), counts.map || null)}
           <div className="my-1 h-px" style={{ background: 'var(--md-outline-variant)' }} />
           {menuRow(
