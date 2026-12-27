@@ -13,6 +13,7 @@ import upload from '@material-symbols/svg-400/rounded/upload.svg?raw';
 import download from '@material-symbols/svg-400/rounded/download.svg?raw';
 import share from '@material-symbols/svg-400/rounded/share.svg?raw';
 import more from '@material-symbols/svg-400/rounded/more_horiz.svg?raw';
+import edit from '@material-symbols/svg-400/rounded/edit.svg?raw';
 import copy from '@material-symbols/svg-400/rounded/content_copy.svg?raw';
 import sparkle from '@material-symbols/svg-400/rounded/wand_stars.svg?raw';
 import globe from '@material-symbols/svg-400/rounded/public.svg?raw';
@@ -48,7 +49,7 @@ import personFill from '@material-symbols/svg-400/rounded/person-fill.svg?raw';
 
 const ICONS = {
   check, dropDown, calendar,
-  add, arrowBack, arrowRight, up, down, left, right, close, menu, search, upload, download, share, more, copy,
+  add, arrowBack, arrowRight, up, down, left, right, close, menu, search, upload, download, share, more, edit, copy,
   sparkle, globe, lock, link, trash, dark, light, keyboard, camera, eye, eyeOff, logout, like, likeFill, heart,
   heartFill, folder, folderFill, home, homeFill, image, imageFill, pin, pinFill, event, eventFill, person, personFill,
 };

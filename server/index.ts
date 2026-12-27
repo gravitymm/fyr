@@ -88,6 +88,7 @@ import {
   updateAlbum,
   updateEvent,
   updatePhoto,
+  updatePhotos,
   updateSubjectCluster,
   updateWithMePhoto,
   verifySharePassword,
@@ -133,7 +134,7 @@ import {
   consumeChunkedUpload,
   initChunkedUpload,
 } from './chunkedUpload.js';
-import type { AboutProfile, AuthStatus } from '../shared/types.js';
+import type { AboutProfile, AuthStatus, BatchPhotoPatch } from '../shared/types.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -710,6 +711,36 @@ app.post('/api/photos/batch', requireOwner, async (req, res) => {
     for (const id of ids) {
       if (updatePhoto(id, { place, lat, lng })) affected += 1;
     }
+  } else if (action === 'edit') {
+    const raw = body.patch && typeof body.patch === 'object' ? body.patch : {};
+    const text = (v: unknown) => (typeof v === 'string' ? v.trim() : undefined);
+    const coord = (v: unknown) => (v === null || (typeof v === 'number' && Number.isFinite(v)) ? v : undefined);
+    const patch: BatchPhotoPatch = {
+      title: text(raw.title) || undefined,
+      description: text(raw.description),
+      place: text(raw.place),
+      lat: coord(raw.lat),
+      lng: coord(raw.lng),
+      albumId: raw.albumId === null || typeof raw.albumId === 'string' ? raw.albumId || null : undefined,
+      isPrivate: typeof raw.isPrivate === 'boolean' ? raw.isPrivate : undefined,
+    };
+    if (raw.takenAt && typeof raw.takenAt === 'object') {
+      const dates = Object.entries(raw.takenAt as Record<string, unknown>);
+      if (dates.some(([, v]) => typeof v !== 'string' || Number.isNaN(Date.parse(v)))) {
+        res.status(400).json({ error: 'Некорректная дата съёмки' });
+        return;
+      }
+      patch.takenAt = Object.fromEntries(dates.map(([id, v]) => [id, new Date(v as string).toISOString()]));
+    }
+    if (patch.albumId && !listAlbums(true, true).some((a) => a.id === patch.albumId)) {
+      res.status(400).json({ error: 'Альбом не найден' });
+      return;
+    }
+    if (Object.values(patch).every((v) => v === undefined)) {
+      res.status(400).json({ error: 'Нечего менять' });
+      return;
+    }
+    affected = updatePhotos(ids, patch);
   } else {
     res.status(400).json({ error: 'Неизвестное действие' });
     return;

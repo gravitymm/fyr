@@ -30,6 +30,19 @@ export interface Photo {
   originalUrl: string;
 }
 
+/** Что поменять сразу у нескольких фото. Чего здесь нет, остаётся как было. */
+export interface BatchPhotoPatch {
+  title?: string;
+  description?: string;
+  place?: string;
+  lat?: number | null;
+  lng?: number | null;
+  albumId?: string | null;
+  isPrivate?: boolean;
+  /** Новая дата у каждого фото своя: id фото и время в ISO. */
+  takenAt?: Record<string, string>;
+}
+
 export interface Album {
   id: string;
   name: string;

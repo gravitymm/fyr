@@ -20,6 +20,7 @@ import type {
   SubjectReport,
   SubjectReportKind,
   SubjectSuggestion,
+  BatchPhotoPatch,
 } from '../shared/types.js';
 
 export const db = new DatabaseSync(config.dbPath);
@@ -1188,6 +1189,24 @@ export function updatePhoto(
   }
 
   return getPhotoById(id, true);
+}
+
+/** Одна правка на много фото: либо меняются все, либо ни одно. */
+export function updatePhotos(ids: string[], patch: BatchPhotoPatch): number {
+  const { takenAt, ...same } = patch;
+  let affected = 0;
+  db.exec('BEGIN');
+  try {
+    for (const id of new Set(ids)) {
+      const date = takenAt && Object.hasOwn(takenAt, id) ? takenAt[id] : undefined;
+      if (updatePhoto(id, { ...same, takenAt: date })) affected += 1;
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return affected;
 }
 
 export function softDeletePhoto(id: string): boolean {

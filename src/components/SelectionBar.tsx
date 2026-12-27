@@ -3,10 +3,10 @@ import { plural } from './albums/shared';
 import { Icon, type IconName } from './m3/Icon';
 import { PEOPLE_SHAPES, Shape } from './m3/shapes';
 import { OutlinedField, SwitchRow } from './owner/AccessUi';
+import { BatchEditDialog } from './owner/BatchEditDialog';
 import { cameraLabel } from './search/gearNames';
-import { MapPicker } from './MapPicker';
 import { useConfirm } from './ConfirmDialog';
-import type { Album, Photo } from '../../shared/types';
+import type { Album, BatchPhotoPatch, Photo } from '../../shared/types';
 
 const filled = { background: 'var(--md-primary)', color: 'var(--md-on-primary)' };
 const tonal = { background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' };
@@ -28,12 +28,10 @@ interface SelectionBarProps {
   onShareSelected: () => Promise<void>;
   onCreateAlbum: (payload: { name: string; description: string; isPrivate: boolean }) => Promise<Album>;
   onBatchAction: (payload: {
-    action: 'delete' | 'restore' | 'purge' | 'favorite' | 'private' | 'album' | 'place';
+    action: 'delete' | 'favorite' | 'album' | 'edit';
     value?: boolean;
     albumId?: string | null;
-    place?: string;
-    lat?: number | null;
-    lng?: number | null;
+    patch?: BatchPhotoPatch;
   }) => Promise<void>;
 }
 
@@ -54,29 +52,22 @@ export function SelectionBar({
   onBatchAction,
 }: SelectionBarProps) {
   const confirm = useConfirm();
-  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [albumMenuOpen, setAlbumMenuOpen] = useState(false);
   const [creatingAlbum, setCreatingAlbum] = useState(false);
   const [newAlbumName, setNewAlbumName] = useState('');
   const [newAlbumPrivate, setNewAlbumPrivate] = useState(false);
 
-  const [placeOpen, setPlaceOpen] = useState(false);
-  const [placeValue, setPlaceValue] = useState('');
-  const [mapVisible, setMapVisible] = useState(false);
-  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
-
   useEffect(() => {
     if (selectedPhotos.length === 0) {
-      setMoreMenuOpen(false);
+      setEditOpen(false);
       setAlbumMenuOpen(false);
-      setPlaceOpen(false);
     }
   }, [selectedPhotos.length]);
 
   if (selectedPhotos.length === 0) return null;
 
   const allFavorite = selectedPhotos.every((p) => p.isFavorite);
-  const allPrivate = selectedPhotos.every((p) => p.isPrivate);
   const allSelected = selectedPhotos.length >= totalCount && totalCount > 0;
 
   async function handleCreateAndMove(e: React.FormEvent) {
@@ -103,14 +94,8 @@ export function SelectionBar({
     sameCamera ? cameraLabel(camera) : '',
   ].filter(Boolean);
 
-  const toggle = (next: 'more' | 'album') => {
-    setPlaceOpen(false);
-    setAlbumMenuOpen(next === 'album' && !albumMenuOpen);
-    setMoreMenuOpen(next === 'more' && !moreMenuOpen);
-  };
-
   async function moveToTrash() {
-    setMoreMenuOpen(false);
+    setAlbumMenuOpen(false);
     const ok = await confirm({
       title: `Переместить в корзину (${count} шт.)?`,
       description: 'Фотографии будут храниться в корзине 30 дней, после чего удалятся автоматически.',
@@ -274,102 +259,6 @@ export function SelectionBar({
           </div>
         )}
 
-        {placeOpen && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              setPlaceOpen(false);
-              setMapVisible(false);
-              void onBatchAction({
-                action: 'place',
-                place: placeValue.trim() !== '' ? placeValue.trim() : undefined,
-                lat: coords ? coords.lat : undefined,
-                lng: coords ? coords.lng : undefined,
-              });
-              setPlaceValue('');
-              setCoords(null);
-            }}
-            className="fx-menu pointer-events-auto w-full max-w-[420px] rounded-[28px] p-4 shadow-2xl flex flex-col gap-3"
-            style={popover}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-brand text-[17px]">Место съёмки</span>
-              <button
-                type="button"
-                onClick={() => setMapVisible((v) => !v)}
-                className={`${textButton} -mr-2 inline-flex items-center gap-1.5`}
-                style={{ color: 'var(--md-primary)' }}
-              >
-                <Icon name="pin" size={20} />
-                {mapVisible ? 'Скрыть карту' : 'На карте'}
-              </button>
-            </div>
-            <OutlinedField
-              label="Город или локация"
-              autoFocus
-              value={placeValue}
-              onChange={(e) => setPlaceValue(e.target.value)}
-              placeholder="Например, Коптево"
-            />
-            {mapVisible && (
-              <MapPicker
-                lat={coords?.lat ?? null}
-                lng={coords?.lng ?? null}
-                theme={theme}
-                heightClass="h-44"
-                onChange={(next) => setCoords(next)}
-              />
-            )}
-            <div className="flex items-center justify-between gap-2">
-              {coords ? (
-                <button
-                  type="button"
-                  onClick={() => setCoords(null)}
-                  title="Убрать точку"
-                  className="h-10 pl-3 pr-2 rounded-full border text-sm tabular-nums inline-flex items-center gap-1 cursor-pointer"
-                  style={{ borderColor: 'var(--md-outline-variant)' }}
-                >
-                  {coords.lat.toFixed(3)}, {coords.lng.toFixed(3)}
-                  <Icon name="close" size={18} />
-                </button>
-              ) : (
-                <span />
-              )}
-              <span className="flex gap-1">
-                <button
-                  type="button"
-                  onClick={() => setPlaceOpen(false)}
-                  className="h-12 px-4 rounded-full text-sm font-medium cursor-pointer hover:bg-[var(--accent-soft)]"
-                  style={{ color: 'var(--md-primary)' }}
-                >
-                  Отмена
-                </button>
-                <button
-                  type="submit"
-                  disabled={busy || (!placeValue.trim() && !coords)}
-                  className="h-12 px-6 rounded-full text-sm font-medium cursor-pointer disabled:opacity-45"
-                  style={filled}
-                >
-                  Сохранить
-                </button>
-              </span>
-            </div>
-          </form>
-        )}
-
-        {moreMenuOpen && (
-          <div className="fx-menu pointer-events-auto w-72 rounded-2xl p-2 shadow-2xl" style={popover}>
-            {row(allPrivate ? 'globe' : 'lock', allPrivate ? 'Сделать публичными' : 'Скрыть в приватные', () => {
-              setMoreMenuOpen(false);
-              void onBatchAction({ action: 'private', value: !allPrivate });
-            })}
-            {row('pin', 'Указать место на карте', () => {
-              setMoreMenuOpen(false);
-              setPlaceOpen(true);
-            })}
-          </div>
-        )}
-
         <div
           className="fx-bar pointer-events-auto h-16 p-2 flex gap-0.5 sm:gap-1 rounded-[32px] shadow-xl"
           role="toolbar"
@@ -383,12 +272,27 @@ export function SelectionBar({
               allFavorite ? 'Убрать из избранного' : 'В избранное',
               () => void onBatchAction({ action: 'favorite', value: !allFavorite })
             )}
-          {isOwner && tool('folder', 'В альбом', () => toggle('album'), albumMenuOpen)}
+          {isOwner && tool('folder', 'В альбом', () => setAlbumMenuOpen((v) => !v), albumMenuOpen)}
           {allowDownload && tool('download', 'Скачать выбранные', onDownloadSelected)}
           {isOwner && tool('trash', 'Переместить в корзину', () => void moveToTrash())}
-          {isOwner && tool('more', 'Ещё действия', () => toggle('more'), moreMenuOpen)}
+          {isOwner &&
+            tool('edit', 'Изменить выбранные', () => {
+              setAlbumMenuOpen(false);
+              setEditOpen(true);
+            })}
         </div>
       </div>
+
+      {editOpen && isOwner && (
+        <BatchEditDialog
+          photos={selectedPhotos}
+          albums={albums}
+          theme={theme}
+          busy={busy}
+          onSave={(patch) => onBatchAction({ action: 'edit', patch })}
+          onClose={() => setEditOpen(false)}
+        />
+      )}
     </>
   );
 }
