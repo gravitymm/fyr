@@ -368,6 +368,7 @@ export function Lightbox({
         onNavigate(photos[photos.length - 1].id);
       } else if (e.code === 'KeyH') {
         e.preventDefault();
+        setMobileMenuOpen(false);
         setChromeHidden((v) => !v);
       } else if (e.code === 'KeyI' && allowMetadata) {
         e.preventDefault();
@@ -618,7 +619,7 @@ export function Lightbox({
       title={label}
       aria-label={label}
       aria-pressed={extra.pressed}
-      className={`w-12 h-12 shrink-0 rounded-full flex items-center justify-center cursor-pointer hover:bg-white/15 ${extra.className || ''}`}
+      className={`${extra.className || 'w-10 h-10 hover:bg-white/15'} shrink-0 rounded-full flex items-center justify-center cursor-pointer`}
     >
       <Icon name={icon} />
     </button>
@@ -644,7 +645,7 @@ export function Lightbox({
           download={`${photo.title}.jpg`}
           title="Скачать"
           aria-label="Скачать"
-          className="w-12 h-12 shrink-0 rounded-full flex items-center justify-center hover:bg-white/15"
+          className="w-10 h-10 shrink-0 rounded-full flex items-center justify-center hover:bg-white/15"
         >
           <Icon name="download" />
         </a>
@@ -655,7 +656,7 @@ export function Lightbox({
         onClick={() => photo.albumId && openAlbum(photo.albumId)}
         title={photo.albumName ? `Альбом «${photo.albumName}»` : 'Без альбома'}
         aria-label={photo.albumName ? `Открыть альбом ${photo.albumName}` : 'Без альбома'}
-        className="w-12 h-12 shrink-0 rounded-full flex items-center justify-center enabled:cursor-pointer enabled:hover:bg-white/15 disabled:opacity-35"
+        className="w-10 h-10 shrink-0 rounded-full flex items-center justify-center enabled:cursor-pointer enabled:hover:bg-white/15 disabled:opacity-35"
       >
         <Icon name="folder" />
       </button>
@@ -670,13 +671,12 @@ export function Lightbox({
         setInfoOpen((v) => !v);
       }}
       aria-pressed={infoOpen}
-      className="h-10 px-4 shrink-0 text-sm font-medium cursor-pointer whitespace-nowrap"
+      className="h-10 px-3.5 md:px-4 mx-0.5 shrink-0 text-sm font-medium cursor-pointer whitespace-nowrap"
       style={{
         borderRadius: infoOpen ? 12 : 20,
-        ...(
-        infoOpen
+        ...(infoOpen
           ? { background: 'var(--md-primary)', color: 'var(--md-on-primary)' }
-          : { background: 'rgba(255, 255, 255, 0.16)' }),
+          : { background: 'rgba(255, 255, 255, 0.18)', color: '#ffffff' }),
       }}
     >
       О снимке
@@ -722,6 +722,9 @@ export function Lightbox({
   };
 
   const chromeClass = `fyr-viewer-chrome ${chromeHidden ? 'opacity-0 pointer-events-none invisible' : 'opacity-100'}`;
+  const chromeInteractive = chromeHidden ? 'pointer-events-none' : 'pointer-events-auto';
+  const chromePill =
+    'rounded-full bg-black/48 backdrop-blur-md border border-white/12 shadow-[0_4px_20px_rgba(0,0,0,0.38)] text-white';
 
   // Лента миниатюр: окно вокруг текущего снимка, чтобы не рисовать весь архив
   const stripStart = Math.max(0, index - 14);
@@ -743,30 +746,45 @@ export function Lightbox({
       </div>
 
       <div className="flex-1 relative flex flex-col min-w-0 min-h-0">
-        <div className={`absolute top-0 inset-x-0 z-30 h-16 px-2 md:px-4 flex items-center justify-between gap-2 ${chromeClass} ${chromeHidden ? '-translate-y-6' : ''}`}>
-          <div className="flex items-center gap-2 min-w-0">
+        {/* Мягкие градиентные подложки, чтобы плавающие кнопки читались поверх светлых снимков */}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute top-0 inset-x-0 z-20 h-24 ${chromeClass}`}
+          style={{ background: 'linear-gradient(to bottom, rgba(0, 0, 0, 0.52) 0%, rgba(0, 0, 0, 0.18) 55%, transparent 100%)' }}
+        />
+        <div
+          aria-hidden="true"
+          className={`md:hidden pointer-events-none absolute bottom-0 inset-x-0 z-20 h-28 ${chromeClass}`}
+          style={{ background: 'linear-gradient(to top, rgba(0, 0, 0, 0.6) 0%, rgba(0, 0, 0, 0.22) 55%, transparent 100%)' }}
+        />
+
+        <div className={`pointer-events-none absolute top-0 inset-x-0 z-30 h-16 px-2.5 md:px-4 flex items-center justify-between gap-2 ${chromeClass} ${chromeHidden ? '-translate-y-6' : ''}`}>
+          <div className={`${chromeInteractive} ${chromePill} flex items-center gap-1 p-1 ${index >= 0 || isZoomed ? 'pr-3.5' : ''} min-w-0`}>
             {iconButton('arrowBack', 'Назад', onClose)}
             {index >= 0 && (
-              <span className="text-sm font-medium tabular-nums whitespace-nowrap">
+              <span className="text-sm font-medium tabular-nums whitespace-nowrap pl-1">
                 {index + 1} из {photos.length}
               </span>
             )}
             {isZoomed && (
-              <button type="button" onClick={resetZoom} title="Сбросить масштаб" className="px-3 h-8 rounded-full bg-white/15 text-xs cursor-pointer">
+              <button type="button" onClick={resetZoom} title="Сбросить масштаб" className="ml-1 px-2.5 h-8 rounded-full bg-white/15 hover:bg-white/25 text-xs font-medium cursor-pointer">
                 {Math.round(scale * 100)}%
               </button>
             )}
           </div>
 
-          <div className="flex items-center gap-1 shrink-0 relative">
-            <div className="hidden md:flex items-center gap-1">
+          <div className={`${chromeInteractive} ${chromePill} flex items-center gap-0.5 p-1 shrink-0 relative`}>
+            <div className="hidden md:flex items-center gap-0.5">
               {actions}
               {infoButton}
             </div>
             {iconButton('more', 'Ещё действия', () => setMobileMenuOpen((v) => !v), { pressed: mobileMenuOpen })}
 
             {mobileMenuOpen && (
-              <div className="fyr-pop absolute right-0 top-14 w-64 rounded-2xl p-2 shadow-2xl z-50" style={{ background: 'var(--md-surface-container-high)' }}>
+              <div
+                className="fyr-pop absolute right-0 top-14 w-64 rounded-2xl p-2 shadow-2xl z-50 border border-white/10"
+                style={{ background: 'var(--md-surface-container-high)', color: 'var(--md-on-surface)' }}
+              >
                 {menuItem('copy', 'Копировать снимок', () => void onCopyPhoto(photo))}
                 {onFindSimilar && menuItem('sparkle', 'Найти похожие', () => onFindSimilar(photo))}
                 {isOwner && (
@@ -785,9 +803,11 @@ export function Lightbox({
         </div>
 
         {/* Действия на телефоне — внизу */}
-        <div className={`md:hidden absolute bottom-0 inset-x-0 z-30 h-20 px-2 flex items-center justify-around pb-safe ${chromeClass} ${chromeHidden ? 'translate-y-6' : ''}`}>
-          {actions}
-          {infoButton}
+        <div className={`md:hidden pointer-events-none absolute bottom-0 inset-x-0 z-30 px-2 pt-2 pb-safe-4 flex items-center justify-center ${chromeClass} ${chromeHidden ? 'translate-y-6' : ''}`}>
+          <div className={`${chromeInteractive} ${chromePill} max-w-full flex items-center justify-around gap-0.5 p-1`}>
+            {actions}
+            {infoButton}
+          </div>
         </div>
 
         {/* Узкая лента слева, на телефоне её нет */}
@@ -798,7 +818,7 @@ export function Lightbox({
               aria-label="Предыдущее фото"
               disabled={!hasPrev}
               onClick={() => onNavigate(photos[index - 1].id)}
-              className="w-10 h-10 shrink-0 rounded-full bg-white/15 flex items-center justify-center cursor-pointer disabled:opacity-30"
+              className="w-10 h-10 shrink-0 rounded-full bg-black/48 backdrop-blur-md border border-white/12 text-white flex items-center justify-center cursor-pointer hover:bg-black/68 disabled:opacity-30"
             >
               <Icon name="up" />
             </button>
@@ -820,7 +840,7 @@ export function Lightbox({
                       aria-label={p.title}
                       aria-current={active}
                       onClick={() => onNavigate(p.id)}
-                      className={`fyr-viewer-thumb h-11 shrink-0 rounded-lg overflow-hidden cursor-pointer ${active ? 'ring-2 ring-white' : ''}`}
+                      className={`fyr-viewer-thumb h-11 shrink-0 rounded-lg overflow-hidden cursor-pointer shadow-md ${active ? 'ring-2 ring-white' : ''}`}
                     >
                       <img src={p.thumbUrl} alt="" loading="lazy" className="w-full h-full object-cover" />
                     </button>
@@ -833,7 +853,7 @@ export function Lightbox({
               aria-label="Следующее фото"
               disabled={!hasNext}
               onClick={() => onNavigate(photos[index + 1].id)}
-              className="w-10 h-10 shrink-0 rounded-full bg-white/15 flex items-center justify-center cursor-pointer disabled:opacity-30"
+              className="w-10 h-10 shrink-0 rounded-full bg-black/48 backdrop-blur-md border border-white/12 text-white flex items-center justify-center cursor-pointer hover:bg-black/68 disabled:opacity-30"
             >
               <Icon name="down" />
             </button>
@@ -841,8 +861,8 @@ export function Lightbox({
         )}
 
         <div
-          className={`relative flex-1 min-h-0 ${
-            chromeHidden ? 'py-0 px-0' : `pt-16 pb-20 md:pb-4 ${strip.length > 1 ? 'md:pl-[88px] md:pr-4' : 'md:px-4'}`
+          className={`relative flex-1 min-h-0 py-0 ${
+            chromeHidden || strip.length <= 1 ? 'px-0' : 'px-0 md:pl-[88px]'
           }`}
           style={{ transition: 'padding 320ms var(--ease-emphasized)' }}
         >
@@ -927,7 +947,7 @@ export function Lightbox({
             <div
               role="status"
               aria-label="Загрузка фото"
-              className="fyr-viewer-spinner pointer-events-none absolute right-4 bottom-4 z-20 w-10 h-10 rounded-full bg-black/60 flex items-center justify-center text-white"
+              className={`fyr-viewer-spinner pointer-events-none absolute right-4 ${chromeHidden ? 'bottom-4' : 'bottom-20 md:bottom-4'} z-20 w-10 h-10 rounded-full bg-black/60 flex items-center justify-center text-white`}
             >
               <Loader2 className="w-5 h-5 animate-spin" />
             </div>
@@ -938,7 +958,7 @@ export function Lightbox({
             <div
               role="status"
               aria-label="Загрузка оригинала"
-              className="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-xs text-zinc-100 shadow-lg"
+              className={`pointer-events-none absolute ${chromeHidden ? 'bottom-5' : 'bottom-20 md:bottom-5'} left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-xs text-zinc-100 shadow-lg`}
             >
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
               <span>Загрузка оригинала…</span>
@@ -988,7 +1008,10 @@ export function Lightbox({
                 return;
               }
               if (clickTimer.current) window.clearTimeout(clickTimer.current);
-              clickTimer.current = window.setTimeout(() => setChromeHidden((v) => !v), 240);
+              clickTimer.current = window.setTimeout(() => {
+                setMobileMenuOpen(false);
+                setChromeHidden((v) => !v);
+              }, 240);
             }}
             onDoubleClick={(e) => {
               e.stopPropagation();
@@ -1010,7 +1033,15 @@ export function Lightbox({
                   const name = sub.clusterName?.trim() || '';
                   const label = name || 'страницу персонажа';
                   const canOpen = Boolean(sub.clusterId && onOpenSubject);
-                  const placeAbove = sub.box.y + sub.box.h > 0.84;
+                  const canPlaceBelow = sub.box.y + sub.box.h <= 0.8;
+                  const canPlaceAbove = sub.box.y >= 0.16;
+                  const tooltipPos = canPlaceBelow
+                    ? 'top-full mt-2'
+                    : canPlaceAbove
+                      ? 'bottom-full mb-2'
+                      : chromeHidden
+                        ? 'bottom-3'
+                        : 'bottom-20 md:bottom-4';
                   const centerX = sub.box.x + sub.box.w / 2;
                   const horizAlign =
                     centerX < 0.16 ? 'left-0' : centerX > 0.84 ? 'right-0' : 'left-1/2 -translate-x-1/2';
@@ -1053,9 +1084,7 @@ export function Lightbox({
                     >
                       {isActive && (
                         <span
-                          className={`absolute ${horizAlign} ${
-                            placeAbove ? 'bottom-full mb-2' : 'top-full mt-2'
-                          } inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap bg-zinc-950/90 text-white border border-sky-400/50 backdrop-blur-md shadow-xl`}
+                          className={`absolute ${horizAlign} ${tooltipPos} inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap bg-zinc-950/90 text-white border border-sky-400/50 backdrop-blur-md shadow-xl`}
                         >
                           {sub.cropUrl && (
                             <img
@@ -1109,7 +1138,7 @@ export function Lightbox({
                   <Pencil className="w-5 h-5" />
                 </button>
               )}
-              {iconButton('close', 'Скрыть панель', () => setInfoOpen(false))}
+              {iconButton('close', 'Скрыть панель', () => setInfoOpen(false), { className: 'w-12 h-12 hover:bg-white/10' })}
             </div>
           </div>
 

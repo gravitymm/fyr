@@ -545,6 +545,7 @@ html.vt-photo.vt-close::view-transition-old(root) {
   position: relative;
   flex-shrink: 0;
   width: min(100cqw, 100cqh * var(--ratio));
+  height: min(100cqh, 100cqw / var(--ratio));
   aspect-ratio: var(--ratio);
 }
 @keyframes fxTurnPage {
