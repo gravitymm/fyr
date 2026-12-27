@@ -3810,6 +3810,28 @@ export function listAllPhotoFilesForZip(options: { hidePrivate: boolean }): ZipP
     .all() as unknown as ZipPhotoRow[];
 }
 
+export function listPhotoFilesByIdsForZip(photoIds: string[]): ZipPhotoRow[] {
+  const uniqueIds = Array.from(new Set(photoIds.map((id) => id.trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) return [];
+  const rows: ZipPhotoRow[] = [];
+  const chunkSize = 400;
+  for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+    const chunk = uniqueIds.slice(i, i + chunkSize);
+    const placeholders = chunk.map(() => '?').join(',');
+    const part = db
+      .prepare(`
+        SELECT p.id, p.title, p.filename, p.original_name, a.name AS album_name, p.is_private
+        FROM photos p
+        LEFT JOIN albums a ON a.id = p.album_id
+        WHERE p.id IN (${placeholders}) AND p.deleted_at IS NULL
+        ORDER BY COALESCE(p.taken_at, p.created_at) DESC, p.created_at DESC
+      `)
+      .all(...chunk) as unknown as ZipPhotoRow[];
+    rows.push(...part);
+  }
+  return rows;
+}
+
 export function listAlbumPhotoFilesForZip(
   albumId: string,
   options: { isOwner: boolean; hidePrivate: boolean }

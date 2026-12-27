@@ -25,6 +25,7 @@ interface SelectionBarProps {
   onSelectAll: () => void;
   onClear: () => void;
   onDownloadSelected: () => void;
+  onDownloadSelectedZip?: (quality: 'original' | 'web') => void;
   onShareSelected: () => Promise<void>;
   onCreateAlbum: (payload: { name: string; description: string; isPrivate: boolean }) => Promise<Album>;
   onBatchAction: (payload: {
@@ -47,6 +48,7 @@ export function SelectionBar({
   onSelectAll,
   onClear,
   onDownloadSelected,
+  onDownloadSelectedZip,
   onShareSelected,
   onCreateAlbum,
   onBatchAction,
@@ -54,6 +56,7 @@ export function SelectionBar({
   const confirm = useConfirm();
   const [editOpen, setEditOpen] = useState(false);
   const [albumMenuOpen, setAlbumMenuOpen] = useState(false);
+  const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
   const [creatingAlbum, setCreatingAlbum] = useState(false);
   const [newAlbumName, setNewAlbumName] = useState('');
   const [newAlbumPrivate, setNewAlbumPrivate] = useState(false);
@@ -62,6 +65,9 @@ export function SelectionBar({
     if (selectedPhotos.length === 0) {
       setEditOpen(false);
       setAlbumMenuOpen(false);
+      setDownloadMenuOpen(false);
+    } else if (selectedPhotos.length === 1) {
+      setDownloadMenuOpen(false);
     }
   }, [selectedPhotos.length]);
 
@@ -259,6 +265,53 @@ export function SelectionBar({
           </div>
         )}
 
+        {downloadMenuOpen && isOwner && onDownloadSelectedZip && selectedPhotos.length > 1 && (
+          <div
+            role="menu"
+            className="fx-menu pointer-events-auto w-72 rounded-2xl p-2 shadow-2xl"
+            style={{ background: 'var(--md-surface-container-high)', transformOrigin: 'bottom center' }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setDownloadMenuOpen(false);
+                onDownloadSelectedZip('original');
+              }}
+              className="w-full flex items-center gap-3 min-h-14 px-3 py-2 rounded-xl text-left cursor-pointer hover:bg-[var(--surface-hover)]"
+            >
+              <Icon name="download" size={22} />
+              <div className="min-w-0">
+                <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
+                  Оригиналы (ZIP)
+                </div>
+                <div className="text-xs" style={{ color: 'var(--text-2)' }}>
+                  Полное качество, {selectedPhotos.length} фото
+                </div>
+              </div>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setDownloadMenuOpen(false);
+                onDownloadSelectedZip('web');
+              }}
+              className="w-full flex items-center gap-3 min-h-14 px-3 py-2 rounded-xl text-left cursor-pointer hover:bg-[var(--surface-hover)]"
+            >
+              <Icon name="image" size={22} />
+              <div className="min-w-0">
+                <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
+                  Для соцсетей (ZIP)
+                </div>
+                <div className="text-xs" style={{ color: 'var(--text-2)' }}>
+                  Лёгкий WebP, скачается быстрее
+                </div>
+              </div>
+            </button>
+          </div>
+        )}
+
         <div
           className="fx-bar pointer-events-auto h-16 p-2 flex gap-0.5 sm:gap-1 rounded-[32px] shadow-xl"
           role="toolbar"
@@ -272,12 +325,37 @@ export function SelectionBar({
               allFavorite ? 'Убрать из избранного' : 'В избранное',
               () => void onBatchAction({ action: 'favorite', value: !allFavorite })
             )}
-          {isOwner && tool('folder', 'В альбом', () => setAlbumMenuOpen((v) => !v), albumMenuOpen)}
-          {allowDownload && tool('download', 'Скачать выбранные', onDownloadSelected)}
+          {isOwner &&
+            tool(
+              'folder',
+              'В альбом',
+              () => {
+                setDownloadMenuOpen(false);
+                setAlbumMenuOpen((v) => !v);
+              },
+              albumMenuOpen
+            )}
+          {allowDownload &&
+            tool(
+              'download',
+              isOwner && onDownloadSelectedZip && selectedPhotos.length > 1
+                ? 'Скачать выбранные архивом'
+                : 'Скачать выбранные',
+              () => {
+                if (isOwner && onDownloadSelectedZip && selectedPhotos.length > 1) {
+                  setAlbumMenuOpen(false);
+                  setDownloadMenuOpen((v) => !v);
+                } else {
+                  onDownloadSelected();
+                }
+              },
+              downloadMenuOpen
+            )}
           {isOwner && tool('trash', 'Переместить в корзину', () => void moveToTrash())}
           {isOwner &&
             tool('edit', 'Изменить выбранные', () => {
               setAlbumMenuOpen(false);
+              setDownloadMenuOpen(false);
               setEditOpen(true);
             })}
         </div>

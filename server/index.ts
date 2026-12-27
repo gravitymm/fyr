@@ -64,6 +64,7 @@ import {
   listEvents,
   listExpiredTrashedPhotoRows,
   listPhotoDetections,
+  listPhotoFilesByIdsForZip,
   listPhotos,
   listPhotosByCluster,
   listPendingSubjectReports,
@@ -605,6 +606,46 @@ app.get('/api/photos/zip', requireOwner, async (req, res) => {
   res.setTimeout(0);
   const stamp = new Date().toISOString().slice(0, 10);
   const archiveName = `fyr-all-photos-${stamp}${quality === 'web' ? '-web' : ''}`;
+  await streamZipToResponse(res, archiveName, entries);
+});
+
+app.post('/api/photos/zip', requireOwner, express.urlencoded({ extended: false, limit: '4mb' }), async (req, res) => {
+  const quality = req.body?.quality === 'web' ? 'web' : 'original';
+  let rawIds = req.body?.photoIds;
+  let photoIds: string[] = [];
+  if (Array.isArray(rawIds)) {
+    photoIds = rawIds.map((v) => String(v || '').trim()).filter(Boolean);
+  } else if (typeof rawIds === 'string' && rawIds.trim()) {
+    try {
+      const parsed = JSON.parse(rawIds);
+      if (Array.isArray(parsed)) {
+        photoIds = parsed.map((v) => String(v || '').trim()).filter(Boolean);
+      }
+    } catch {
+      photoIds = rawIds
+        .split(',')
+        .map((v) => v.trim())
+        .filter(Boolean);
+    }
+  }
+  if (photoIds.length === 0) {
+    res.status(400).json({ error: 'Не выбраны фотографии для архива' });
+    return;
+  }
+  const files = listPhotoFilesByIdsForZip(photoIds);
+  if (files.length === 0) {
+    res.status(404).json({ error: 'Фотографии не найдены' });
+    return;
+  }
+  const entries = buildZipEntriesFromPhotoRows(files, quality, false);
+  if (entries.length === 0) {
+    res.status(404).json({ error: 'Файлы не найдены' });
+    return;
+  }
+  req.setTimeout(0);
+  res.setTimeout(0);
+  const stamp = new Date().toISOString().slice(0, 10);
+  const archiveName = `fyr-selected-${entries.length}-${stamp}${quality === 'web' ? '-web' : ''}`;
   await streamZipToResponse(res, archiveName, entries);
 });
 

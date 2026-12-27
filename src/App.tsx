@@ -1171,6 +1171,35 @@ export default function App() {
     [activePhotoList, selectedIds]
   );
 
+  function handleDownloadSelectedZip(list: Photo[], quality: 'original' | 'web') {
+    if (list.length === 0) return;
+    if (list.length === 1) {
+      handleDownloadList(list);
+      return;
+    }
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = '/api/photos/zip';
+    form.style.display = 'none';
+
+    const idsInput = document.createElement('input');
+    idsInput.type = 'hidden';
+    idsInput.name = 'photoIds';
+    idsInput.value = JSON.stringify(list.map((p) => p.id));
+    form.appendChild(idsInput);
+
+    const qualityInput = document.createElement('input');
+    qualityInput.type = 'hidden';
+    qualityInput.name = 'quality';
+    qualityInput.value = quality;
+    form.appendChild(qualityInput);
+
+    document.body.appendChild(form);
+    form.submit();
+    form.remove();
+    pushToast(`Архив (${list.length} фото) собирается и начинает скачиваться…`);
+  }
+
   function handleDownloadList(list: Photo[]) {
     if (list.length === 0) return;
     if (list.length > 1) {
@@ -2834,6 +2863,11 @@ export default function App() {
             setSelectionMode(false);
           }}
           onDownloadSelected={() => handleDownloadList(selectedPhotos)}
+          onDownloadSelectedZip={
+            auth.isOwner && !route.shareColToken
+              ? (quality) => handleDownloadSelectedZip(selectedPhotos, quality)
+              : undefined
+          }
           onShareSelected={handleShareSelected}
           onCreateAlbum={handleCreateAlbum}
           onBatchAction={handleBatchAction}
