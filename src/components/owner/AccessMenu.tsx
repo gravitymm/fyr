@@ -3,6 +3,7 @@ import { api } from '../../api';
 import type { AboutProfile, Album, GalleryCounts } from '../../../shared/types';
 import { Icon, type IconName } from '../m3/Icon';
 import { Shape, type ShapeName } from '../m3/shapes';
+import { ZipDownloadButton } from '../ZipDownloadButton';
 import { AccessDialog, AccessIcon, CloseButton, PhotoFan, SegmentGroup, SwitchRow, btn, filled, mediumUrl, primaryTone, tonal } from './AccessUi';
 
 interface AccessMenuProps {
@@ -202,7 +203,17 @@ export function AccessMenu(props: AccessMenuProps) {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-1 mt-3 -mx-2 md:mx-0" style={{ color: 'var(--md-primary)' }}>
+        <div className="flex flex-wrap items-center gap-x-1 gap-y-2 mt-3 -mx-2 md:mx-0" style={{ color: 'var(--md-primary)' }}>
+          {counts.all > 0 && (
+            <ZipDownloadButton
+              originalUrl={`/api/photos/zip?quality=original${hidePrivate ? '&hidePrivate=1' : ''}`}
+              webUrl={`/api/photos/zip?quality=web${hidePrivate ? '&hidePrivate=1' : ''}`}
+              count={counts.all}
+              label="Скачать все"
+              placement="top-left"
+              onStartDownload={() => onClose()}
+            />
+          )}
           <button type="button" onClick={run(props.onOpenShortcuts)} className={`${btn} max-md:!px-3 hover:bg-[var(--accent-soft)]`}>
             <Icon name="keyboard" size={20} />
             Горячие клавиши

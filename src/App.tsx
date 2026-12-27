@@ -2714,7 +2714,19 @@ export default function App() {
               <div className="space-y-5">
                 {isPhotosPage && (
                   <div className="space-y-4">
-                    <h1 className="font-brand text-[29px] md:text-[36px]">Фото</h1>
+                    <div className="flex items-center justify-between gap-3">
+                      <h1 className="font-brand text-[29px] md:text-[36px]">Фото</h1>
+                      {auth.isOwner && counts.all > 0 && (
+                        <ZipDownloadButton
+                          originalUrl={`/api/photos/zip?quality=original${hidePrivate ? '&hidePrivate=1' : ''}`}
+                          webUrl={`/api/photos/zip?quality=web${hidePrivate ? '&hidePrivate=1' : ''}`}
+                          count={counts.all}
+                          label="Скачать все"
+                          iconOnlyOnMobile
+                          onStartDownload={() => pushToast('Архив со всеми фото собирается и начинает скачиваться…')}
+                        />
+                      )}
+                    </div>
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="max-sm:order-last">
                         <FilterRow photos={photos} people={people} filters={filters} onChange={setFilters} />

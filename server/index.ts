@@ -56,6 +56,7 @@ import {
   getWithMeRowForAccess,
   isShareExpired,
   listAlbumPhotoFilesForZip,
+  listAllPhotoFilesForZip,
   listAlbums,
   listAllTrashedPhotoRows,
   listClusterDetections,
@@ -371,16 +372,24 @@ function ensureVisitorId(req: express.Request, res: express.Response): string {
   return created;
 }
 
-function buildZipEntriesFromPhotoRows(files: ZipPhotoRow[], quality: 'original' | 'web'): ZipFileEntry[] {
+function buildZipEntriesFromPhotoRows(
+  files: ZipPhotoRow[],
+  quality: 'original' | 'web',
+  groupByAlbum = false
+): ZipFileEntry[] {
   const entries: ZipFileEntry[] = [];
   for (const f of files) {
     const resolved = resolveMediaFile(quality === 'web' ? 'medium' : 'original', f.id, f.filename);
     if (!resolved) continue;
     const ext = quality === 'web' ? '.webp' : path.extname(f.filename) || '.jpg';
     const base = sanitizeZipSegment(f.title || path.basename(f.original_name || f.filename, path.extname(f.original_name || f.filename)), f.id);
+    const fileEntry = `${base}${ext}`;
+    const entryName = groupByAlbum
+      ? `${sanitizeZipSegment(f.album_name || (f.is_private ? 'Скрытые' : 'Без альбома'), 'Без альбома')}/${fileEntry}`
+      : fileEntry;
     entries.push({
       filePath: resolved.filePath,
-      entryName: `${base}${ext}`,
+      entryName,
     });
   }
   return entries;
@@ -577,6 +586,26 @@ app.get('/api/photos', (req, res) => {
       visitorId: getVisitorId(req),
     })
   );
+});
+
+app.get('/api/photos/zip', requireOwner, async (req, res) => {
+  const quality = req.query.quality === 'web' ? 'web' : 'original';
+  const hidePrivate = req.query.hidePrivate === '1' || req.query.hidePrivate === 'true';
+  const files = listAllPhotoFilesForZip({ hidePrivate });
+  if (files.length === 0) {
+    res.status(404).json({ error: 'Фотографии не найдены' });
+    return;
+  }
+  const entries = buildZipEntriesFromPhotoRows(files, quality, true);
+  if (entries.length === 0) {
+    res.status(404).json({ error: 'Файлы не найдены' });
+    return;
+  }
+  req.setTimeout(0);
+  res.setTimeout(0);
+  const stamp = new Date().toISOString().slice(0, 10);
+  const archiveName = `fyr-all-photos-${stamp}${quality === 'web' ? '-web' : ''}`;
+  await streamZipToResponse(res, archiveName, entries);
 });
 
 app.get('/api/photos/:id', (req, res) => {

@@ -9,6 +9,7 @@ interface ZipDownloadButtonProps {
   onStartDownload?: (quality: 'original' | 'web') => void;
   variant?: 'pill' | 'compact' | 'icon';
   iconOnlyOnMobile?: boolean;
+  placement?: 'bottom-right' | 'top-left';
 }
 
 export function ZipDownloadButton({
@@ -19,6 +20,7 @@ export function ZipDownloadButton({
   onStartDownload,
   variant = 'pill',
   iconOnlyOnMobile = false,
+  placement = 'bottom-right',
 }: ZipDownloadButtonProps) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -71,10 +73,12 @@ export function ZipDownloadButton({
       {open && (
         <div
           role="menu"
-          className="absolute right-0 mt-1.5 w-72 rounded-2xl shadow-2xl p-2 z-40 fx-menu"
+          className={`absolute ${
+            placement === 'top-left' ? 'left-0 bottom-full mb-1.5' : 'right-0 mt-1.5'
+          } w-72 rounded-2xl shadow-2xl p-2 z-40 fx-menu`}
           style={{
             background: 'var(--md-surface-container-high)',
-            transformOrigin: 'top right',
+            transformOrigin: placement === 'top-left' ? 'bottom left' : 'top right',
           }}
         >
           <a

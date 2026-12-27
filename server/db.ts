@@ -3793,6 +3793,21 @@ export interface ZipPhotoRow {
   title: string;
   filename: string;
   original_name: string;
+  album_name?: string | null;
+  is_private?: number;
+}
+
+export function listAllPhotoFilesForZip(options: { hidePrivate: boolean }): ZipPhotoRow[] {
+  const visibilitySql = options.hidePrivate ? PUBLIC_PHOTO_FILTER : ACTIVE_PHOTO_FILTER;
+  return db
+    .prepare(`
+      SELECT p.id, p.title, p.filename, p.original_name, a.name AS album_name, p.is_private
+      FROM photos p
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE ${visibilitySql}
+      ORDER BY COALESCE(a.name, ''), COALESCE(p.taken_at, p.created_at) DESC, p.created_at DESC
+    `)
+    .all() as unknown as ZipPhotoRow[];
 }
 
 export function listAlbumPhotoFilesForZip(
