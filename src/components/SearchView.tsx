@@ -1243,12 +1243,29 @@ export function SearchView({
     if (!activeCluster || busyAction) return;
     setBusyAction(true);
     try {
-      await api.detachPhotoFromSubject(activeCluster.id, photoId);
+      const res = await api.detachPhotoFromSubject(activeCluster.id, photoId);
       clusterViewCache.delete(activeCluster.id);
-      setResults((prev) => prev.filter((r) => r.photo.id !== photoId));
+      for (const dest of res.reassignedTo || []) {
+        clusterViewCache.delete(dest.clusterId);
+      }
+      const remaining = results.filter((r) => r.photo.id !== photoId);
+      setResults(remaining);
       setClusterDetections((prev) => prev.filter((d) => d.photoId !== photoId));
       await loadSubjectsAndStatus();
-      onToast('Фото откреплено от этого персонажа');
+      const firstDest = res.reassignedTo?.[0];
+      if (firstDest && !firstDest.createdNew) {
+        onToast(
+          firstDest.clusterName
+            ? `Перенесено в группу «${firstDest.clusterName}»`
+            : 'Перенесено в похожую группу'
+        );
+      } else {
+        onToast('Похожая группа не найдена — создана новая');
+      }
+      if (remaining.length === 0) {
+        setDetachMode(false);
+        handleResetAll();
+      }
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Ошибка открепления', 'error');
     } finally {
@@ -3181,7 +3198,7 @@ export function SearchView({
           <span>
             {deleteCropMode
               ? 'Нажмите на фото, чтобы удалить его рамку из этой группы (само фото в галерее останется)'
-              : 'Нажмите на любое лишнее фото, чтобы открепить его от этого персонажа'}
+              : 'Нажмите на лишнее фото — оно открепится и автоматически перенесётся в подходящую группу'}
           </span>
           <button
             type="button"
@@ -3286,7 +3303,7 @@ export function SearchView({
                         e.stopPropagation();
                         void handleDetachPhoto(det.photoId);
                       }}
-                      title="Открепить в отдельную группу"
+                      title="Открепить и подобрать другую группу"
                       aria-label="Открепить"
                       className="w-8 h-8 rounded-full bg-black/70 text-white hover:bg-[var(--accent)] flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
                     >

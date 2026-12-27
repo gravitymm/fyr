@@ -916,7 +916,11 @@ export const api = {
     }),
 
   detachPhotoFromSubject: (clusterId: string, photoId: string) =>
-    request<{ ok: boolean }>(
+    request<{
+      ok: boolean;
+      detachedCount?: number;
+      reassignedTo?: Array<{ clusterId: string; clusterName: string; createdNew: boolean }>;
+    }>(
       `/api/subjects/${encodeURIComponent(clusterId)}/photos/${encodeURIComponent(photoId)}`,
       { method: 'DELETE' }
     ),

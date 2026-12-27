@@ -1926,11 +1926,12 @@ app.post('/api/subjects/merge', requireOwner, (req, res) => {
 app.delete('/api/subjects/:id/photos/:photoId', requireOwner, (req, res) => {
   const clusterId = String(req.params.id || '');
   const photoId = String(req.params.photoId || '');
-  if (!detachPhotoFromSubjectCluster(clusterId, photoId)) {
+  const result = detachPhotoFromSubjectCluster(clusterId, photoId);
+  if (!result) {
     res.status(404).json({ error: 'Фото не найдено в этой группе' });
     return;
   }
-  res.json({ ok: true });
+  res.json({ ok: true, ...result });
 });
 
 app.delete('/api/subjects/:id/photos/:photoId/crop', requireOwner, (req, res) => {

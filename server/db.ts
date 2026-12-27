@@ -2126,40 +2126,26 @@ export function recomputeClusterCentroid(clusterId: string): void {
   `).run(centroid ? float32ToBlob(centroid) : null, finalCoverId, finalLocked, clusterId);
 }
 
-export function insertSubjectDetectionAndAssign(data: {
-  id: string;
-  photoId: string;
-  cropFilename: string;
-  box: { x: number; y: number; w: number; h: number };
-  score: number;
-  embedding: Float32Array;
-  matchThreshold?: number;
-}): { clusterId: string } {
-  const storedEmb = normalizeVector(data.embedding);
-  const threshold = data.matchThreshold ?? DEFAULT_SUBJECT_THRESHOLD;
+function findBestMatchingClusterForEmbedding(
+  storedEmb: Float32Array,
+  excludeClusterIds: Set<string>,
+  threshold = DEFAULT_SUBJECT_THRESHOLD
+): { clusterId: string; clusterName: string; score: number } | null {
   const minMemberThreshold = Math.max(0.25, threshold - 0.15);
   const isDualHead = storedEmb.length === HEAD_REID_DIM;
   const queryMega = isDualHead ? normalizeVector(storedEmb.subarray(0, 768)) : storedEmb;
   const querySscd = isDualHead ? normalizeVector(storedEmb.subarray(768, 1280)) : storedEmb;
 
-  // Match against existing clusters (excluding any cluster already present on this exact same photo)
-  const usedOnPhoto = new Set(
-    (
-      db
-        .prepare('SELECT cluster_id FROM subject_detections WHERE photo_id = ? AND cluster_id IS NOT NULL')
-        .all(data.photoId) as unknown as Array<{ cluster_id: string }>
-    ).map((r) => r.cluster_id)
-  );
-
   const clusters = db
-    .prepare('SELECT id FROM subject_clusters')
-    .all() as unknown as Array<{ id: string }>;
+    .prepare('SELECT id, name FROM subject_clusters')
+    .all() as unknown as Array<{ id: string; name: string }>;
 
   let bestClusterId: string | null = null;
+  let bestClusterName = '';
   let bestScore = threshold;
 
   for (const cl of clusters) {
-    if (usedOnPhoto.has(cl.id)) continue;
+    if (excludeClusterIds.has(cl.id)) continue;
     const memberRows = db
       .prepare('SELECT embedding FROM subject_detections WHERE cluster_id = ?')
       .all(cl.id) as unknown as Array<{ embedding: Uint8Array }>;
@@ -2225,8 +2211,36 @@ export function insertSubjectDetectionAndAssign(data: {
     if (rankScore >= bestScore) {
       bestScore = rankScore;
       bestClusterId = cl.id;
+      bestClusterName = cl.name || '';
     }
   }
+
+  return bestClusterId ? { clusterId: bestClusterId, clusterName: bestClusterName, score: bestScore } : null;
+}
+
+export function insertSubjectDetectionAndAssign(data: {
+  id: string;
+  photoId: string;
+  cropFilename: string;
+  box: { x: number; y: number; w: number; h: number };
+  score: number;
+  embedding: Float32Array;
+  matchThreshold?: number;
+}): { clusterId: string } {
+  const storedEmb = normalizeVector(data.embedding);
+  const threshold = data.matchThreshold ?? DEFAULT_SUBJECT_THRESHOLD;
+
+  // Match against existing clusters (excluding any cluster already present on this exact same photo)
+  const usedOnPhoto = new Set(
+    (
+      db
+        .prepare('SELECT cluster_id FROM subject_detections WHERE photo_id = ? AND cluster_id IS NOT NULL')
+        .all(data.photoId) as unknown as Array<{ cluster_id: string }>
+    ).map((r) => r.cluster_id)
+  );
+
+  const match = findBestMatchingClusterForEmbedding(storedEmb, usedOnPhoto, threshold);
+  let bestClusterId = match?.clusterId ?? null;
 
   const now = new Date().toISOString();
   if (!bestClusterId) {
@@ -3493,28 +3507,75 @@ export function resolveSubjectReport(id: string, status: 'resolved' | 'dismissed
   return Number(res.changes) > 0;
 }
 
-export function detachPhotoFromSubjectCluster(clusterId: string, photoId: string): boolean {
+export interface DetachPhotoResult {
+  detachedCount: number;
+  reassignedTo: Array<{
+    clusterId: string;
+    clusterName: string;
+    createdNew: boolean;
+  }>;
+}
+
+export function detachPhotoFromSubjectCluster(clusterId: string, photoId: string): DetachPhotoResult | null {
   const dets = db
     .prepare('SELECT id, embedding FROM subject_detections WHERE cluster_id = ? AND photo_id = ?')
     .all(clusterId, photoId) as unknown as Array<{ id: string; embedding: Uint8Array }>;
-  if (dets.length === 0) return false;
+  if (dets.length === 0) return null;
+
+  // Exclude the original cluster and any other clusters already assigned to other faces on this photo
+  const excluded = new Set<string>([clusterId]);
+  const otherOnPhoto = db
+    .prepare(
+      'SELECT cluster_id FROM subject_detections WHERE photo_id = ? AND cluster_id IS NOT NULL AND cluster_id != ?'
+    )
+    .all(photoId, clusterId) as unknown as Array<{ cluster_id: string }>;
+  for (const row of otherOnPhoto) {
+    excluded.add(row.cluster_id);
+  }
 
   const now = new Date().toISOString();
-  const newClusterId = `sub_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
-  db.prepare(`
-    INSERT INTO subject_clusters (id, name, is_hidden, cover_detection_id, centroid_vec, created_at)
-    VALUES (?, '', 0, ?, ?, ?)
-  `).run(newClusterId, dets[0].id, dets[0].embedding, now);
+  const touchedClusters = new Set<string>([clusterId]);
+  const reassignedTo: DetachPhotoResult['reassignedTo'] = [];
 
-  db.prepare('UPDATE subject_detections SET cluster_id = ? WHERE cluster_id = ? AND photo_id = ?').run(
-    newClusterId,
-    clusterId,
-    photoId
-  );
-  recomputeClusterCentroid(newClusterId);
-  recomputeClusterCentroid(clusterId);
+  for (const det of dets) {
+    const rawVec = blobToFloat32(det.embedding);
+    const normVec = rawVec && rawVec.length > 0 ? normalizeVector(rawVec) : null;
+    const match = normVec ? findBestMatchingClusterForEmbedding(normVec, excluded) : null;
+
+    if (match) {
+      db.prepare('UPDATE subject_detections SET cluster_id = ? WHERE id = ?').run(match.clusterId, det.id);
+      excluded.add(match.clusterId);
+      touchedClusters.add(match.clusterId);
+      reassignedTo.push({
+        clusterId: match.clusterId,
+        clusterName: match.clusterName,
+        createdNew: false,
+      });
+    } else {
+      const newClusterId = `sub_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+      db.prepare(`
+        INSERT INTO subject_clusters (id, name, is_hidden, cover_detection_id, centroid_vec, created_at)
+        VALUES (?, '', 0, ?, ?, ?)
+      `).run(newClusterId, det.id, det.embedding, now);
+      db.prepare('UPDATE subject_detections SET cluster_id = ? WHERE id = ?').run(newClusterId, det.id);
+      excluded.add(newClusterId);
+      touchedClusters.add(newClusterId);
+      reassignedTo.push({
+        clusterId: newClusterId,
+        clusterName: '',
+        createdNew: true,
+      });
+    }
+  }
+
+  for (const cid of touchedClusters) {
+    recomputeClusterCentroid(cid);
+  }
   cleanupEmptyClusters();
-  return true;
+  return {
+    detachedCount: dets.length,
+    reassignedTo,
+  };
 }
 
 export function deleteSubjectDetection(
