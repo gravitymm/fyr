@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { ArrowUpRight, Link2Off, Loader2, Lock, MapPin, Pencil, Plus, Image as ImageIcon, X } from 'lucide-react';
+import { Link2Off, Loader2, Lock, MapPin, Pencil, Plus, Image as ImageIcon, X } from 'lucide-react';
 import { api } from '../api';
 import { Icon, type IconName } from './m3/Icon';
 import { Shape, type ShapeName } from './m3/shapes';
-import { reducedMotion, reveal } from './m3/motion';
+import { reducedMotion } from './m3/motion';
 import { CustomSelect } from './CustomSelect';
 import { MapPicker } from './MapPicker';
 import { useConfirm } from './ConfirmDialog';
@@ -103,6 +103,16 @@ export function Lightbox({
   const photo = currentPhoto;
 
   const [infoOpen, setInfoOpen] = useState(false);
+  const [infoPopVisible, setInfoPopVisible] = useState(false);
+  useEffect(() => {
+    if (infoOpen) {
+      setInfoPopVisible(true);
+      return;
+    }
+    const t = window.setTimeout(() => setInfoPopVisible(false), 440);
+    return () => window.clearTimeout(t);
+  }, [infoOpen]);
+  const infoPopIn = infoOpen || infoPopVisible;
   // Одним нажатием по снимку управление прячется, и фото растёт на весь экран
   const [chromeHidden, setChromeHidden] = useState(false);
   const clickTimer = useRef<number | null>(null);
@@ -223,7 +233,10 @@ export function Lightbox({
     const stage = stageRef.current;
     if (!stage || !photo) return;
     const syncSize = () => {
-      setOffset((prev) => clampOffset(prev.x, prev.y, scale));
+      setOffset((prev) => {
+        const next = clampOffset(prev.x, prev.y, scale);
+        return next.x === prev.x && next.y === prev.y ? prev : next;
+      });
     };
     syncSize();
     const ro = new ResizeObserver(syncSize);
@@ -749,16 +762,16 @@ export function Lightbox({
         {/* Мягкие градиентные подложки, чтобы плавающие кнопки читались поверх светлых снимков */}
         <div
           aria-hidden="true"
-          className={`pointer-events-none absolute top-0 inset-x-0 z-20 h-24 ${chromeClass}`}
+          className={`fyr-viewer-topscrim pointer-events-none absolute top-0 inset-x-0 z-20 h-24 ${chromeClass}`}
           style={{ background: 'linear-gradient(to bottom, rgba(0, 0, 0, 0.52) 0%, rgba(0, 0, 0, 0.18) 55%, transparent 100%)' }}
         />
         <div
           aria-hidden="true"
-          className={`md:hidden pointer-events-none absolute bottom-0 inset-x-0 z-20 h-28 ${chromeClass}`}
+          className={`fyr-viewer-bottomscrim md:hidden pointer-events-none absolute bottom-0 inset-x-0 z-20 h-28 ${chromeClass}`}
           style={{ background: 'linear-gradient(to top, rgba(0, 0, 0, 0.6) 0%, rgba(0, 0, 0, 0.22) 55%, transparent 100%)' }}
         />
 
-        <div className={`pointer-events-none absolute top-0 inset-x-0 z-30 h-16 px-2.5 md:px-4 flex items-center justify-between gap-2 ${chromeClass} ${chromeHidden ? '-translate-y-6' : ''}`}>
+        <div className={`fyr-viewer-topbar pointer-events-none absolute top-0 inset-x-0 z-30 h-16 px-2.5 md:px-4 flex items-center justify-between gap-2 ${chromeClass} ${chromeHidden ? '-translate-y-6' : ''}`}>
           <div className={`${chromeInteractive} ${chromePill} flex items-center gap-1 p-1 ${index >= 0 || isZoomed ? 'pr-3.5' : ''} min-w-0`}>
             {iconButton('arrowBack', 'Назад', onClose)}
             {index >= 0 && (
@@ -803,7 +816,7 @@ export function Lightbox({
         </div>
 
         {/* Действия на телефоне — внизу */}
-        <div className={`md:hidden pointer-events-none absolute bottom-0 inset-x-0 z-30 px-2 pt-2 pb-safe-4 flex items-center justify-center ${chromeClass} ${chromeHidden ? 'translate-y-6' : ''}`}>
+        <div className={`fyr-viewer-bottombar md:hidden pointer-events-none absolute bottom-0 inset-x-0 z-30 px-2 pt-2 pb-safe-4 flex items-center justify-center ${chromeClass} ${chromeHidden ? 'translate-y-6' : ''}`}>
           <div className={`${chromeInteractive} ${chromePill} max-w-full flex items-center justify-around gap-0.5 p-1`}>
             {actions}
             {infoButton}
@@ -812,7 +825,7 @@ export function Lightbox({
 
         {/* Узкая лента слева, на телефоне её нет */}
         {strip.length > 1 && (
-          <div className={`hidden md:flex absolute left-0 top-16 bottom-4 w-[88px] z-20 flex-col items-center gap-2 ${chromeClass} ${chromeHidden ? '-translate-x-6' : ''}`}>
+          <div className={`fyr-viewer-strip hidden md:flex absolute left-0 top-16 bottom-4 w-[88px] z-20 flex-col items-center gap-2 ${chromeClass} ${chromeHidden ? '-translate-x-6' : ''}`}>
             <button
               type="button"
               aria-label="Предыдущее фото"
@@ -1030,21 +1043,29 @@ export function Lightbox({
               {detectedSubjects.map((sub) => {
                   const isActive = hoveredSubjectId === sub.id;
                   const anotherActive = hoveredSubjectId !== null && !isActive;
+                  const reticleState = isActive
+                    ? 'active'
+                    : infoOpen
+                      ? anotherActive
+                        ? 'dimmed'
+                        : 'idle'
+                      : 'hidden';
                   const name = sub.clusterName?.trim() || '';
                   const label = name || 'страницу персонажа';
                   const canOpen = Boolean(sub.clusterId && onOpenSubject);
-                  const canPlaceBelow = sub.box.y + sub.box.h <= 0.8;
-                  const canPlaceAbove = sub.box.y >= 0.16;
+                  const canPlaceBelow = sub.box.y + sub.box.h <= 0.78;
+                  const canPlaceAbove = sub.box.y >= 0.18;
                   const tooltipPos = canPlaceBelow
-                    ? 'top-full mt-2'
+                    ? 'top-full mt-2.5'
                     : canPlaceAbove
-                      ? 'bottom-full mb-2'
+                      ? 'bottom-full mb-2.5'
                       : chromeHidden
                         ? 'bottom-3'
                         : 'bottom-20 md:bottom-4';
+                  const chipDy = canPlaceBelow ? '-6px' : '6px';
                   const centerX = sub.box.x + sub.box.w / 2;
                   const horizAlign =
-                    centerX < 0.16 ? 'left-0' : centerX > 0.84 ? 'right-0' : 'left-1/2 -translate-x-1/2';
+                    centerX < 0.25 ? 'left-0' : centerX > 0.75 ? 'right-0' : 'left-1/2 -translate-x-1/2';
                   return (
                     <button
                       key={sub.id}
@@ -1060,20 +1081,12 @@ export function Lightbox({
                           onOpenSubject(sub.clusterId);
                         }
                       }}
-                      className={`absolute rounded-xl transition-all duration-150 focus:outline-none ${
+                      className={`fyr-face-box ${isActive ? 'z-20' : 'z-10'} ${
                         isZoomed
                           ? 'pointer-events-none'
                           : canOpen
                             ? 'pointer-events-auto cursor-pointer'
                             : 'pointer-events-auto cursor-default'
-                      } ${
-                        isActive
-                          ? 'border-2 border-sky-400/95 bg-sky-400/10 shadow-[0_0_22px_rgba(56,189,248,0.45)] z-20'
-                          : infoOpen
-                            ? anotherActive
-                              ? 'border border-white/25 opacity-25'
-                              : 'border border-white/45 shadow-[0_0_0_1px_rgba(0,0,0,0.4)] hover:border-sky-400'
-                            : 'border-2 border-transparent bg-transparent'
                       }`}
                       style={{
                         left: `${sub.box.x * 100}%`,
@@ -1082,19 +1095,49 @@ export function Lightbox({
                         height: `${sub.box.h * 100}%`,
                       }}
                     >
+                      <span aria-hidden="true" data-state={reticleState} className="fyr-face-reticle">
+                        <span className="fyr-face-corner fyr-face-corner-tl" />
+                        <span className="fyr-face-corner fyr-face-corner-tr" />
+                        <span className="fyr-face-corner fyr-face-corner-bl" />
+                        <span className="fyr-face-corner fyr-face-corner-br" />
+                      </span>
                       {isActive && (
-                        <span
-                          className={`absolute ${horizAlign} ${tooltipPos} inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap bg-zinc-950/90 text-white border border-sky-400/50 backdrop-blur-md shadow-xl`}
-                        >
-                          {sub.cropUrl && (
-                            <img
-                              src={sub.cropUrl}
-                              alt=""
-                              className="w-5 h-5 rounded-full object-cover shrink-0 ring-1 ring-white/20"
-                            />
-                          )}
-                          {name && <span className={sub.cropUrl ? '' : 'pl-1.5'}>{name}</span>}
-                          {canOpen && <ArrowUpRight className="w-3.5 h-3.5 text-sky-300 shrink-0" />}
+                        <span className={`pointer-events-none absolute ${horizAlign} ${tooltipPos} z-30`}>
+                          <span
+                            className={`fyr-face-chip inline-flex items-center gap-2 p-1 ${
+                              canOpen ? 'pr-1.5' : 'pr-3'
+                            } max-w-[min(232px,72vw)] rounded-full text-[13px] font-medium leading-none whitespace-nowrap`}
+                            style={{ '--chip-dy': chipDy } as CSSProperties}
+                          >
+                            {sub.cropUrl ? (
+                              <img
+                                src={sub.cropUrl}
+                                alt=""
+                                className="w-7 h-7 rounded-full object-cover shrink-0 ring-1 ring-white/15"
+                              />
+                            ) : (
+                              <span
+                                className="w-7 h-7 rounded-full shrink-0 flex items-center justify-center"
+                                style={{ background: 'var(--md-primary-container)', color: 'var(--md-on-primary-container)' }}
+                              >
+                                <Icon name="person" size={16} />
+                              </span>
+                            )}
+                            <span
+                              className="truncate"
+                              style={{ color: name ? 'var(--md-on-surface)' : 'var(--md-on-surface-variant)' }}
+                            >
+                              {name || 'Персонаж'}
+                            </span>
+                            {canOpen && (
+                              <span
+                                className="w-6 h-6 rounded-full shrink-0 flex items-center justify-center"
+                                style={{ background: 'var(--md-primary-container)', color: 'var(--md-on-primary-container)' }}
+                              >
+                                <Icon name="arrowOutward" size={15} />
+                              </span>
+                            )}
+                          </span>
                         </span>
                       )}
                     </button>
@@ -1110,12 +1153,24 @@ export function Lightbox({
       </div>
 
       {/* Rich Structured Photo Info & Owner Edit Panel */}
-      {infoOpen && allowMetadata && (
-        <aside
-          aria-label="О снимке"
-          className="fyr-viewer-info fixed inset-x-0 bottom-0 md:static md:w-[374px] shrink-0 z-40 rounded-t-[28px] md:rounded-none px-5 pb-safe-5 md:pt-3 overflow-y-auto max-h-[72vh] md:max-h-none"
-          style={{ background: 'var(--md-surface-container)' }}
-        >
+      {allowMetadata && (
+        <>
+          <div
+            aria-hidden="true"
+            data-open={infoOpen}
+            onClick={() => setInfoOpen(false)}
+            className="md:hidden fyr-viewer-info-scrim fixed inset-0 z-[35] bg-black/48"
+          />
+          <div
+            data-open={infoOpen}
+            aria-hidden={!infoOpen}
+            inert={!infoOpen}
+            className="fyr-viewer-info-slot"
+          >
+            <aside
+              aria-label="О снимке"
+              className="fyr-viewer-info-panel rounded-t-[28px] md:rounded-none px-5 pb-safe-5 md:pt-3 overflow-y-auto max-h-[72vh] md:max-h-none"
+            >
           <button
             type="button"
             aria-label="Скрыть панель"
@@ -1322,7 +1377,7 @@ export function Lightbox({
                             }}
                             className="group w-full cursor-pointer"
                           >
-                            <span ref={reveal} className="fx-pop block w-[76px] h-[76px]" style={{ '--i': i + 2 } as CSSProperties}>
+                            <span data-in={infoPopIn ? '' : undefined} className="fx-pop block w-[76px] h-[76px]" style={{ '--i': i } as CSSProperties}>
                               <Shape shape={shape} hover={hover} className="w-full h-full">
                                 <img src={sub.cropUrl} alt="" />
                               </Shape>
@@ -1388,7 +1443,7 @@ export function Lightbox({
                   {exifTiles.map((tile, i) => {
                     const look = EXIF_LOOK[i];
                     return (
-                      <div key={tile.label} ref={reveal} className="group fx-pop aspect-square" style={{ '--i': i + 2 } as CSSProperties}>
+                      <div key={tile.label} data-in={infoPopIn ? '' : undefined} className="group fx-pop aspect-square" style={{ '--i': i } as CSSProperties}>
                         <Shape shape={look.shape} hover={look.hover} className="w-full h-full" style={look.style}>
                           <span className="w-full h-full flex flex-col items-center justify-center text-center">
                             <span className="font-brand text-[20px]">{tile.value}</span>
@@ -1444,7 +1499,9 @@ export function Lightbox({
               )}
             </div>
           )}
-        </aside>
+            </aside>
+          </div>
+        </>
       )}
     </div>
   );

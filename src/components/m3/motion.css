@@ -50,6 +50,21 @@ html.vt-photo :is(.fyr-topbar, .fyr-bottomnav, .fyr-rail) {
 html.vt-photo .fyr-viewer-photo {
   view-transition-name: fyr-photo;
 }
+html.vt-photo .fyr-viewer-topscrim:not(.invisible) {
+  view-transition-name: fyr-viewer-topscrim;
+}
+html.vt-photo .fyr-viewer-bottomscrim:not(.invisible) {
+  view-transition-name: fyr-viewer-bottomscrim;
+}
+html.vt-photo .fyr-viewer-topbar:not(.invisible) {
+  view-transition-name: fyr-viewer-topbar;
+}
+html.vt-photo .fyr-viewer-bottombar:not(.invisible) {
+  view-transition-name: fyr-viewer-bottombar;
+}
+html.vt-photo .fyr-viewer-strip:not(.invisible) {
+  view-transition-name: fyr-viewer-strip;
+}
 html.vt-photo::view-transition-old(root),
 html.vt-photo::view-transition-new(root) {
   animation: none;
@@ -72,6 +87,31 @@ html.vt-photo.vt-close::view-transition-old(root) {
   height: 100%;
   object-fit: cover;
   overflow: clip;
+}
+::view-transition-group(fyr-viewer-topscrim),
+::view-transition-group(fyr-viewer-bottomscrim) {
+  z-index: 3;
+  animation: none;
+}
+::view-transition-group(fyr-viewer-topbar),
+::view-transition-group(fyr-viewer-bottombar),
+::view-transition-group(fyr-viewer-strip) {
+  z-index: 4;
+  animation: none;
+}
+html.vt-photo.vt-open::view-transition-new(fyr-viewer-topscrim),
+html.vt-photo.vt-open::view-transition-new(fyr-viewer-bottomscrim),
+html.vt-photo.vt-open::view-transition-new(fyr-viewer-topbar),
+html.vt-photo.vt-open::view-transition-new(fyr-viewer-bottombar),
+html.vt-photo.vt-open::view-transition-new(fyr-viewer-strip) {
+  animation: fxFade 320ms ease-out both;
+}
+html.vt-photo.vt-close::view-transition-old(fyr-viewer-topscrim),
+html.vt-photo.vt-close::view-transition-old(fyr-viewer-bottomscrim),
+html.vt-photo.vt-close::view-transition-old(fyr-viewer-topbar),
+html.vt-photo.vt-close::view-transition-old(fyr-viewer-bottombar),
+html.vt-photo.vt-close::view-transition-old(fyr-viewer-strip) {
+  animation: fxFadeOut 280ms ease-in both;
 }
 @keyframes fxFade {
   from {
@@ -590,23 +630,201 @@ html.vt-photo.vt-close::view-transition-old(root) {
 .fyr-viewer-spinner {
   animation: fxFade 200ms 500ms both;
 }
-@keyframes fxInfoSide {
-  from {
-    transform: translateX(100%);
-  }
+/* Панель «О снимке»: на компьютере плавно раздвигает сцену, на телефоне выезжает снизу */
+.fyr-viewer-info-scrim {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 320ms var(--ease-emphasized), visibility 0ms linear 320ms;
 }
-@keyframes fxInfoSheet {
-  from {
-    transform: translateY(100%);
-  }
+.fyr-viewer-info-scrim[data-open='true'] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 360ms var(--ease-emphasized), visibility 0ms linear 0ms;
 }
-.fyr-viewer-info {
-  animation: fxInfoSheet 520ms var(--ease-emphasized) both;
+
+.fyr-viewer-info-slot {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 40;
+  pointer-events: none;
+  visibility: hidden;
+  transform: translate3d(0, 100%, 0);
+  transition: transform 420ms var(--ease-emphasized), visibility 0ms linear 420ms;
+  will-change: transform;
 }
+.fyr-viewer-info-slot[data-open='true'] {
+  pointer-events: auto;
+  visibility: visible;
+  transform: translate3d(0, 0, 0);
+  transition: transform 420ms var(--ease-emphasized), visibility 0ms linear 0ms;
+}
+.fyr-viewer-info-panel {
+  background: var(--md-surface-container);
+}
+
 @media (min-width: 768px) {
-  .fyr-viewer-info {
-    animation-name: fxInfoSide;
+  .fyr-viewer-info-slot {
+    position: relative;
+    inset: auto;
+    z-index: 40;
+    flex-shrink: 0;
+    width: 0;
+    height: 100%;
+    overflow: hidden;
+    background: var(--md-surface-container);
+    transform: none;
+    will-change: auto;
+    transition: width 420ms var(--ease-emphasized), visibility 0ms linear 420ms;
   }
+  .fyr-viewer-info-slot[data-open='true'] {
+    width: 374px;
+    transform: none;
+    transition: width 420ms var(--ease-emphasized), visibility 0ms linear 0ms;
+  }
+  .fyr-viewer-info-panel {
+    width: 374px;
+    height: 100%;
+    opacity: 0;
+    transform: translate3d(20px, 0, 0);
+    transition: transform 420ms var(--ease-emphasized), opacity 220ms var(--ease-emphasized);
+    will-change: transform, opacity;
+  }
+  .fyr-viewer-info-slot[data-open='true'] > .fyr-viewer-info-panel {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    transition: transform 420ms var(--ease-emphasized), opacity 320ms var(--ease-emphasized) 60ms;
+  }
+}
+
+/* ---- Рамки лиц и подписи персонажей (Material 3 Expressive) ---- */
+.fyr-face-box {
+  position: absolute;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+  border-radius: 16px;
+}
+.fyr-face-box:focus-visible > .fyr-face-reticle {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 4px;
+}
+
+.fyr-face-reticle {
+  --face-r: clamp(10px, 18cqmin, 20px);
+  position: absolute;
+  inset: 0;
+  container-type: size;
+  pointer-events: none;
+  border-radius: var(--face-r);
+  border: 1.5px solid transparent;
+  background: transparent;
+  transition: opacity 220ms var(--ease-emphasized), transform 420ms var(--spring-soft),
+    background-color 220ms var(--ease-emphasized), border-color 220ms var(--ease-emphasized),
+    box-shadow 220ms var(--ease-emphasized);
+}
+.fyr-face-reticle[data-state='hidden'] {
+  opacity: 0;
+  transform: scale(0.92);
+}
+.fyr-face-reticle[data-state='idle'] {
+  opacity: 1;
+  transform: scale(1);
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.28);
+}
+.fyr-face-reticle[data-state='dimmed'] {
+  opacity: 0.26;
+  transform: scale(0.97);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+.fyr-face-reticle[data-state='active'] {
+  opacity: 1;
+  transform: scale(1);
+  background: color-mix(in srgb, var(--md-primary-container) 18%, transparent);
+  border-color: color-mix(in srgb, var(--md-primary) 58%, transparent);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.34), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.fyr-face-corner {
+  position: absolute;
+  width: clamp(14px, 26cqmin, 28px);
+  height: clamp(14px, 26cqmin, 28px);
+  border-color: rgba(255, 255, 255, 0.86);
+  border-style: solid;
+  border-width: 0;
+  filter: drop-shadow(0 1px 2.5px rgba(0, 0, 0, 0.52));
+  transition: border-color 220ms var(--ease-emphasized), border-width 220ms var(--ease-emphasized),
+    transform 420ms var(--spring-soft);
+}
+.fyr-face-corner-tl {
+  top: -1px;
+  left: -1px;
+  border-top-width: 2.5px;
+  border-left-width: 2.5px;
+  border-top-left-radius: var(--face-r);
+}
+.fyr-face-corner-tr {
+  top: -1px;
+  right: -1px;
+  border-top-width: 2.5px;
+  border-right-width: 2.5px;
+  border-top-right-radius: var(--face-r);
+}
+.fyr-face-corner-bl {
+  bottom: -1px;
+  left: -1px;
+  border-bottom-width: 2.5px;
+  border-left-width: 2.5px;
+  border-bottom-left-radius: var(--face-r);
+}
+.fyr-face-corner-br {
+  bottom: -1px;
+  right: -1px;
+  border-bottom-width: 2.5px;
+  border-right-width: 2.5px;
+  border-bottom-right-radius: var(--face-r);
+}
+.fyr-face-reticle[data-state='active'] .fyr-face-corner {
+  border-color: var(--md-primary);
+}
+.fyr-face-reticle[data-state='active'] .fyr-face-corner-tl {
+  border-top-width: 3px;
+  border-left-width: 3px;
+  transform: translate(-1.5px, -1.5px);
+}
+.fyr-face-reticle[data-state='active'] .fyr-face-corner-tr {
+  border-top-width: 3px;
+  border-right-width: 3px;
+  transform: translate(1.5px, -1.5px);
+}
+.fyr-face-reticle[data-state='active'] .fyr-face-corner-bl {
+  border-bottom-width: 3px;
+  border-left-width: 3px;
+  transform: translate(-1.5px, 1.5px);
+}
+.fyr-face-reticle[data-state='active'] .fyr-face-corner-br {
+  border-bottom-width: 3px;
+  border-right-width: 3px;
+  transform: translate(1.5px, 1.5px);
+}
+
+@keyframes fyrFaceChipIn {
+  from {
+    opacity: 0;
+    transform: translateY(var(--chip-dy, -6px)) scale(0.92);
+  }
+}
+.fyr-face-chip {
+  background: color-mix(in srgb, var(--md-surface-container-high) 94%, transparent);
+  color: var(--md-on-surface);
+  border: 1px solid color-mix(in srgb, var(--md-primary) 34%, var(--md-outline-variant));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.44), 0 2px 6px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(12px);
+  animation: fyrFaceChipIn 360ms var(--spring-soft) both;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,6 +1,7 @@
 // Material Symbols (Material 3 Design Kit) — только используемые значки.
 import add from '@material-symbols/svg-400/rounded/add.svg?raw';
 import arrowBack from '@material-symbols/svg-400/rounded/arrow_back.svg?raw';
+import arrowOutward from '@material-symbols/svg-400/rounded/arrow_outward.svg?raw';
 import arrowRight from '@material-symbols/svg-400/rounded/arrow_right.svg?raw';
 import up from '@material-symbols/svg-400/rounded/keyboard_arrow_up.svg?raw';
 import down from '@material-symbols/svg-400/rounded/keyboard_arrow_down.svg?raw';
@@ -51,7 +52,7 @@ import groupSearchFill from '@material-symbols/svg-400/rounded/group_search-fill
 
 const ICONS = {
   check, dropDown, calendar,
-  add, arrowBack, arrowRight, up, down, left, right, close, menu, search, upload, download, share, more, edit, copy,
+  add, arrowBack, arrowOutward, arrowRight, up, down, left, right, close, menu, search, upload, download, share, more, edit, copy,
   sparkle, globe, lock, link, trash, dark, light, keyboard, camera, eye, eyeOff, logout, like, likeFill, heart,
   heartFill, folder, folderFill, home, homeFill, image, imageFill, pin, pinFill, event, eventFill, person, personFill,
   groupSearch, groupSearchFill,
