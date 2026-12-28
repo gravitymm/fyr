@@ -2077,9 +2077,21 @@ app.delete('/api/detections/:id', requireOwner, (req, res) => {
 });
 
 app.post('/api/search/reindex', requireOwner, async (req, res) => {
-  const full = Boolean(req.body?.full);
-  const queued = full ? await aiSearch.triggerFullReindex() : aiSearch.enqueueAllUnindexed();
-  res.json({ ok: true, queued, status: aiSearch.getStatus() });
+  const rawMode = typeof req.body?.mode === 'string' ? req.body.mode : '';
+  const mode: 'missing' | 'subjects' | 'reid' | 'full' =
+    rawMode === 'subjects' || rawMode === 'reid' || rawMode === 'full' || rawMode === 'missing'
+      ? rawMode
+      : req.body?.full
+        ? 'full'
+        : 'missing';
+
+  let queued = 0;
+  if (mode === 'full') queued = await aiSearch.triggerFullReindex();
+  else if (mode === 'subjects') queued = await aiSearch.triggerSubjectsReindex();
+  else if (mode === 'reid') queued = await aiSearch.triggerReidRefresh();
+  else queued = aiSearch.enqueueAllUnindexed();
+
+  res.json({ ok: true, mode, queued, status: aiSearch.getStatus() });
 });
 
 app.post('/api/search/recluster', requireOwner, (req, res) => {

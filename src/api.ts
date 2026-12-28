@@ -901,12 +901,17 @@ export const api = {
     );
   },
 
-  triggerReindex: (full = false) =>
-    request<{ ok: boolean; queued: number; status: SearchIndexStatus }>('/api/search/reindex', {
+  triggerReindex: (modeOrFull: boolean | 'missing' | 'subjects' | 'reid' | 'full' = false) => {
+    const body =
+      typeof modeOrFull === 'string'
+        ? { mode: modeOrFull, full: modeOrFull === 'full' }
+        : { full: modeOrFull, mode: modeOrFull ? 'full' : 'missing' };
+    return request<{ ok: boolean; mode?: string; queued: number; status: SearchIndexStatus }>('/api/search/reindex', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ full }),
-    }),
+      body: JSON.stringify(body),
+    });
+  },
 
   reclusterSubjects: (threshold?: number) =>
     request<{ ok: boolean; clusters: number }>('/api/search/recluster', {

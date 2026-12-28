@@ -8,23 +8,31 @@ import { config } from './config.js';
 import { removeCropFiles } from './portraits.js';
 import { buildSemanticPrompts } from './query-enhance.js';
 import {
+  assignUnmatchedCuratedClusterFallback,
   clearAllAiIndex,
   clearPhotoDetections,
+  clearSubjectsIndexOnly,
   dotProduct,
+  finalizeReindexAnchors,
   getAccessibleDetectionEmbeddings,
   getAccessibleEmbeddings,
   getAiIndexCounts,
   getPhotoEmbedding,
   getPhotosMapByIds,
   getUnindexedPhotos,
+  getUnmatchedCuratedAnchorCrops,
   insertSubjectDetectionAndAssign,
+  listAllActivePhotoIds,
+  listAllDetectionsForReidRefresh,
   listPhotoDetections,
   listPhotos,
   listSubjectClusters,
   normalizeVector,
   projectHeadEmbedding,
   reclusterUnnamedSubjects,
+  recomputeAllClusterCentroids,
   savePhotoEmbedding,
+  updateDetectionEmbeddingsBatch,
 } from './db.js';
 import type { CustomModelSlot, CustomModelsStatus, SearchIndexStatus, SearchResultItem } from '../shared/types.js';
 
@@ -60,7 +68,11 @@ class AiSearchService {
   private pending = new Map<number, PendingRpc>();
   private queue: string[] = [];
   private queuedSet = new Set<string>();
+  private queueModeMap = new Map<string, 'full' | 'subjects'>();
   private isProcessingQueue = false;
+  private isRefreshingReid = false;
+  private reidRefreshProgress: { done: number; total: number } | null = null;
+  private subjectsBatchProgress: { done: number; total: number } | null = null;
   private currentPhotoId: string | null = null;
   private modelsReady = false;
   private modelProgress: string | null = null;
@@ -170,13 +182,48 @@ class AiSearchService {
 
   public getStatus(): SearchIndexStatus {
     const counts = getAiIndexCounts();
+    if (this.isRefreshingReid && this.reidRefreshProgress) {
+      return {
+        totalPhotos: counts.totalPhotos,
+        indexedPhotos: counts.indexedPhotos,
+        pendingPhotos: Math.max(0, this.reidRefreshProgress.total - this.reidRefreshProgress.done),
+        clustersCount: counts.clustersCount,
+        detectionsCount: counts.detectionsCount,
+        isIndexing: true,
+        currentPhotoId: this.currentPhotoId,
+        modelsReady: this.modelsReady,
+        modelProgress:
+          this.modelProgress ||
+          `Пересчёт Re-ID: ${this.reidRefreshProgress.done}/${this.reidRefreshProgress.total}`,
+        lastError: this.lastError,
+      };
+    }
+
+    const queueActive = this.isProcessingQueue || this.queue.length > 0;
+    if (this.subjectsBatchProgress && queueActive) {
+      return {
+        totalPhotos: counts.totalPhotos,
+        indexedPhotos: this.subjectsBatchProgress.done,
+        pendingPhotos: Math.max(0, this.subjectsBatchProgress.total - this.subjectsBatchProgress.done),
+        clustersCount: counts.clustersCount,
+        detectionsCount: counts.detectionsCount,
+        isIndexing: true,
+        currentPhotoId: this.currentPhotoId,
+        modelsReady: this.modelsReady,
+        modelProgress:
+          this.modelProgress ||
+          `Персонажи (без SigLIP): ${this.subjectsBatchProgress.done}/${this.subjectsBatchProgress.total}`,
+        lastError: this.lastError,
+      };
+    }
+
     return {
       totalPhotos: counts.totalPhotos,
       indexedPhotos: counts.indexedPhotos,
       pendingPhotos: Math.max(0, counts.totalPhotos - counts.indexedPhotos),
       clustersCount: counts.clustersCount,
       detectionsCount: counts.detectionsCount,
-      isIndexing: this.isProcessingQueue || this.queue.length > 0,
+      isIndexing: queueActive,
       currentPhotoId: this.currentPhotoId,
       modelsReady: this.modelsReady,
       modelProgress: this.modelProgress,
@@ -184,8 +231,20 @@ class AiSearchService {
     };
   }
 
+  private unlinkCropsInBackground(cropFilenames: string[]): void {
+    if (cropFilenames.length === 0) return;
+    void (async () => {
+      for (let i = 0; i < cropFilenames.length; i += 64) {
+        const slice = cropFilenames.slice(i, i + 64);
+        await Promise.allSettled(slice.map((fn) => removeCropFiles(fn)));
+      }
+    })();
+  }
+
   public enqueuePhoto(photoId: string): void {
-    if (!photoId || this.queuedSet.has(photoId)) return;
+    if (!photoId) return;
+    this.queueModeMap.set(photoId, 'full');
+    if (this.queuedSet.has(photoId)) return;
     this.queuedSet.add(photoId);
     this.queue.push(photoId);
     void this.drainQueue();
@@ -194,6 +253,7 @@ class AiSearchService {
   public enqueueAllUnindexed(): number {
     const unindexed = getUnindexedPhotos(5000);
     for (const p of unindexed) {
+      this.queueModeMap.set(p.id, 'full');
       if (!this.queuedSet.has(p.id)) {
         this.queuedSet.add(p.id);
         this.queue.push(p.id);
@@ -207,13 +267,113 @@ class AiSearchService {
 
   public async triggerFullReindex(): Promise<number> {
     const oldCrops = clearAllAiIndex();
-    await Promise.all(
-      oldCrops.map((fn) => removeCropFiles(fn))
-    );
+    this.unlinkCropsInBackground(oldCrops);
     this.queue = [];
     this.queuedSet.clear();
+    this.queueModeMap.clear();
+    this.subjectsBatchProgress = null;
     this.needsPostBatchRecluster = true;
     return this.enqueueAllUnindexed();
+  }
+
+  public async triggerSubjectsReindex(): Promise<number> {
+    const { cropsToDelete } = clearSubjectsIndexOnly();
+    this.unlinkCropsInBackground(cropsToDelete);
+    this.queue = [];
+    this.queuedSet.clear();
+    this.queueModeMap.clear();
+    this.needsPostBatchRecluster = true;
+
+    const photoIds = listAllActivePhotoIds();
+    this.subjectsBatchProgress = photoIds.length > 0 ? { done: 0, total: photoIds.length } : null;
+    for (const id of photoIds) {
+      this.queueModeMap.set(id, 'subjects');
+      this.queuedSet.add(id);
+      this.queue.push(id);
+    }
+    if (this.queue.length > 0) {
+      void this.drainQueue();
+    }
+    return photoIds.length;
+  }
+
+  public async triggerReidRefresh(): Promise<number> {
+    if (this.isRefreshingReid) {
+      return this.reidRefreshProgress
+        ? Math.max(0, this.reidRefreshProgress.total - this.reidRefreshProgress.done)
+        : 0;
+    }
+    const dets = listAllDetectionsForReidRefresh();
+    if (dets.length === 0) return 0;
+
+    this.isRefreshingReid = true;
+    this.reidRefreshProgress = { done: 0, total: dets.length };
+    void (async () => {
+      const pendingUpdates: Array<{ id: string; embedding: Float32Array }> = [];
+      try {
+        for (const det of dets) {
+          const cropPath = path.join(config.cropsDir, det.cropFilename);
+          if (fsSync.existsSync(cropPath)) {
+            try {
+              const res = await this.callWorker<{ vec: number[] }>('embedCrop', { cropPath });
+              if (Array.isArray(res.vec) && res.vec.length > 0) {
+                pendingUpdates.push({ id: det.id, embedding: new Float32Array(res.vec) });
+              }
+            } catch (err) {
+              console.error(`[ai] Failed Re-ID refresh for ${det.id}:`, err instanceof Error ? err.message : err);
+            }
+          }
+          if (pendingUpdates.length >= 64) {
+            updateDetectionEmbeddingsBatch(pendingUpdates.splice(0, pendingUpdates.length));
+          }
+          if (this.reidRefreshProgress) {
+            this.reidRefreshProgress.done += 1;
+          }
+        }
+        if (pendingUpdates.length > 0) {
+          updateDetectionEmbeddingsBatch(pendingUpdates);
+        }
+        recomputeAllClusterCentroids();
+        reclusterUnnamedSubjects();
+        this.lastError = null;
+      } catch (err) {
+        this.lastError = err instanceof Error ? err.message : String(err);
+        console.error('[ai] Re-ID refresh error:', this.lastError);
+      } finally {
+        this.isRefreshingReid = false;
+        this.reidRefreshProgress = null;
+      }
+    })();
+
+    return dets.length;
+  }
+
+  private async rescueUnmatchedCuratedClusters(): Promise<void> {
+    const unmatched = getUnmatchedCuratedAnchorCrops();
+    if (unmatched.length === 0) return;
+
+    for (const item of unmatched) {
+      const vecs: Float32Array[] = [];
+      for (const cropFn of item.cropFilenames) {
+        const cropPath = path.join(config.cropsDir, cropFn);
+        if (!fsSync.existsSync(cropPath)) continue;
+        try {
+          const res = await this.callWorker<{ vec: number[] }>('embedCrop', { cropPath });
+          if (Array.isArray(res.vec) && res.vec.length > 0) {
+            vecs.push(normalizeVector(new Float32Array(res.vec)));
+          }
+        } catch {
+          // ignore unreadable backup crop
+        }
+      }
+      if (vecs.length === 0) continue;
+      const acc = new Float32Array(vecs[0].length);
+      for (const v of vecs) {
+        if (v.length !== acc.length) continue;
+        for (let i = 0; i < acc.length; i += 1) acc[i] += v[i];
+      }
+      assignUnmatchedCuratedClusterFallback(item.clusterId, normalizeVector(acc));
+    }
   }
 
   private async drainQueue(): Promise<void> {
@@ -225,48 +385,77 @@ class AiSearchService {
       while (this.queue.length > 0 && this.uploadHoldCount === 0) {
         const photoId = this.queue.shift()!;
         this.queuedSet.delete(photoId);
+        const mode = this.queueModeMap.get(photoId) || 'full';
+        this.queueModeMap.delete(photoId);
         this.currentPhotoId = photoId;
 
         try {
           const mediumPath = path.join(config.mediumDir, `${photoId}.webp`);
           if (!fsSync.existsSync(mediumPath)) continue;
 
-          const res = await this.callWorker<{
-            semanticVec: number[];
-            visualVec: number[];
-            detections: Array<{
-              id: string;
-              cropFilename: string;
-              box: { x: number; y: number; w: number; h: number };
-              score: number;
-              embedding: number[];
-            }>;
-          }>('indexPhoto', {
-            imagePath: mediumPath,
-            cropsDir: config.cropsDir,
-          });
-
-          // Remove any previous detections/crops for this photo before saving fresh ones
-          const oldCrops = clearPhotoDetections(photoId);
-          for (const old of oldCrops) {
-            await removeCropFiles(old);
-          }
-
-          savePhotoEmbedding(
-            photoId,
-            new Float32Array(res.semanticVec),
-            new Float32Array(res.visualVec)
-          );
-
-          for (const det of res.detections) {
-            insertSubjectDetectionAndAssign({
-              id: det.id,
-              photoId,
-              cropFilename: det.cropFilename,
-              box: det.box,
-              score: det.score,
-              embedding: new Float32Array(det.embedding),
+          if (mode === 'subjects') {
+            const res = await this.callWorker<{
+              detections: Array<{
+                id: string;
+                cropFilename: string;
+                box: { x: number; y: number; w: number; h: number };
+                score: number;
+                embedding: number[];
+              }>;
+            }>('detectSubjectsOnly', {
+              imagePath: mediumPath,
+              cropsDir: config.cropsDir,
             });
+
+            const oldCrops = clearPhotoDetections(photoId);
+            this.unlinkCropsInBackground(oldCrops);
+
+            for (const det of res.detections) {
+              insertSubjectDetectionAndAssign({
+                id: det.id,
+                photoId,
+                cropFilename: det.cropFilename,
+                box: det.box,
+                score: det.score,
+                embedding: new Float32Array(det.embedding),
+              });
+            }
+          } else {
+            const res = await this.callWorker<{
+              semanticVec: number[];
+              visualVec: number[];
+              detections: Array<{
+                id: string;
+                cropFilename: string;
+                box: { x: number; y: number; w: number; h: number };
+                score: number;
+                embedding: number[];
+              }>;
+            }>('indexPhoto', {
+              imagePath: mediumPath,
+              cropsDir: config.cropsDir,
+            });
+
+            // Remove any previous detections/crops for this photo before saving fresh ones
+            const oldCrops = clearPhotoDetections(photoId);
+            this.unlinkCropsInBackground(oldCrops);
+
+            savePhotoEmbedding(
+              photoId,
+              new Float32Array(res.semanticVec),
+              new Float32Array(res.visualVec)
+            );
+
+            for (const det of res.detections) {
+              insertSubjectDetectionAndAssign({
+                id: det.id,
+                photoId,
+                cropFilename: det.cropFilename,
+                box: det.box,
+                score: det.score,
+                embedding: new Float32Array(det.embedding),
+              });
+            }
           }
 
           indexedInBatch += 1;
@@ -274,22 +463,34 @@ class AiSearchService {
         } catch (err) {
           this.lastError = err instanceof Error ? err.message : String(err);
           console.error(`[ai] Failed indexing photo ${photoId}:`, this.lastError);
+        } finally {
+          if (this.subjectsBatchProgress) {
+            this.subjectsBatchProgress.done += 1;
+          }
         }
       }
 
-      // Only run global agglomerative reclustering after an explicit full reindex — never wipe/reshuffle
+      // Only run global agglomerative reclustering after an explicit full/subjects reindex — never wipe/reshuffle
       // existing clusters on routine single/batch photo uploads (insertSubjectDetectionAndAssign already matches them)
       if (indexedInBatch > 0 && this.needsPostBatchRecluster && this.queue.length === 0) {
         this.needsPostBatchRecluster = false;
         try {
+          await this.rescueUnmatchedCuratedClusters();
           reclusterUnnamedSubjects();
         } catch (err) {
           console.error('[ai] Post-batch recluster error:', err instanceof Error ? err.message : err);
+        } finally {
+          const leftoverBackupCrops = finalizeReindexAnchors();
+          this.unlinkCropsInBackground(leftoverBackupCrops);
+          this.subjectsBatchProgress = null;
         }
       }
     } finally {
       this.currentPhotoId = null;
       this.isProcessingQueue = false;
+      if (this.queue.length === 0) {
+        this.subjectsBatchProgress = null;
+      }
     }
   }
 

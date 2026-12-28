@@ -207,6 +207,21 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_detections_photo ON subject_detections(photo_id);
   CREATE INDEX IF NOT EXISTS idx_detections_cluster ON subject_detections(cluster_id);
+
+  -- Preserved curated character anchors across full / subjects reindexing (geometry + backup crops)
+  CREATE TABLE IF NOT EXISTS subject_reindex_anchors (
+    id TEXT PRIMARY KEY,
+    cluster_id TEXT NOT NULL REFERENCES subject_clusters(id) ON DELETE CASCADE,
+    photo_id TEXT NOT NULL,
+    box_x REAL NOT NULL,
+    box_y REAL NOT NULL,
+    box_w REAL NOT NULL,
+    box_h REAL NOT NULL,
+    is_cover INTEGER NOT NULL DEFAULT 0,
+    crop_filename TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_reindex_anchors_photo ON subject_reindex_anchors(photo_id);
+  CREATE INDEX IF NOT EXISTS idx_reindex_anchors_cluster ON subject_reindex_anchors(cluster_id);
 `);
 
 // Schema migrations for events
@@ -2229,7 +2244,26 @@ export function cleanupEmptyClusters(): void {
     WHERE id NOT IN (
       SELECT DISTINCT cluster_id FROM subject_detections WHERE cluster_id IS NOT NULL
     )
+    AND id NOT IN (
+      SELECT DISTINCT cluster_id FROM subject_reindex_anchors
+    )
   `).run();
+}
+
+function calcBoxIoU(
+  a: { x: number; y: number; w: number; h: number },
+  b: { x: number; y: number; w: number; h: number }
+): number {
+  const x1 = Math.max(a.x, b.x);
+  const y1 = Math.max(a.y, b.y);
+  const x2 = Math.min(a.x + a.w, b.x + b.w);
+  const y2 = Math.min(a.y + a.h, b.y + b.h);
+  const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+  if (inter <= 0) return 0;
+  const areaA = Math.max(0, a.w) * Math.max(0, a.h);
+  const areaB = Math.max(0, b.w) * Math.max(0, b.h);
+  const union = areaA + areaB - inter;
+  return union > 1e-9 ? inter / union : 0;
 }
 
 export function recomputeClusterCentroid(clusterId: string): void {
@@ -2403,8 +2437,59 @@ export function insertSubjectDetectionAndAssign(data: {
     ).map((r) => r.cluster_id)
   );
 
-  const match = findBestMatchingClusterForEmbedding(storedEmb, usedOnPhoto, threshold);
-  let bestClusterId = match?.clusterId ?? null;
+  // 1. First try exact geometric anchor matching for preserved curated characters (immune to model / vector shifts!)
+  let bestClusterId: string | null = null;
+  let matchedAnchorIsCover = false;
+  const photoAnchors = db
+    .prepare(`
+      SELECT id, cluster_id, box_x, box_y, box_w, box_h, is_cover
+      FROM subject_reindex_anchors
+      WHERE photo_id = ?
+    `)
+    .all(data.photoId) as unknown as Array<{
+    id: string;
+    cluster_id: string;
+    box_x: number;
+    box_y: number;
+    box_w: number;
+    box_h: number;
+    is_cover: number;
+  }>;
+
+  if (photoAnchors.length > 0) {
+    let bestAnchor: (typeof photoAnchors)[number] | null = null;
+    let bestIou = 0.38;
+    for (const anc of photoAnchors) {
+      if (usedOnPhoto.has(anc.cluster_id)) continue;
+      const iou = calcBoxIoU(data.box, {
+        x: anc.box_x,
+        y: anc.box_y,
+        w: anc.box_w,
+        h: anc.box_h,
+      });
+      if (iou >= bestIou) {
+        bestIou = iou;
+        bestAnchor = anc;
+      }
+    }
+    if (bestAnchor) {
+      const exists = db
+        .prepare('SELECT id FROM subject_clusters WHERE id = ?')
+        .get(bestAnchor.cluster_id) as { id: string } | undefined;
+      if (exists) {
+        bestClusterId = bestAnchor.cluster_id;
+        matchedAnchorIsCover = Boolean(bestAnchor.is_cover);
+        // Mark anchor consumed while preserving crop_filename until finalizeReindexAnchors() cleans up backup files
+        db.prepare("UPDATE subject_reindex_anchors SET photo_id = '__matched__' WHERE id = ?").run(bestAnchor.id);
+      }
+    }
+  }
+
+  // 2. Otherwise match by Re-ID embedding against existing clusters
+  if (!bestClusterId) {
+    const match = findBestMatchingClusterForEmbedding(storedEmb, usedOnPhoto, threshold);
+    bestClusterId = match?.clusterId ?? null;
+  }
 
   const now = new Date().toISOString();
   if (!bestClusterId) {
@@ -2432,6 +2517,13 @@ export function insertSubjectDetectionAndAssign(data: {
     float32ToBlob(storedEmb),
     now
   );
+
+  if (matchedAnchorIsCover) {
+    db.prepare('UPDATE subject_clusters SET cover_detection_id = ?, cover_locked = 1 WHERE id = ?').run(
+      data.id,
+      bestClusterId
+    );
+  }
 
   recomputeClusterCentroid(bestClusterId);
   return { clusterId: bestClusterId };
@@ -3952,12 +4044,253 @@ export function getSearchFacets(options: { isOwner: boolean; hidePrivate: boolea
   };
 }
 
+const CURATED_CLUSTER_WHERE_SQL = `
+  TRIM(name) != ''
+  OR TRIM(link) != ''
+  OR is_hidden = 1
+  OR cover_locked = 1
+  OR category != 'person'
+  OR id IN (SELECT DISTINCT cluster_id FROM subject_suggestions WHERE status = 'pending')
+  OR id IN (SELECT DISTINCT cluster_id FROM subject_reports WHERE status = 'pending')
+`;
+
+function snapshotCuratedClustersAndClearSubjects(): {
+  cropsToDelete: string[];
+  preservedClusters: number;
+} {
+  const allDetCrops = (
+    db.prepare('SELECT crop_filename FROM subject_detections').all() as unknown as Array<{ crop_filename: string }>
+  ).map((r) => r.crop_filename);
+
+  const curatedClusters = db
+    .prepare(`SELECT id, cover_detection_id, cover_locked FROM subject_clusters WHERE ${CURATED_CLUSTER_WHERE_SQL}`)
+    .all() as unknown as Array<{ id: string; cover_detection_id: string | null; cover_locked: number }>;
+
+  const keptCropFilenames = new Set<string>();
+
+  db.exec('BEGIN');
+  try {
+    const insertAnchor = db.prepare(`
+      INSERT INTO subject_reindex_anchors (
+        id, cluster_id, photo_id, box_x, box_y, box_w, box_h, is_cover, crop_filename
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    for (const cl of curatedClusters) {
+      const dets = db
+        .prepare(`
+          SELECT id, photo_id, crop_filename, box_x, box_y, box_w, box_h, score
+          FROM subject_detections
+          WHERE cluster_id = ?
+          ORDER BY (CASE WHEN id = ? THEN 1 ELSE 0 END) DESC, (score * box_w * box_h) DESC
+        `)
+        .all(cl.id, cl.cover_detection_id || '') as unknown as Array<{
+        id: string;
+        photo_id: string;
+        crop_filename: string;
+        box_x: number;
+        box_y: number;
+        box_w: number;
+        box_h: number;
+        score: number;
+      }>;
+
+      if (dets.length > 0) {
+        // Fresh snapshot replaces any older anchors for this cluster
+        db.prepare('DELETE FROM subject_reindex_anchors WHERE cluster_id = ?').run(cl.id);
+        dets.forEach((d, idx) => {
+          const isCover = cl.cover_locked && cl.cover_detection_id === d.id ? 1 : 0;
+          // Spare up to 3 top crop files per curated cluster as fallback if geometric IoU misses
+          const backupCrop = idx < 3 && d.crop_filename ? d.crop_filename : null;
+          if (backupCrop) keptCropFilenames.add(backupCrop);
+          insertAnchor.run(
+            `anc_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`,
+            cl.id,
+            d.photo_id,
+            d.box_x,
+            d.box_y,
+            d.box_w,
+            d.box_h,
+            isCover,
+            backupCrop
+          );
+        });
+      } else {
+        // Keep any existing pending anchors (e.g., if user restarted reindex mid-way)
+        const existingCrops = db
+          .prepare('SELECT crop_filename FROM subject_reindex_anchors WHERE cluster_id = ? AND crop_filename IS NOT NULL')
+          .all(cl.id) as unknown as Array<{ crop_filename: string }>;
+        for (const ec of existingCrops) {
+          if (ec.crop_filename) keptCropFilenames.add(ec.crop_filename);
+        }
+      }
+    }
+
+    db.prepare('DELETE FROM subject_detections').run();
+
+    // Remove only non-curated clusters; reset vectors/covers on curated ones so they rebuild cleanly in the new space
+    db.prepare(`DELETE FROM subject_clusters WHERE NOT (${CURATED_CLUSTER_WHERE_SQL})`).run();
+    db.prepare(`
+      UPDATE subject_clusters
+      SET centroid_vec = NULL, cover_detection_id = NULL
+      WHERE ${CURATED_CLUSTER_WHERE_SQL}
+    `).run();
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  const cropsToDelete = allDetCrops.filter((fn) => fn && !keptCropFilenames.has(fn));
+  return { cropsToDelete, preservedClusters: curatedClusters.length };
+}
+
 export function clearAllAiIndex(): string[] {
+  const { cropsToDelete } = snapshotCuratedClustersAndClearSubjects();
+  db.exec('DELETE FROM photo_embeddings;');
+  return cropsToDelete;
+}
+
+export function clearSubjectsIndexOnly(): { cropsToDelete: string[]; preservedClusters: number } {
+  return snapshotCuratedClustersAndClearSubjects();
+}
+
+export function listAllActivePhotoIds(): string[] {
   const rows = db
-    .prepare('SELECT crop_filename FROM subject_detections')
-    .all() as unknown as Array<{ crop_filename: string }>;
-  db.exec('DELETE FROM subject_detections; DELETE FROM subject_clusters; DELETE FROM photo_embeddings;');
-  return rows.map((r) => r.crop_filename);
+    .prepare('SELECT id FROM photos WHERE deleted_at IS NULL ORDER BY created_at DESC')
+    .all() as unknown as Array<{ id: string }>;
+  return rows.map((r) => r.id);
+}
+
+export function listAllDetectionsForReidRefresh(): Array<{ id: string; cropFilename: string }> {
+  const rows = db
+    .prepare('SELECT id, crop_filename FROM subject_detections ORDER BY created_at ASC')
+    .all() as unknown as Array<{ id: string; crop_filename: string }>;
+  return rows.map((r) => ({ id: r.id, cropFilename: r.crop_filename }));
+}
+
+export function updateDetectionEmbeddingsBatch(
+  updates: Array<{ id: string; embedding: Float32Array }>
+): void {
+  if (updates.length === 0) return;
+  const stmt = db.prepare('UPDATE subject_detections SET embedding = ? WHERE id = ?');
+  db.exec('BEGIN');
+  try {
+    for (const u of updates) {
+      stmt.run(float32ToBlob(normalizeVector(u.embedding)), u.id);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+export function recomputeAllClusterCentroids(): void {
+  const rows = db.prepare('SELECT id FROM subject_clusters').all() as unknown as Array<{ id: string }>;
+  for (const r of rows) {
+    recomputeClusterCentroid(r.id);
+  }
+}
+
+export function getUnmatchedCuratedAnchorCrops(): Array<{ clusterId: string; cropFilenames: string[] }> {
+  const rows = db
+    .prepare(`
+      SELECT a.cluster_id, a.crop_filename
+      FROM subject_reindex_anchors a
+      INNER JOIN subject_clusters c ON c.id = a.cluster_id
+      WHERE a.crop_filename IS NOT NULL
+        AND a.cluster_id NOT IN (
+          SELECT DISTINCT cluster_id FROM subject_detections WHERE cluster_id IS NOT NULL
+        )
+    `)
+    .all() as unknown as Array<{ cluster_id: string; crop_filename: string }>;
+
+  const map = new Map<string, string[]>();
+  for (const r of rows) {
+    const arr = map.get(r.cluster_id) || [];
+    if (!arr.includes(r.crop_filename)) arr.push(r.crop_filename);
+    map.set(r.cluster_id, arr);
+  }
+  return Array.from(map.entries()).map(([clusterId, cropFilenames]) => ({ clusterId, cropFilenames }));
+}
+
+export function assignUnmatchedCuratedClusterFallback(
+  clusterId: string,
+  refCentroid: Float32Array,
+  minSim = 0.56
+): number {
+  const normRef = normalizeVector(refCentroid);
+  const candidates = db
+    .prepare(`
+      SELECT d.id, d.photo_id, d.cluster_id, d.embedding
+      FROM subject_detections d
+      LEFT JOIN subject_clusters c ON c.id = d.cluster_id
+      WHERE d.cluster_id IS NULL
+         OR (
+           TRIM(COALESCE(c.name, '')) = ''
+           AND TRIM(COALESCE(c.link, '')) = ''
+           AND COALESCE(c.is_hidden, 0) = 0
+           AND COALESCE(c.cover_locked, 0) = 0
+           AND COALESCE(c.category, 'person') = 'person'
+         )
+    `)
+    .all() as unknown as Array<{ id: string; photo_id: string; cluster_id: string | null; embedding: Uint8Array }>;
+
+  const scored: Array<{ id: string; photoId: string; oldClusterId: string | null; sim: number }> = [];
+  for (const row of candidates) {
+    const v = blobToFloat32(row.embedding);
+    if (!v || v.length !== normRef.length) continue;
+    const sim = dotProduct(normRef, normalizeVector(v));
+    if (sim >= minSim) {
+      scored.push({ id: row.id, photoId: row.photo_id, oldClusterId: row.cluster_id, sim });
+    }
+  }
+  if (scored.length === 0) return 0;
+
+  scored.sort((a, b) => b.sim - a.sim);
+  const usedPhotos = new Set<string>();
+  const touchedOld = new Set<string>();
+  let assigned = 0;
+
+  db.exec('BEGIN');
+  try {
+    const upd = db.prepare('UPDATE subject_detections SET cluster_id = ? WHERE id = ?');
+    for (const item of scored) {
+      if (usedPhotos.has(item.photoId)) continue;
+      usedPhotos.add(item.photoId);
+      upd.run(clusterId, item.id);
+      if (item.oldClusterId) touchedOld.add(item.oldClusterId);
+      assigned += 1;
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  recomputeClusterCentroid(clusterId);
+  for (const cid of touchedOld) recomputeClusterCentroid(cid);
+  return assigned;
+}
+
+export function finalizeReindexAnchors(): string[] {
+  const anchorCrops = (
+    db
+      .prepare('SELECT DISTINCT crop_filename FROM subject_reindex_anchors WHERE crop_filename IS NOT NULL')
+      .all() as unknown as Array<{ crop_filename: string }>
+  ).map((r) => r.crop_filename);
+
+  const activeCrops = new Set(
+    (
+      db.prepare('SELECT crop_filename FROM subject_detections').all() as unknown as Array<{ crop_filename: string }>
+    ).map((r) => r.crop_filename)
+  );
+
+  db.prepare('DELETE FROM subject_reindex_anchors').run();
+  cleanupEmptyClusters();
+  return anchorCrops.filter((fn) => fn && !activeCrops.has(fn));
 }
 
 export interface ZipPhotoRow {

@@ -779,7 +779,7 @@ async function detectAndExtractSubjectCrops(
 
 interface WorkerRequest {
   reqId: number;
-  action: 'warmup' | 'indexPhoto' | 'detectSubjectsOnly' | 'embedText' | 'embedTexts' | 'analyzeQueryImage';
+  action: 'warmup' | 'indexPhoto' | 'detectSubjectsOnly' | 'embedCrop' | 'embedText' | 'embedTexts' | 'analyzeQueryImage';
   payload?: Record<string, unknown>;
 }
 
@@ -808,6 +808,19 @@ parentPort?.on('message', async (msg: WorkerRequest) => {
     if (action === 'embedTexts') {
       const texts = Array.isArray(payload?.texts) ? payload.texts.map((x) => String(x || '')) : [];
       const vec = await computeSiglipTextEnsemble(texts);
+      parentPort?.postMessage({
+        type: 'response',
+        reqId,
+        ok: true,
+        result: { vec: Array.from(vec) },
+      });
+      return;
+    }
+
+    if (action === 'embedCrop') {
+      const cropPath = String(payload?.cropPath || '');
+      const buf = await fs.promises.readFile(cropPath);
+      const vec = await computeReIdEmbedding(buf);
       parentPort?.postMessage({
         type: 'response',
         reqId,

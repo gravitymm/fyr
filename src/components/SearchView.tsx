@@ -1467,21 +1467,50 @@ export function SearchView({
     }
   }
 
-  async function handleTriggerReindex(full: boolean) {
-    if (full) {
+  async function handleTriggerReindex(modeOrFull: boolean | 'missing' | 'subjects' | 'reid' | 'full') {
+    const mode: 'missing' | 'subjects' | 'reid' | 'full' =
+      typeof modeOrFull === 'string' ? modeOrFull : modeOrFull ? 'full' : 'missing';
+
+    if (mode === 'full') {
       const ok = await confirm({
         title: 'Переиндексировать все фото заново?',
-        description: 'Нейросеть пересчитает поиск и сьюты в фоне. Сайт останется рабочим.',
-        confirmLabel: 'Переиндексировать',
+        description:
+          'Нейросеть пересчитает смысловой поиск и всех персонажей в фоне. Подписанные персонажи (имена, ссылки, категории и обложки) сохранятся автоматически.',
+        confirmLabel: 'Переиндексировать всё',
+        danger: false,
+      });
+      if (!ok) return;
+    } else if (mode === 'subjects') {
+      const ok = await confirm({
+        title: 'Переиндексировать только персонажей?',
+        description:
+          'Перезапустится детектор (YOLO) и Re-ID без пересчёта смыслового поиска SigLIP (в 2–3 раза быстрее). Все подписанные персонажи сохранятся автоматически.',
+        confirmLabel: 'Переиндексировать персонажей',
+        danger: false,
+      });
+      if (!ok) return;
+    } else if (mode === 'reid') {
+      const ok = await confirm({
+        title: 'Пересчитать только Re-ID?',
+        description:
+          'Пересчитаются векторы уже найденных кропов новым адаптером/MegaDescriptor, а неподписанные группы пересоберутся. Все подписанные персонажи останутся без изменений.',
+        confirmLabel: 'Пересчитать Re-ID',
         danger: false,
       });
       if (!ok) return;
     }
+
     setBusyAction(true);
     try {
-      const res = await api.triggerReindex(full);
+      const res = await api.triggerReindex(mode);
       setStatus(res.status);
-      onToast(res.queued > 0 ? `В очереди на индексацию: ${res.queued}` : 'Все фото уже проиндексированы');
+      if (mode === 'reid') {
+        onToast(res.queued > 0 ? `Пересчёт Re-ID запущен (${res.queued} кропов)` : 'Нет кропов для пересчёта');
+      } else if (mode === 'subjects') {
+        onToast(res.queued > 0 ? `Переиндексация персонажей запущена (${res.queued} фото)` : 'Нет фото для индексации');
+      } else {
+        onToast(res.queued > 0 ? `В очереди на индексацию: ${res.queued}` : 'Все фото уже проиндексированы');
+      }
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Ошибка запуска индексации', 'error');
     } finally {
@@ -4334,21 +4363,57 @@ export function SearchView({
               })}
             </div>
 
-            <div className="flex items-center justify-between gap-2 pt-1">
-              <span className="text-xs" style={{ color: 'var(--muted)' }}>
-                data/models/custom/
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setModelsModalOpen(false);
-                  void handleTriggerReindex(true);
-                }}
-                className="h-9 px-4 rounded-full text-sm font-medium cursor-pointer"
-                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-              >
-                Переиндексировать с новыми моделями
-              </button>
+            <div className="flex flex-col gap-2 pt-2 border-t" style={{ borderColor: 'var(--border)' }}>
+              <div className="flex items-center justify-between gap-2 text-xs" style={{ color: 'var(--muted)' }}>
+                <span>Подписанные персонажи сохраняются автоматически</span>
+                <span className="font-mono">data/models/custom/</span>
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModelsModalOpen(false);
+                    void handleTriggerReindex('reid');
+                  }}
+                  className="h-9 px-3.5 rounded-full text-xs font-medium cursor-pointer border transition-colors hover:bg-[var(--surface-hover)]"
+                  style={{
+                    backgroundColor: 'var(--surface)',
+                    borderColor: 'var(--border)',
+                    color: 'var(--text)',
+                  }}
+                  title="Пересчитать только векторы кропов (если обновили только Re-ID)"
+                >
+                  Только Re-ID
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModelsModalOpen(false);
+                    void handleTriggerReindex('subjects');
+                  }}
+                  className="h-9 px-4 rounded-full text-xs font-medium cursor-pointer"
+                  style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                  title="Переиндексировать YOLO + Re-ID без пересчёта SigLIP (в 2-3 раза быстрее)"
+                >
+                  Персонажи (YOLO + Re-ID)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModelsModalOpen(false);
+                    void handleTriggerReindex('full');
+                  }}
+                  className="h-9 px-3.5 rounded-full text-xs font-medium cursor-pointer border transition-colors hover:bg-[var(--surface-hover)]"
+                  style={{
+                    backgroundColor: 'var(--surface)',
+                    borderColor: 'var(--border)',
+                    color: 'var(--text-secondary)',
+                  }}
+                  title="Переиндексировать всё заново, включая смысловой поиск SigLIP"
+                >
+                  Всё заново
+                </button>
+              </div>
             </div>
           </div>
         </div>
