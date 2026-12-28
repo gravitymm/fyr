@@ -7,6 +7,7 @@ import { CountUp, Reveal, SplitButton } from './motion';
 import { FACE_SHAPES, Shape } from './shapes';
 import { filled, heroShade, heroTone, panel, pill, pillLarge, plural, sub, tonal } from './ui';
 import './about.css';
+import { portraitUrl } from '../portrait';
 
 interface CharacterHeroProps {
   name: string;
@@ -143,7 +144,7 @@ export function CharacterOverview({
               )}
             </>
           }
-          image={cluster.coverCropUrl || null}
+          image={portraitUrl(cluster.coverCropUrl, 'l') || null}
           middle={
             place > 0 && place <= 10 ? (
               <div className="group hidden lg:flex items-center gap-4">
@@ -245,7 +246,7 @@ export function CharacterOverview({
               <Reveal key={s.id} delay={i * 80} className="min-w-0">
               <button type="button" onClick={() => onOpenSubject(s)} className="group fyr-lift w-full flex flex-col items-center gap-2 min-w-0 cursor-pointer">
                 <Shape shape={FACE_SHAPES[i % FACE_SHAPES.length]} hover="verySunny" className="fyr-shape-in w-full max-w-[112px] lg:max-w-[176px] aspect-square">
-                  <img src={s.coverCropUrl} alt="" loading="lazy" className="w-full h-full object-cover block" />
+                  <img src={portraitUrl(s.coverCropUrl)} alt="" loading="lazy" className="w-full h-full object-cover block" />
                 </Shape>
                 <span className="text-center max-w-full">
                   <span className="block text-base font-medium truncate">{s.name}</span>

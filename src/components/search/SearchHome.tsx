@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from
 import { api } from '../../api';
 import type { Album, Photo, PlaceCard, SubjectCluster } from '../../../shared/types';
 import { useWalks } from '../walks';
+import { portraitUrl } from '../portrait';
 import { cameraLabel, lensLabel } from './gearNames';
 import { Upload } from './icons';
 import { CountUp, Reveal } from './motion';
@@ -60,9 +61,9 @@ export function FindByPhoto({
             <span className="fs-in block" style={{ animationDelay: `${150 + i * 120}ms` }}>
               <span className="fs-float block" style={{ animationDelay: `${i * -1.6}s` }}>
                 {spots[i][0] === 'arch' ? (
-                  <img src={s.coverCropUrl} alt="" className="fs-arch block w-full aspect-square object-cover" />
+                  <img src={portraitUrl(s.coverCropUrl)} alt="" className="fs-arch block w-full aspect-square object-cover" />
                 ) : (
-                  <SpinPortrait src={s.coverCropUrl} shape={spots[i][0]} className="w-full aspect-square" />
+                  <SpinPortrait src={portraitUrl(s.coverCropUrl)} shape={spots[i][0]} className="w-full aspect-square" />
                 )}
               </span>
             </span>
@@ -133,7 +134,7 @@ export function PeoplePanel({
                   >
                     <span className="fs-in" style={{ animationDelay: `${120 + i * 45}ms` }}>
                       <img
-                        src={s.coverCropUrl}
+                        src={portraitUrl(s.coverCropUrl)}
                         alt=""
                         loading="lazy"
                         className={`fs-${FACES[i][0]} fs-morph ${FACES[i][1]} object-cover`}

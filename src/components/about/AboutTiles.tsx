@@ -11,6 +11,7 @@ import { resolveLink, type LinkActionContext } from './links';
 import { Shape, type ShapeName } from './shapes';
 import { filled, heroShade, heroTone, panel, panelInner, pill, pillLarge, plural, sub, tonal } from './ui';
 import './about.css';
+import { portraitUrl } from '../portrait';
 
 export interface StartPan {
   (e: PointerEvent<HTMLElement>, key: string): void;
@@ -240,7 +241,7 @@ export function StatsBento({ items, data, isMobile, interactive, onNavigatePath 
           <span className="absolute right-3 top-1/2 -translate-y-1/2 h-[92%] max-w-[62%] aspect-[1.17]">
             {faces.map((s, i) => (
               <Shape key={s.id} shape={FACES[i].shape} hover="cookie12" className={`fyr-shape-in absolute aspect-square ${FACES[i].cls}`} style={{ '--i': i } as CSSProperties}>
-                <img src={s.coverCropUrl} alt="" loading="lazy" className="w-full h-full object-cover block" />
+                <img src={portraitUrl(s.coverCropUrl)} alt="" loading="lazy" className="w-full h-full object-cover block" />
               </Shape>
             ))}
           </span>

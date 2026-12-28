@@ -28,6 +28,7 @@ import { ContactsPanel, GearBento, ProfileHero, StatsBento, WithMePanel, resolve
 import { resolveLink } from '../about/links';
 import { type BentoDataset, resolveHref } from './bentoGrid12';
 import { BentoMiniMap } from './BentoMiniMap';
+import { portraitUrl } from '../portrait';
 
 function AutoFitBox({
   disabled,
@@ -694,7 +695,7 @@ export function BentoTileRenderer({
                 >
                   {sub.coverCropUrl && (
                     <img
-                      src={sub.coverCropUrl}
+                      src={portraitUrl(sub.coverCropUrl)}
                       alt={sub.name || 'Персонаж'}
                       loading="lazy"
                       className="w-full h-full object-cover block transition-transform duration-300 group-hover/sub:scale-105"

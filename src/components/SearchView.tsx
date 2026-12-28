@@ -14,6 +14,7 @@ import { api } from '../api';
 import { CustomSelect } from './CustomSelect';
 import { PhotoGrid } from './PhotoGrid';
 import { useConfirm } from './ConfirmDialog';
+import { portraitUrl } from './portrait';
 import { ZipDownloadButton } from './ZipDownloadButton';
 import { hasOpenModalDialog, isEditableTarget } from '../utils/keyboard';
 import type {
@@ -2463,7 +2464,7 @@ export function SearchView({
                   }}
                 >
                   <img
-                    src={sub.coverCropUrl}
+                    src={portraitUrl(sub.coverCropUrl)}
                     alt={sub.name}
                     loading="lazy"
                     decoding="async"
@@ -3255,7 +3256,7 @@ export function SearchView({
                     className="w-full h-full block cursor-pointer"
                   >
                     <img
-                      src={det.cropUrl}
+                      src={portraitUrl(det.cropUrl)}
                       alt={det.photoTitle}
                       loading="lazy"
                       decoding="async"

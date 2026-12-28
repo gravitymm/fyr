@@ -3181,13 +3181,21 @@ export function listPhotoDetections(photoId: string, isOwner: boolean): PhotoSub
 export function getDetectionForAccess(
   detectionId: string,
   isOwner: boolean
-): { cropFilename: string; photoId: string } | null {
+): { cropFilename: string; photoId: string; filename: string; box: { x: number; y: number; w: number; h: number } } | null {
   const row = db
-    .prepare('SELECT photo_id, crop_filename FROM subject_detections WHERE id = ?')
-    .get(detectionId) as { photo_id: string; crop_filename: string } | undefined;
+    .prepare('SELECT photo_id, crop_filename, box_x, box_y, box_w, box_h FROM subject_detections WHERE id = ?')
+    .get(detectionId) as
+    | { photo_id: string; crop_filename: string; box_x: number; box_y: number; box_w: number; box_h: number }
+    | undefined;
   if (!row) return null;
-  if (!getPhotoRowForAccess(row.photo_id, isOwner)) return null;
-  return { cropFilename: row.crop_filename, photoId: row.photo_id };
+  const photo = getPhotoRowForAccess(row.photo_id, isOwner);
+  if (!photo) return null;
+  return {
+    cropFilename: row.crop_filename,
+    photoId: row.photo_id,
+    filename: photo.filename,
+    box: { x: row.box_x, y: row.box_y, w: row.box_w, h: row.box_h },
+  };
 }
 
 export function updateSubjectCluster(
