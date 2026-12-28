@@ -12,12 +12,14 @@ import { Icon } from './components/m3/Icon';
 import { Shape } from './components/m3/shapes';
 import { OutlinedField } from './components/owner/AccessUi';
 import { SiteFooter } from './components/SiteFooter';
-import { FilterRow, matchesFilters, NO_FILTERS, OrderSwitch, type PhotoOrder } from './components/PhotoToolbar';
+import { FilterRow, matchesFilters, NO_FILTERS, OrderSwitch, type PhotoFilters, type PhotoOrder } from './components/PhotoToolbar';
 import { EarlierWalks, FloatingToolbar } from './components/PhotosExtras';
 import { useWalks } from './components/walks';
 import { withPageTransition } from './components/m3/pageTransition';
 import { PhotoGrid } from './components/PhotoGrid';
 import { SelectionBar } from './components/SelectionBar';
+import { Gear } from './components/search/SearchHome';
+import { ShapeStyles } from './components/search/shapes';
 import { AboutEditorModal } from './components/AboutEditorModal';
 import { AlbumHeader, type AlbumPhotoOrder } from './components/AlbumHeader';
 import { AlbumsView } from './components/AlbumsView';
@@ -1115,6 +1117,10 @@ export default function App() {
   }, [photos, shuffleSeed]);
 
   const hasFilters = Object.values(filters).some(Boolean);
+  const openPhotosBy = (filter: Partial<PhotoFilters>) => {
+    setFilters({ ...NO_FILTERS, ...filter });
+    navigate('/photos');
+  };
   const walks = useWalks(albums, photos);
 
   const galleryList = useMemo(() => {
@@ -2760,6 +2766,14 @@ export default function App() {
                   counts={counts}
                   hidePrivate={hidePrivate}
                   onNavigate={(p) => navigate(p)}
+                />
+                <ShapeStyles />
+                <Gear
+                  photos={photos}
+                  cameras={[]}
+                  lenses={[]}
+                  onCamera={(camera) => openPhotosBy({ camera })}
+                  onLens={(lens) => openPhotosBy({ lens })}
                 />
                 <section>
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
