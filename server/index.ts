@@ -22,6 +22,10 @@ import {
   approveWithMePhoto,
   attachPhotoLikes,
   attachSinglePhotoLikes,
+  bulkDeletePhotoRows,
+  bulkRestorePhotos,
+  bulkSoftDeletePhotos,
+  bulkUpdatePhotosField,
   cleanupEmptyClusters,
   createAlbum,
   createCollectionShare,
@@ -32,7 +36,6 @@ import {
   deleteAlbum,
   deleteEvent,
   deletePhotoDetectionsInCluster,
-  deletePhotoRow,
   deleteShareLink,
   deleteSubjectCluster,
   deleteSubjectDetection,
@@ -46,7 +49,6 @@ import {
   getDetectionForAccess,
   getPhotoById,
   getPhotoByShareToken,
-  getPhotoCropFilenames,
   getPhotoRowForAccess,
   getSearchFacets,
   getShareRow,
@@ -713,25 +715,42 @@ app.delete('/api/photos/:id/share', requireOwner, (req, res) => {
   res.json({ ok: true });
 });
 
+function scheduleBackgroundFileCleanup(
+  photos: Array<{ id: string; filename: string }>,
+  cropFilenames: string[]
+): void {
+  if (photos.length === 0 && cropFilenames.length === 0) return;
+  void (async () => {
+    const batchSize = 32;
+    for (let i = 0; i < photos.length; i += batchSize) {
+      const slice = photos.slice(i, i + batchSize);
+      await Promise.allSettled(slice.map((p) => removePhotoFiles(p.id, p.filename)));
+    }
+    for (let i = 0; i < cropFilenames.length; i += 64) {
+      const slice = cropFilenames.slice(i, i + 64);
+      await Promise.allSettled(
+        slice.map((fn) => fs.promises.unlink(path.join(config.cropsDir, fn)).catch(() => undefined))
+      );
+    }
+  })();
+}
+
 async function permanentlyDeletePhotoById(id: string): Promise<boolean> {
-  const cropFiles = getPhotoCropFilenames(id);
-  const deleted = deletePhotoRow(id);
-  if (!deleted) return false;
-  await removePhotoFiles(deleted.id, deleted.filename);
-  for (const fn of cropFiles) {
-    fs.unlink(path.join(config.cropsDir, fn), () => undefined);
-  }
+  const removed = bulkDeletePhotoRows([id]);
+  if (removed.photos.length === 0) return false;
+  scheduleBackgroundFileCleanup(removed.photos, removed.cropFilenames);
   return true;
 }
 
 async function purgeExpiredTrash(retentionDays = 30): Promise<number> {
   const expired = listExpiredTrashedPhotoRows(retentionDays);
-  let purged = 0;
-  for (const row of expired) {
-    if (await permanentlyDeletePhotoById(row.id)) purged += 1;
+  if (expired.length === 0) return 0;
+  const removed = bulkDeletePhotoRows(expired.map((r) => r.id));
+  if (removed.photos.length > 0) {
+    cleanupEmptyClusters();
+    scheduleBackgroundFileCleanup(removed.photos, removed.cropFilenames);
   }
-  if (purged > 0) cleanupEmptyClusters();
-  return purged;
+  return removed.photos.length;
 }
 
 // Batch actions for selected photos (owner only)
@@ -747,40 +766,28 @@ app.post('/api/photos/batch', requireOwner, async (req, res) => {
 
   let affected = 0;
   if (action === 'delete') {
-    for (const id of ids) {
-      if (softDeletePhoto(id)) affected += 1;
-    }
+    affected = bulkSoftDeletePhotos(ids);
   } else if (action === 'restore') {
-    for (const id of ids) {
-      if (restorePhoto(id)) affected += 1;
-    }
+    affected = bulkRestorePhotos(ids);
   } else if (action === 'purge') {
-    for (const id of ids) {
-      if (await permanentlyDeletePhotoById(id)) affected += 1;
+    const removed = bulkDeletePhotoRows(ids);
+    affected = removed.photos.length;
+    if (affected > 0) {
+      cleanupEmptyClusters();
+      scheduleBackgroundFileCleanup(removed.photos, removed.cropFilenames);
     }
-    if (affected > 0) cleanupEmptyClusters();
   } else if (action === 'favorite') {
-    const val = Boolean(body.value);
-    for (const id of ids) {
-      if (updatePhoto(id, { isFavorite: val })) affected += 1;
-    }
+    affected = bulkUpdatePhotosField(ids, { isFavorite: Boolean(body.value) });
   } else if (action === 'private') {
-    const val = Boolean(body.value);
-    for (const id of ids) {
-      if (updatePhoto(id, { isPrivate: val })) affected += 1;
-    }
+    affected = bulkUpdatePhotosField(ids, { isPrivate: Boolean(body.value) });
   } else if (action === 'album') {
     const albumId = typeof body.albumId === 'string' && body.albumId ? body.albumId : null;
-    for (const id of ids) {
-      if (updatePhoto(id, { albumId })) affected += 1;
-    }
+    affected = bulkUpdatePhotosField(ids, { albumId });
   } else if (action === 'place') {
     const place = typeof body.place === 'string' ? body.place.trim() : undefined;
     const lat = body.lat === null || typeof body.lat === 'number' ? body.lat : undefined;
     const lng = body.lng === null || typeof body.lng === 'number' ? body.lng : undefined;
-    for (const id of ids) {
-      if (updatePhoto(id, { place, lat, lng })) affected += 1;
-    }
+    affected = bulkUpdatePhotosField(ids, { place, lat, lng });
   } else if (action === 'edit') {
     const raw = body.patch && typeof body.patch === 'object' ? body.patch : {};
     const text = (v: unknown) => (typeof v === 'string' ? v.trim() : undefined);
@@ -1251,12 +1258,16 @@ app.post('/api/trash/restore-all', requireOwner, (_req, res) => {
 
 app.delete('/api/trash', requireOwner, async (_req, res) => {
   const rows = listAllTrashedPhotoRows();
-  let deleted = 0;
-  for (const row of rows) {
-    if (await permanentlyDeletePhotoById(row.id)) deleted += 1;
+  if (rows.length === 0) {
+    res.json({ ok: true, deleted: 0 });
+    return;
   }
-  if (deleted > 0) cleanupEmptyClusters();
-  res.json({ ok: true, deleted });
+  const removed = bulkDeletePhotoRows(rows.map((r) => r.id));
+  if (removed.photos.length > 0) {
+    cleanupEmptyClusters();
+    scheduleBackgroundFileCleanup(removed.photos, removed.cropFilenames);
+  }
+  res.json({ ok: true, deleted: removed.photos.length });
 });
 
 // ---- Albums API ----

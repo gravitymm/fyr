@@ -812,18 +812,29 @@ export default function App() {
     }
   }, [pushToast]);
 
-  const loadCountsAndAlbums = useCallback(async () => {
-    setLoadingAlbums(true);
+  const loadCountsAndAlbums = useCallback(async (silent = false) => {
+    if (!silent) setLoadingAlbums(true);
     try {
       const [c, a] = await Promise.all([api.getCounts(hidePrivate), api.getAlbums(hidePrivate)]);
       setCounts(c);
       setAlbums(a);
     } finally {
-      setLoadingAlbums(false);
+      if (!silent) setLoadingAlbums(false);
     }
   }, [hidePrivate]);
 
   const photosCacheRef = useRef<Map<string, Photo[]>>(new Map());
+
+  const mutatePhotosLocal = useCallback((updater: (list: Photo[]) => Photo[], invalidateAllCaches = false) => {
+    setPhotos((prev) => updater(prev));
+    if (invalidateAllCaches) {
+      photosCacheRef.current.clear();
+    } else {
+      for (const [k, cachedList] of photosCacheRef.current.entries()) {
+        photosCacheRef.current.set(k, updater(cachedList));
+      }
+    }
+  }, []);
 
   const loadPhotos = useCallback(async () => {
     const reqSection = route.albumId
@@ -1228,25 +1239,102 @@ export default function App() {
   }) {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const prevPhotosSnapshot = photos;
+
+    // Optimistically update UI immediately so actions feel instant
+    setSelectedIds(new Set());
+    setSelectionMode(false);
+    photosCacheRef.current.clear();
+
+    if (payload.action === 'delete' || payload.action === 'purge' || payload.action === 'restore') {
+      setPhotos((prev) => prev.filter((p) => !idSet.has(p.id)));
+      if (payload.action === 'delete') pushToast(`Перемещено в корзину: ${ids.length}`);
+      else if (payload.action === 'restore') pushToast(`Восстановлено из корзины: ${ids.length}`);
+      else pushToast(`Удалено навсегда: ${ids.length}`);
+    } else if (payload.action === 'favorite') {
+      const val = Boolean(payload.value);
+      setPhotos((prev) => {
+        const mapped = prev.map((p) => (idSet.has(p.id) ? { ...p, isFavorite: val } : p));
+        return route.section === 'favorites' && !val ? mapped.filter((p) => !idSet.has(p.id)) : mapped;
+      });
+      pushToast(val ? `Добавлено в избранное: ${ids.length}` : `Убрано из избранного: ${ids.length}`);
+    } else if (payload.action === 'private') {
+      const val = Boolean(payload.value);
+      setPhotos((prev) => {
+        const mapped = prev.map((p) => (idSet.has(p.id) ? { ...p, isPrivate: val } : p));
+        if ((route.section === 'private' && !val) || (hidePrivate && val)) {
+          return mapped.filter((p) => !idSet.has(p.id));
+        }
+        return mapped;
+      });
+      pushToast(val ? `Переведено в скрытое: ${ids.length}` : `Сделано публичными: ${ids.length}`);
+    } else if (payload.action === 'album') {
+      const targetAlbum = albums.find((a) => a.id === payload.albumId) || null;
+      setPhotos((prev) => {
+        const mapped = prev.map((p) =>
+          idSet.has(p.id) ? { ...p, albumId: targetAlbum?.id || null, albumName: targetAlbum?.name || null } : p
+        );
+        if (route.albumId && route.albumId !== (targetAlbum?.id || null)) {
+          return mapped.filter((p) => !idSet.has(p.id));
+        }
+        return mapped;
+      });
+      pushToast(`Обновлён альбом для ${ids.length} фото`);
+    } else if (payload.action === 'place') {
+      setPhotos((prev) =>
+        prev.map((p) =>
+          idSet.has(p.id)
+            ? {
+                ...p,
+                place: payload.place !== undefined ? payload.place : p.place,
+                lat: payload.lat !== undefined ? payload.lat : p.lat,
+                lng: payload.lng !== undefined ? payload.lng : p.lng,
+              }
+            : p
+        )
+      );
+      pushToast(`Обновлено место для ${ids.length} фото`);
+    } else if (payload.action === 'edit' && payload.patch) {
+      const pt = payload.patch;
+      const targetAlbum = pt.albumId !== undefined ? albums.find((a) => a.id === pt.albumId) || null : undefined;
+      setPhotos((prev) => {
+        const mapped = prev.map((p) => {
+          if (!idSet.has(p.id)) return p;
+          const nextTaken = pt.takenAt && Object.hasOwn(pt.takenAt, p.id) ? pt.takenAt[p.id] : p.takenAt;
+          return {
+            ...p,
+            title: pt.title !== undefined ? pt.title || p.title : p.title,
+            description: pt.description !== undefined ? pt.description : p.description,
+            place: pt.place !== undefined ? pt.place : p.place,
+            lat: pt.lat !== undefined ? pt.lat : p.lat,
+            lng: pt.lng !== undefined ? pt.lng : p.lng,
+            takenAt: nextTaken,
+            isPrivate: pt.isPrivate !== undefined ? pt.isPrivate : p.isPrivate,
+            albumId: pt.albumId !== undefined ? targetAlbum?.id || null : p.albumId,
+            albumName: pt.albumId !== undefined ? targetAlbum?.name || null : p.albumName,
+          };
+        });
+        if (route.albumId && pt.albumId !== undefined && route.albumId !== (targetAlbum?.id || null)) {
+          return mapped.filter((p) => !idSet.has(p.id));
+        }
+        if ((route.section === 'private' && pt.isPrivate === false) || (hidePrivate && pt.isPrivate === true)) {
+          return mapped.filter((p) => !idSet.has(p.id));
+        }
+        return mapped;
+      });
+      pushToast(`Изменено фото: ${ids.length}`);
+    }
+
     setBatchBusy(true);
     try {
-      const res = await api.batchPhotos({ ids, ...payload });
-      setSelectedIds(new Set());
-      setSelectionMode(false);
-      await Promise.all([loadCountsAndAlbums(), loadPhotos()]);
-
-      if (payload.action === 'delete') pushToast(`Перемещено в корзину: ${res.affected}`);
-      else if (payload.action === 'restore') pushToast(`Восстановлено из корзины: ${res.affected}`);
-      else if (payload.action === 'purge') pushToast(`Удалено навсегда: ${res.affected}`);
-      else if (payload.action === 'favorite')
-        pushToast(payload.value ? `Добавлено в избранное: ${res.affected}` : `Убрано из избранного: ${res.affected}`);
-      else if (payload.action === 'private')
-        pushToast(payload.value ? `Переведено в скрытое: ${res.affected}` : `Сделано публичными: ${res.affected}`);
-      else if (payload.action === 'album') pushToast(`Обновлён альбом для ${res.affected} фото`);
-      else if (payload.action === 'edit') pushToast(`Изменено фото: ${res.affected}`);
-      else if (payload.action === 'place') pushToast(`Обновлено место для ${res.affected} фото`);
+      await api.batchPhotos({ ids, ...payload });
+      void loadCountsAndAlbums(true);
     } catch (err) {
+      setPhotos(prevPhotosSnapshot);
+      photosCacheRef.current.clear();
       pushToast(err instanceof Error ? err.message : 'Ошибка массового действия', 'error');
+      void Promise.all([loadCountsAndAlbums(true), loadPhotos()]);
     } finally {
       setBatchBusy(false);
     }
@@ -1371,21 +1459,29 @@ export default function App() {
   const handleToggleFavorite = useCallback(
     async (photo: Photo) => {
       if (!auth.isOwner) return;
+      const nextFav = !photo.isFavorite;
+      mutatePhotosLocal((prev) => {
+        const mapped = prev.map((p) => (p.id === photo.id ? { ...p, isFavorite: nextFav } : p));
+        if (route.section === 'favorites' && !nextFav) {
+          return mapped.filter((p) => p.id !== photo.id);
+        }
+        return mapped;
+      }, true);
+      if (directPhoto?.id === photo.id) {
+        setDirectPhoto((cur) => (cur ? { ...cur, isFavorite: nextFav } : cur));
+      }
+      setCounts((c) => ({ ...c, favorites: Math.max(0, c.favorites + (nextFav ? 1 : -1)) }));
       try {
-        const updated = await api.updatePhoto(photo.id, { isFavorite: !photo.isFavorite });
-        setPhotos((prev) => {
-          const mapped = prev.map((p) => (p.id === updated.id ? updated : p));
-          if (route.section === 'favorites' && !updated.isFavorite) {
-            return mapped.filter((p) => p.id !== updated.id);
-          }
-          return mapped;
-        });
-        void loadCountsAndAlbums();
+        const updated = await api.updatePhoto(photo.id, { isFavorite: nextFav });
+        setPhotos((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+        void loadCountsAndAlbums(true);
       } catch (err) {
+        setPhotos((prev) => prev.map((p) => (p.id === photo.id ? photo : p)));
+        void loadCountsAndAlbums(true);
         pushToast(err instanceof Error ? err.message : 'Ошибка обновления', 'error');
       }
     },
-    [auth.isOwner, route.section, loadCountsAndAlbums, pushToast]
+    [auth.isOwner, route.section, directPhoto?.id, mutatePhotosLocal, loadCountsAndAlbums, pushToast]
   );
 
   const handleToggleFavoriteVoid = useCallback(
@@ -1409,9 +1505,9 @@ export default function App() {
     }>
   ) {
     const updated = await api.updatePhoto(id, patch);
-    setPhotos((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    mutatePhotosLocal((prev) => prev.map((p) => (p.id === updated.id ? updated : p)), true);
     if (directPhoto?.id === updated.id) setDirectPhoto(updated);
-    await loadCountsAndAlbums();
+    void loadCountsAndAlbums(true);
     pushToast('Изменения сохранены');
   }
 
@@ -1479,38 +1575,83 @@ export default function App() {
   }
 
   async function handleDeletePhoto(id: string) {
-    await api.deletePhoto(id, false);
-    setPhotos((prev) => prev.filter((p) => p.id !== id));
-    await loadCountsAndAlbums();
+    const prevSnapshot = photos;
+    mutatePhotosLocal((prev) => prev.filter((p) => p.id !== id), true);
+    setCounts((c) => ({ ...c, all: Math.max(0, c.all - 1), trash: (c.trash || 0) + 1 }));
     pushToast('Фото перемещено в корзину (хранится 30 дней)');
+    void api
+      .deletePhoto(id, false)
+      .then(() => loadCountsAndAlbums(true))
+      .catch((err) => {
+        setPhotos(prevSnapshot);
+        photosCacheRef.current.clear();
+        void loadCountsAndAlbums(true);
+        pushToast(err instanceof Error ? err.message : 'Не удалось удалить фото', 'error');
+      });
   }
 
   async function handleRestorePhoto(id: string) {
-    await api.restorePhoto(id);
-    setPhotos((prev) => prev.filter((p) => p.id !== id));
-    await loadCountsAndAlbums();
+    const prevSnapshot = photos;
+    mutatePhotosLocal((prev) => prev.filter((p) => p.id !== id), true);
+    setCounts((c) => ({ ...c, trash: Math.max(0, (c.trash || 0) - 1), all: c.all + 1 }));
     pushToast('Фото восстановлено');
+    void api
+      .restorePhoto(id)
+      .then(() => loadCountsAndAlbums(true))
+      .catch((err) => {
+        setPhotos(prevSnapshot);
+        photosCacheRef.current.clear();
+        void loadCountsAndAlbums(true);
+        pushToast(err instanceof Error ? err.message : 'Не удалось восстановить фото', 'error');
+      });
   }
 
   async function handleRestoreAllTrash() {
-    const res = await api.restoreAllTrash();
-    setPhotos([]);
-    await loadCountsAndAlbums();
-    pushToast(`Восстановлено фото: ${res.restored}`);
+    const prevSnapshot = photos;
+    const count = photos.length;
+    mutatePhotosLocal(() => [], true);
+    pushToast(count > 0 ? `Восстановлено фото: ${count}` : 'Корзина пуста');
+    try {
+      await api.restoreAllTrash();
+      void loadCountsAndAlbums(true);
+    } catch (err) {
+      setPhotos(prevSnapshot);
+      photosCacheRef.current.clear();
+      pushToast(err instanceof Error ? err.message : 'Не удалось восстановить корзину', 'error');
+    }
   }
 
   async function handleDeletePhotoPermanent(id: string) {
-    await api.deletePhoto(id, true);
-    setPhotos((prev) => prev.filter((p) => p.id !== id));
-    await loadCountsAndAlbums();
+    const prevSnapshot = photos;
+    mutatePhotosLocal((prev) => prev.filter((p) => p.id !== id), true);
+    setCounts((c) => ({ ...c, trash: Math.max(0, (c.trash || 0) - 1) }));
     pushToast('Фото удалено навсегда');
+    void api
+      .deletePhoto(id, true)
+      .then(() => loadCountsAndAlbums(true))
+      .catch((err) => {
+        setPhotos(prevSnapshot);
+        photosCacheRef.current.clear();
+        void loadCountsAndAlbums(true);
+        pushToast(err instanceof Error ? err.message : 'Не удалось удалить фото', 'error');
+      });
   }
 
   async function handleEmptyTrash() {
-    const res = await api.emptyTrash();
-    setPhotos([]);
-    await loadCountsAndAlbums();
-    pushToast(`Корзина очищена (${res.deleted})`);
+    const prevSnapshot = photos;
+    const count = photos.length;
+    mutatePhotosLocal(() => [], true);
+    setCounts((c) => ({ ...c, trash: 0 }));
+    pushToast(`Корзина очищена (${count})`);
+    try {
+      await api.emptyTrash();
+      void loadCountsAndAlbums(true);
+    } catch (err) {
+      setPhotos(prevSnapshot);
+      photosCacheRef.current.clear();
+      void loadCountsAndAlbums(true);
+      pushToast(err instanceof Error ? err.message : 'Не удалось очистить корзину', 'error');
+    }
   }
 
   function handleStartUpload(payload: UploadStartPayload) {

@@ -27,6 +27,10 @@ export const db = new DatabaseSync(config.dbPath);
 
 db.exec(`
   PRAGMA journal_mode = WAL;
+  PRAGMA synchronous = NORMAL;
+  PRAGMA busy_timeout = 10000;
+  PRAGMA cache_size = -32000;
+  PRAGMA temp_store = MEMORY;
   PRAGMA foreign_keys = ON;
 
   CREATE TABLE IF NOT EXISTS albums (
@@ -1213,14 +1217,171 @@ export function softDeletePhoto(id: string): boolean {
   const existing = getPhotoRowForAccess(id, true);
   if (!existing || existing.deleted_at) return false;
   const now = new Date().toISOString();
-  db.prepare('UPDATE albums SET cover_photo_id = NULL WHERE cover_photo_id = ?').run(id);
-  const res = db.prepare('UPDATE photos SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL').run(now, id);
-  return Number(res.changes) > 0;
+  db.exec('BEGIN');
+  try {
+    db.prepare('UPDATE albums SET cover_photo_id = NULL WHERE cover_photo_id = ?').run(id);
+    const res = db.prepare('UPDATE photos SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL').run(now, id);
+    db.exec('COMMIT');
+    return Number(res.changes) > 0;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+export function bulkSoftDeletePhotos(ids: string[]): number {
+  const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+  if (uniqueIds.length === 0) return 0;
+  const now = new Date().toISOString();
+  let affected = 0;
+  db.exec('BEGIN');
+  try {
+    const chunkSize = 400;
+    for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+      const chunk = uniqueIds.slice(i, i + chunkSize);
+      const ph = chunk.map(() => '?').join(',');
+      db.prepare(`UPDATE albums SET cover_photo_id = NULL WHERE cover_photo_id IN (${ph})`).run(...chunk);
+      const res = db
+        .prepare(`UPDATE photos SET deleted_at = ? WHERE id IN (${ph}) AND deleted_at IS NULL`)
+        .run(now, ...chunk);
+      affected += Number(res.changes) || 0;
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return affected;
 }
 
 export function restorePhoto(id: string): boolean {
   const res = db.prepare('UPDATE photos SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL').run(id);
   return Number(res.changes) > 0;
+}
+
+export function bulkRestorePhotos(ids: string[]): number {
+  const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+  if (uniqueIds.length === 0) return 0;
+  let affected = 0;
+  db.exec('BEGIN');
+  try {
+    const chunkSize = 400;
+    for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+      const chunk = uniqueIds.slice(i, i + chunkSize);
+      const ph = chunk.map(() => '?').join(',');
+      const res = db
+        .prepare(`UPDATE photos SET deleted_at = NULL WHERE id IN (${ph}) AND deleted_at IS NOT NULL`)
+        .run(...chunk);
+      affected += Number(res.changes) || 0;
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return affected;
+}
+
+export function bulkUpdatePhotosField(
+  ids: string[],
+  patch: Partial<{
+    isFavorite: boolean;
+    isPrivate: boolean;
+    albumId: string | null;
+    place: string;
+    lat: number | null;
+    lng: number | null;
+  }>
+): number {
+  const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+  if (uniqueIds.length === 0) return 0;
+
+  const sets: string[] = [];
+  const params: Array<string | number | null> = [];
+  if (patch.isFavorite !== undefined) {
+    sets.push('is_favorite = ?');
+    params.push(patch.isFavorite ? 1 : 0);
+  }
+  if (patch.isPrivate !== undefined) {
+    sets.push('is_private = ?');
+    params.push(patch.isPrivate ? 1 : 0);
+  }
+  if (patch.albumId !== undefined) {
+    sets.push('album_id = ?');
+    params.push(patch.albumId || null);
+  }
+  if (patch.place !== undefined) {
+    sets.push('place = ?');
+    params.push(patch.place);
+  }
+  if (patch.lat !== undefined) {
+    sets.push('lat = ?');
+    params.push(patch.lat);
+  }
+  if (patch.lng !== undefined) {
+    sets.push('lng = ?');
+    params.push(patch.lng);
+  }
+  if (sets.length === 0) return 0;
+
+  let affected = 0;
+  db.exec('BEGIN');
+  try {
+    const chunkSize = 400;
+    for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+      const chunk = uniqueIds.slice(i, i + chunkSize);
+      const ph = chunk.map(() => '?').join(',');
+      const res = db
+        .prepare(`UPDATE photos SET ${sets.join(', ')} WHERE id IN (${ph}) AND deleted_at IS NULL`)
+        .run(...params, ...chunk);
+      affected += Number(res.changes) || 0;
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return affected;
+}
+
+export function bulkDeletePhotoRows(ids: string[]): {
+  photos: Array<{ id: string; filename: string }>;
+  cropFilenames: string[];
+} {
+  const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+  if (uniqueIds.length === 0) return { photos: [], cropFilenames: [] };
+
+  const photos: Array<{ id: string; filename: string }> = [];
+  const cropFilenames: string[] = [];
+
+  db.exec('BEGIN');
+  try {
+    const chunkSize = 400;
+    for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+      const chunk = uniqueIds.slice(i, i + chunkSize);
+      const ph = chunk.map(() => '?').join(',');
+      const found = db
+        .prepare(`SELECT id, filename FROM photos WHERE id IN (${ph})`)
+        .all(...chunk) as unknown as Array<{ id: string; filename: string }>;
+      photos.push(...found);
+
+      const crops = db
+        .prepare(`SELECT crop_filename FROM subject_detections WHERE photo_id IN (${ph})`)
+        .all(...chunk) as unknown as Array<{ crop_filename: string }>;
+      for (const c of crops) {
+        if (c.crop_filename) cropFilenames.push(c.crop_filename);
+      }
+
+      db.prepare(`UPDATE albums SET cover_photo_id = NULL WHERE cover_photo_id IN (${ph})`).run(...chunk);
+      db.prepare(`DELETE FROM photos WHERE id IN (${ph})`).run(...chunk);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  return { photos, cropFilenames };
 }
 
 export function restoreAllTrashedPhotos(): number {
