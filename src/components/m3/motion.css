@@ -50,12 +50,6 @@ html.vt-photo :is(.fyr-topbar, .fyr-bottomnav, .fyr-rail) {
 html.vt-photo .fyr-viewer-photo {
   view-transition-name: fyr-photo;
 }
-html.vt-photo .fyr-viewer-topscrim:not(.invisible) {
-  view-transition-name: fyr-viewer-topscrim;
-}
-html.vt-photo .fyr-viewer-bottomscrim:not(.invisible) {
-  view-transition-name: fyr-viewer-bottomscrim;
-}
 html.vt-photo .fyr-viewer-topbar:not(.invisible) {
   view-transition-name: fyr-viewer-topbar;
 }
@@ -88,26 +82,17 @@ html.vt-photo.vt-close::view-transition-old(root) {
   object-fit: cover;
   overflow: clip;
 }
-::view-transition-group(fyr-viewer-topscrim),
-::view-transition-group(fyr-viewer-bottomscrim) {
-  z-index: 3;
-  animation: none;
-}
 ::view-transition-group(fyr-viewer-topbar),
 ::view-transition-group(fyr-viewer-bottombar),
 ::view-transition-group(fyr-viewer-strip) {
   z-index: 4;
   animation: none;
 }
-html.vt-photo.vt-open::view-transition-new(fyr-viewer-topscrim),
-html.vt-photo.vt-open::view-transition-new(fyr-viewer-bottomscrim),
 html.vt-photo.vt-open::view-transition-new(fyr-viewer-topbar),
 html.vt-photo.vt-open::view-transition-new(fyr-viewer-bottombar),
 html.vt-photo.vt-open::view-transition-new(fyr-viewer-strip) {
   animation: fxFade 320ms ease-out both;
 }
-html.vt-photo.vt-close::view-transition-old(fyr-viewer-topscrim),
-html.vt-photo.vt-close::view-transition-old(fyr-viewer-bottomscrim),
 html.vt-photo.vt-close::view-transition-old(fyr-viewer-topbar),
 html.vt-photo.vt-close::view-transition-old(fyr-viewer-bottombar),
 html.vt-photo.vt-close::view-transition-old(fyr-viewer-strip) {
@@ -580,6 +565,36 @@ html.vt-photo.vt-close::view-transition-old(fyr-viewer-strip) {
 .fyr-viewer-stage {
   container-type: size;
 }
+/* Фото стоит между панелями и ничем не закрыто; без управления растёт на весь экран */
+.fyr-viewer-canvas {
+  padding: 64px 0 calc(76px + env(safe-area-inset-bottom, 0px));
+  transition: padding 420ms var(--ease-emphasized);
+}
+.fyr-viewer-canvas[data-info='true'] {
+  padding-bottom: calc(60dvh + 16px);
+}
+.fyr-viewer-canvas[data-chrome='hidden'] {
+  padding: 0;
+}
+@media (min-width: 768px) {
+  .fyr-viewer-canvas,
+  .fyr-viewer-canvas[data-info='true'] {
+    padding: 64px 16px 16px;
+  }
+  .fyr-viewer-canvas[data-strip='true'] {
+    padding-left: 88px;
+  }
+  .fyr-viewer-canvas[data-chrome='hidden'] {
+    padding: 0;
+  }
+}
+/* Кнопка под пальцем становится квадратнее, как в Material 3 Expressive */
+.fyr-viewer-btn {
+  transition: border-radius 320ms var(--spring), background-color 200ms;
+}
+.fyr-viewer-btn:active:not(:disabled) {
+  border-radius: 12px;
+}
 /* Рамка точно по снимку: без скруглений и без обрезки */
 .fyr-viewer-photo {
   position: relative;
@@ -663,6 +678,7 @@ html.vt-photo.vt-close::view-transition-old(fyr-viewer-strip) {
 }
 .fyr-viewer-info-panel {
   background: var(--md-surface-container);
+  height: 60dvh;
 }
 
 @media (min-width: 768px) {
