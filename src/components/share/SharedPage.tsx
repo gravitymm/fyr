@@ -24,8 +24,10 @@ const TABS: Array<{ id: MainTab; label: string; suffix: string; icon: IconName; 
 /** Пока цвет обложки не посчитан, страница в основном цвете сайта. */
 const SITE_HUE = '182';
 
-function useSharedHue(coverUrl: string | null) {
+function useSharedHue(coverUrl: string | null, isAlbum: boolean) {
   useLayoutEffect(() => {
+    // У альбома с почти серой обложкой цвет тот же, что на его странице
+    if (isAlbum) return;
     const root = document.documentElement;
     root.style.transition = 'none';
     root.style.setProperty('--album-hue', SITE_HUE);
@@ -34,7 +36,7 @@ function useSharedHue(coverUrl: string | null) {
     return () => {
       root.style.removeProperty('--album-hue');
     };
-  }, [coverUrl]);
+  }, [coverUrl, isAlbum]);
   useCoverHue(coverUrl);
 }
 
@@ -71,8 +73,8 @@ export function SharedPage(props: SharedPageProps) {
   const { token, tab, shared, error, theme, onNavigate } = props;
   const base = `/share/${encodeURIComponent(token)}`;
   const open = shared && !shared.requiresPassword ? shared : null;
-  const cover = open ? pickCover(open.photos) : null;
-  useSharedHue(cover?.mediumUrl ?? null);
+  const cover = open ? pickCover(open) : null;
+  useSharedHue(cover?.thumbUrl ?? null, open?.kind === 'album');
 
   const link = (path: string) => ({
     href: path,

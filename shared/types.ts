@@ -64,6 +64,8 @@ export interface SharedCollection {
   showMetadata: boolean;
   allowDownload: boolean;
   expiresAt: string | null;
+  /** Обложка, которую автор выбрал альбому */
+  coverPhotoId?: string | null;
   photos: Photo[];
   createdAt: string;
 }

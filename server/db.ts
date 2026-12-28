@@ -861,6 +861,7 @@ export function getSharedCollection(
   let rows: PhotoRow[] = [];
   let title = share.title;
   let description = share.description || '';
+  let coverPhotoId: string | null = null;
 
   if (share.kind === 'album' && share.album_id) {
     const album = db.prepare('SELECT * FROM albums WHERE id = ?').get(share.album_id) as unknown as
@@ -868,6 +869,7 @@ export function getSharedCollection(
       | undefined;
     if (!album) return { status: 'not_found' };
     title = album.name;
+    coverPhotoId = album.cover_photo_id;
     if (!description) description = album.description;
     rows = db.prepare(`
       SELECT p.*, a.name AS album_name, a.is_private AS album_is_private
@@ -910,6 +912,7 @@ export function getSharedCollection(
       showMetadata,
       allowDownload,
       expiresAt: share.expires_at,
+      coverPhotoId: photos.some((p) => p.id === coverPhotoId) ? coverPhotoId : null,
       photos,
       createdAt: share.created_at,
     },

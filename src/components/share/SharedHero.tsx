@@ -47,8 +47,10 @@ function describe(shared: SharedCollection, hasDate: boolean) {
   return { kind, title: single ? 'Фото для тебя' : 'Снимки для тебя', description };
 }
 
-export function pickCover(photos: Photo[]): Photo | null {
-  return photos.find((p) => p.width >= p.height * 1.2) ?? photos[0] ?? null;
+/** Обложка альбома та же, что на сайте. Если автор её не выбрал, берём горизонтальный снимок. */
+export function pickCover({ photos, coverPhotoId }: SharedCollection): Photo | null {
+  const chosen = coverPhotoId ? photos.find((p) => p.id === coverPhotoId) : undefined;
+  return chosen ?? photos.find((p) => p.width >= p.height * 1.2) ?? photos[0] ?? null;
 }
 
 /** «Скачать ZIP»: слева сразу оригиналы, справа выбор качества. Как на странице альбома. */
