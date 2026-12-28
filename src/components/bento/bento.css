@@ -40,6 +40,15 @@
   --t-on-soft: #fff;
 }
 
+/* Светлая тема: фигуры и подложки берут цвет палитры, а не серую смесь с тёмным текстом */
+html:not(.dark) .bt[data-tone='accent'] {
+  --t-chip: color-mix(in srgb, var(--md-surface) 55%, transparent);
+}
+html:not(.dark) .bt[data-family='hero']:not([data-tone='accent'], [data-tone='photo']) {
+  --t-chip: color-mix(in srgb, var(--md-surface) 55%, transparent);
+  --t-soft: color-mix(in srgb, var(--md-primary) 26%, var(--md-primary-container));
+}
+
 .bt-brand {
   font-family: 'Unbounded Variable', 'Roboto Variable', sans-serif;
   font-weight: 700;
@@ -297,4 +306,9 @@
   .bt-wave {
     opacity: 0;
   }
+}
+
+/* Статус в светлой теме: цвет ложится на чистую поверхность, без серости */
+html:not(.dark) {
+  --bt-status-base: var(--md-surface);
 }

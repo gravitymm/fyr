@@ -43,11 +43,11 @@ export function Segmented<T extends string>({
             aria-pressed={active}
             onClick={() => onChange(item.id)}
             className={`flex-1 lg:flex-none h-10 px-1 sm:px-5 text-[13px] sm:text-sm font-medium cursor-pointer whitespace-nowrap ${
-              active ? 'fs-pop rounded-[20px]' : 'rounded-lg first:rounded-l-[20px] last:rounded-r-[20px]'
+              active ? 'fyr-seg-on fs-pop rounded-[20px]' : 'rounded-lg first:rounded-l-[20px] last:rounded-r-[20px]'
             }`}
             style={
               active
-                ? { background: 'var(--md-on-secondary-container)', color: 'var(--md-secondary-container)' }
+                ? undefined
                 : tonal
             }
           >

@@ -143,11 +143,11 @@ export function SegmentedSwitch<T extends string>({
             aria-pressed={active}
             onClick={() => onChange(item.id)}
             className={`flex-1 sm:flex-none sm:min-w-[140px] h-10 px-2 sm:px-6 text-sm font-medium whitespace-nowrap cursor-pointer ${
-              active ? 'rounded-full' : 'rounded-lg first:rounded-l-full last:rounded-r-full'
+              active ? 'fyr-seg-on rounded-full' : 'rounded-lg first:rounded-l-full last:rounded-r-full'
             }`}
             style={
               active
-                ? { background: 'var(--md-on-secondary-container)', color: 'var(--md-secondary-container)' }
+                ? undefined
                 : tonal
             }
           >

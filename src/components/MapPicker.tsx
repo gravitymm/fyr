@@ -1,6 +1,17 @@
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 
+/** Цвета карты в светлой теме: лес почти белый, вода остаётся голубой. Включается в index.css */
+export function LightMapFilter() {
+  return (
+    <svg aria-hidden="true" width="0" height="0" style={{ position: 'absolute' }}>
+      <filter id="fyr-light-map" x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
+        <feColorMatrix values="0.618 0.674 -0.278 0 -0.034  -0.016 1.184 -0.178 0 0.001  -0.183 1.209 -0.040 0 0.002  0 0 0 1 0" />
+      </filter>
+    </svg>
+  );
+}
+
 interface MapPickerProps {
   lat: number | null;
   lng: number | null;
@@ -104,10 +115,13 @@ export function MapPicker({
   }, [lat, lng, readOnly]);
 
   return (
-    <div
-      ref={containerRef}
-      className={`fyr-dark-map w-full ${heightClass} rounded-2xl overflow-hidden`}
-      style={{ backgroundColor: 'var(--surface-2)' }}
-    />
+    <>
+      <LightMapFilter />
+      <div
+        ref={containerRef}
+        className={`fyr-dark-map w-full ${heightClass} rounded-2xl overflow-hidden`}
+        style={{ backgroundColor: 'var(--surface-2)' }}
+      />
+    </>
   );
 }

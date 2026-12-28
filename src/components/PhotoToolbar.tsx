@@ -46,10 +46,10 @@ export function OrderSwitch({
             type="button"
             aria-pressed={active}
             onClick={() => onChange(id)}
-            className="fx-seg basis-0 min-w-0 h-10 text-sm font-medium cursor-pointer whitespace-nowrap"
+            className={`fx-seg basis-0 min-w-0 h-10 text-sm font-medium cursor-pointer whitespace-nowrap ${active ? 'fyr-seg-on' : ''}`}
             style={
               active
-                ? { background: 'var(--md-on-secondary-container)', color: 'var(--md-secondary-container)' }
+                ? undefined
                 : { background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }
             }
           >

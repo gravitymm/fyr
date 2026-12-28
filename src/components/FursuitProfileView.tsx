@@ -235,7 +235,7 @@ export function FursuitProfileView({
                 Прислать фото
               </button>
               {withMeCount > 0 && (
-                <button type="button" onClick={onOpenAboutPhotos} className={pillLarge} style={tonal}>
+                <button type="button" onClick={onOpenAboutPhotos} className={`${pillLarge} fyr-on-card`} style={tonal}>
                   Фото со мной
                 </button>
               )}

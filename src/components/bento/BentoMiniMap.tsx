@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
+import { LightMapFilter } from '../MapPicker';
 import { ArrowUpRight, Crosshair, Minus, Plus } from '../about/glyphs';
 import { SHAPES } from '../about/shapes';
 import { plural } from '../about/ui';
@@ -270,6 +271,7 @@ export function BentoMiniMap({
 
   return (
     <div ref={boxRef} className="bt group/map relative isolate w-full h-full overflow-hidden">
+      <LightMapFilter />
       <div
         ref={containerRef}
         className={`fyr-dark-map fs-map absolute inset-0 w-full h-full z-0 ${

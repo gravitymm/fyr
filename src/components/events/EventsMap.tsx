@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
+import { LightMapFilter } from '../MapPicker';
 import { Icon } from '../m3/Icon';
 import type { EventItem } from '../../../shared/types';
 import { eventDate, eventPictures, hasPoint, isPastEvent } from './lib';
@@ -154,6 +155,7 @@ export function EventsMap({
         className="fyr-rise fyr-dark-map relative isolate w-full h-[68dvh] min-h-[460px] rounded-[28px] overflow-hidden"
         style={{ background: 'var(--surface)' }}
       >
+        <LightMapFilter />
         <div ref={containerRef} className="w-full h-full z-0" />
         <div className="absolute top-4 right-4 z-[450] flex flex-col gap-2">
           {control('Приблизить', <Icon name="add" />, () => mapRef.current?.zoomIn())}

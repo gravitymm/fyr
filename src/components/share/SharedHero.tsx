@@ -236,7 +236,7 @@ export function SharedHero({ shared, cover, author, onOpenPhoto, onOpenAbout, on
           </div>
           <div className="relative z-10 flex flex-wrap items-center gap-2">
             {shared.allowDownload && count > 0 && <ZipSplit token={shared.token} count={count} onStart={onStartDownload} />}
-            <button type="button" onClick={onOpenAbout} className={pill} style={onCard}>
+            <button type="button" onClick={onOpenAbout} className={`${pill} fyr-on-card`} style={onCard}>
               <Icon name="person" />
               О фотографе
             </button>

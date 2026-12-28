@@ -1,6 +1,6 @@
 /* Вход, ссылки доступа и меню владельца */
 .fyra-field {
-  border: 1px solid var(--md-outline-variant);
+  border: 1px solid var(--field-line, var(--md-outline-variant));
   border-radius: 16px;
   transition: border-color 200ms var(--ease-emphasized), box-shadow 200ms var(--ease-emphasized),
     border-radius 420ms var(--ease-emphasized);
@@ -126,4 +126,9 @@
   .fyra-fan > [data-side] {
     animation: none !important;
   }
+}
+
+/* В светлой теме рамка полей темнее, иначе её не видно */
+:root:not(.dark) {
+  --field-line: var(--md-outline);
 }

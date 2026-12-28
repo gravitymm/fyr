@@ -156,11 +156,11 @@ export function Segmented<T extends string>({
             type="button"
             aria-pressed={active}
             onClick={() => onChange(item.id)}
-            className="flex-1 sm:flex-none sm:min-w-[128px] min-w-0 h-10 px-3 text-sm font-medium cursor-pointer"
+            className={`flex-1 sm:flex-none sm:min-w-[128px] min-w-0 h-10 px-3 text-sm font-medium cursor-pointer ${active ? 'fyr-seg-on' : ''}`}
             style={{
               borderRadius: `${left}px ${right}px ${right}px ${left}px`,
-              background: active ? 'var(--md-on-secondary-container)' : 'var(--md-secondary-container)',
-              color: active ? 'var(--md-secondary-container)' : 'var(--md-on-secondary-container)',
+              background: active ? undefined : 'var(--md-secondary-container)',
+              color: active ? undefined : 'var(--md-on-secondary-container)',
             }}
           >
             <span className="block truncate">{item.label}</span>

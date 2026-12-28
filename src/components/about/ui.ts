@@ -10,7 +10,7 @@ export const panel = { background: 'var(--md-surface-container-high)' };
 export const panelInner = { background: 'var(--md-surface-container-highest)' };
 export const sub = { color: 'var(--md-on-surface-variant)' };
 /** Фоновые фигуры в цветной карточке. */
-export const heroShade = 'color-mix(in srgb, var(--md-on-primary-container) 12%, transparent)';
+export const heroShade = 'var(--hero-shade, color-mix(in srgb, var(--md-on-primary-container) 12%, transparent))';
 
 export function plural(n: number, one: string, few: string, many: string) {
   const d = n % 10;

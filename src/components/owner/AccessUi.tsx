@@ -244,10 +244,10 @@ export function SegmentGroup<T extends string>({
           type="button"
           aria-pressed={value === item.id}
           onClick={() => onChange(item.id)}
-          className="fx-seg basis-0 min-w-0 h-11 px-2 inline-flex items-center justify-center gap-2 text-sm font-medium whitespace-nowrap cursor-pointer"
+          className={`fx-seg basis-0 min-w-0 h-11 px-2 inline-flex items-center justify-center gap-2 text-sm font-medium whitespace-nowrap cursor-pointer ${value === item.id ? 'fyr-seg-on' : ''}`}
           style={
             value === item.id
-              ? { background: 'var(--md-on-secondary-container)', color: 'var(--md-secondary-container)' }
+              ? undefined
               : tonal
           }
         >

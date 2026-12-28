@@ -6,21 +6,21 @@
 
 /* Material 3, палитра Teal: светлая */
 :root {
-  --md-surface: #f4fbf8;
-  --md-surface-container: #e9efec;
-  --md-surface-container-high: #e3eae7;
-  --md-surface-container-highest: #dde4e1;
+  --md-surface: #fbfefd;
+  --md-surface-container: #e6f3ef;
+  --md-surface-container-high: #dcefe9;
+  --md-surface-container-highest: #d0e8e1;
   --md-on-surface: #161d1b;
   --md-on-surface-variant: #3f4946;
   --md-primary: #006b5f;
   --md-on-primary: #ffffff;
-  --md-primary-container: #9ef2e3;
+  --md-primary-container: #8fdfcf;
   --md-on-primary-container: #00201c;
-  --md-secondary-container: #cce8e2;
+  --md-secondary-container: #a6d9cd;
   --md-on-secondary-container: #05201c;
   --md-tertiary: #436278;
-  --md-outline: #6f7976;
-  --md-outline-variant: #bec9c5;
+  --md-outline: #56625e;
+  --md-outline-variant: #a9bdb7;
   --bg: var(--md-surface);
   --surface: var(--md-surface-container);
   --surface-2: var(--md-surface-container-high);
@@ -84,6 +84,16 @@
   --private-bg: rgba(255, 180, 171, 0.14);
   --private-border: rgba(255, 180, 171, 0.48);
   --private-text: #ffb4ab;
+}
+
+/* Выбранный сегмент: в светлой теме основной цвет, в тёмной светлая плашка */
+.fyr-seg-on {
+  background: var(--md-primary);
+  color: var(--md-on-primary);
+}
+.dark .fyr-seg-on {
+  background: var(--md-on-secondary-container);
+  color: var(--md-secondary-container);
 }
 
 /* Мгновенное синхронное переключение темы без рассинхрона transition */
@@ -203,6 +213,11 @@ body.fyr-hide-native-scrollbar::-webkit-scrollbar {
 
 .dark .fyr-dark-map .leaflet-tile-pane {
   filter: grayscale(1) invert(94%) brightness(82%) contrast(86%) sepia(32%) hue-rotate(118deg) saturate(75%);
+}
+
+/* Светлая карта: почти белая суша, спокойная сине-бирюзовая вода, тёмные подписи */
+html:not(.dark) .fyr-dark-map .leaflet-tile-pane {
+  filter: url(#fyr-light-map) !important;
 }
 
 .dark .leaflet-control-zoom a {
