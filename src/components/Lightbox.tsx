@@ -782,8 +782,8 @@ export function Lightbox({
       </div>
 
       <div className="flex-1 relative flex flex-col min-w-0 min-h-0">
-        <div className={`fyr-viewer-topbar absolute top-0 inset-x-0 z-30 h-16 pl-1 pr-1 md:pl-4 md:pr-4 flex items-center justify-between gap-2 text-white ${chromeClass} ${chromeHidden ? '-translate-y-6' : ''}`}>
-          <div className="flex items-center gap-1 min-w-0">
+        <div className={`fyr-viewer-topbar pointer-events-none absolute top-0 inset-x-0 z-30 px-2 pt-2 md:px-4 flex items-center justify-between gap-2 text-white ${chromeClass} ${chromeHidden ? '-translate-y-6' : ''}`}>
+          <div className={`fyr-viewer-toolbar ${index >= 0 ? 'pr-5' : ''} flex items-center gap-1 min-w-0`}>
             {iconButton('arrowBack', 'Назад', onClose)}
             {index >= 0 && (
               <span className="text-sm font-medium tabular-nums whitespace-nowrap">
@@ -797,7 +797,7 @@ export function Lightbox({
             )}
           </div>
 
-          <div className="flex items-center gap-1 shrink-0 relative">
+          <div className="fyr-viewer-toolbar flex items-center gap-1 shrink-0 relative">
             <div className="hidden md:flex items-center gap-1">
               {actions}
               {infoButton}
@@ -832,9 +832,11 @@ export function Lightbox({
         </div>
 
         {/* Действия на телефоне — внизу */}
-        <div className={`fyr-viewer-bottombar md:hidden absolute bottom-0 inset-x-0 z-30 px-2 pt-3 pb-safe-4 flex items-center justify-around text-white ${chromeClass} ${chromeHidden ? 'translate-y-6' : ''}`}>
-          {actions}
-          {infoButton}
+        <div className={`fyr-viewer-bottombar md:hidden pointer-events-none absolute bottom-0 inset-x-0 z-30 px-2 pb-safe-4 flex justify-center text-white ${chromeClass} ${chromeHidden ? 'translate-y-6' : ''}`}>
+          <div className="fyr-viewer-toolbar flex items-center gap-1">
+            {actions}
+            {infoButton}
+          </div>
         </div>
 
         {/* Узкая лента слева, на телефоне её нет */}
@@ -845,7 +847,7 @@ export function Lightbox({
               aria-label="Предыдущее фото"
               disabled={!hasPrev}
               onClick={() => onNavigate(photos[index - 1].id)}
-              className="fyr-viewer-btn w-10 h-10 shrink-0 rounded-full bg-white/20 text-white flex items-center justify-center cursor-pointer hover:bg-white/30 disabled:opacity-30"
+              className="fyr-viewer-btn fyr-viewer-toolbar w-10 h-10 shrink-0 text-white flex items-center justify-center cursor-pointer disabled:opacity-30"
             >
               <Icon name="up" />
             </button>
@@ -880,7 +882,7 @@ export function Lightbox({
               aria-label="Следующее фото"
               disabled={!hasNext}
               onClick={() => onNavigate(photos[index + 1].id)}
-              className="fyr-viewer-btn w-10 h-10 shrink-0 rounded-full bg-white/20 text-white flex items-center justify-center cursor-pointer hover:bg-white/30 disabled:opacity-30"
+              className="fyr-viewer-btn fyr-viewer-toolbar w-10 h-10 shrink-0 text-white flex items-center justify-center cursor-pointer disabled:opacity-30"
             >
               <Icon name="down" />
             </button>
@@ -974,7 +976,7 @@ export function Lightbox({
             <div
               role="status"
               aria-label="Загрузка фото"
-              className={`fyr-viewer-spinner pointer-events-none absolute right-4 bottom-4 z-20 w-10 h-10 rounded-full bg-black/60 flex items-center justify-center text-white`}
+              className={`fyr-viewer-spinner pointer-events-none absolute right-4 bottom-24 md:bottom-4 z-20 w-10 h-10 rounded-full bg-black/60 flex items-center justify-center text-white`}
             >
               <Loader2 className="w-5 h-5 animate-spin" />
             </div>
@@ -985,7 +987,7 @@ export function Lightbox({
             <div
               role="status"
               aria-label="Загрузка оригинала"
-              className={`pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-xs text-zinc-100 shadow-lg`}
+              className={`pointer-events-none absolute bottom-24 md:bottom-5 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-xs text-zinc-100 shadow-lg`}
             >
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
               <span>Загрузка оригинала…</span>
@@ -1073,7 +1075,7 @@ export function Lightbox({
                     ? 'top-full mt-2.5'
                     : canPlaceAbove
                       ? 'bottom-full mb-2.5'
-                      : 'bottom-3';
+                      : chromeHidden ? 'bottom-3' : 'bottom-24 md:bottom-3';
                   const chipDy = canPlaceBelow ? '-6px' : '6px';
                   const centerX = sub.box.x + sub.box.w / 2;
                   const horizAlign =

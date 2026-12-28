@@ -565,9 +565,9 @@ html.vt-photo.vt-close::view-transition-old(fyr-viewer-strip) {
 .fyr-viewer-stage {
   container-type: size;
 }
-/* Фото стоит между панелями и ничем не закрыто; без управления растёт на весь экран */
+/* Фото на всю высоту экрана, кнопки лежат поверх него */
 .fyr-viewer-canvas {
-  padding: 64px 0 calc(76px + env(safe-area-inset-bottom, 0px));
+  padding: 0;
   transition: padding 420ms var(--ease-emphasized);
 }
 .fyr-viewer-canvas[data-info='true'] {
@@ -577,9 +577,8 @@ html.vt-photo.vt-close::view-transition-old(fyr-viewer-strip) {
   padding: 0;
 }
 @media (min-width: 768px) {
-  .fyr-viewer-canvas,
   .fyr-viewer-canvas[data-info='true'] {
-    padding: 64px 16px 16px;
+    padding-bottom: 0;
   }
   .fyr-viewer-canvas[data-strip='true'] {
     padding-left: 88px;
@@ -587,6 +586,18 @@ html.vt-photo.vt-close::view-transition-old(fyr-viewer-strip) {
   .fyr-viewer-canvas[data-chrome='hidden'] {
     padding: 0;
   }
+}
+/* Плавающая панель кнопок из Material 3: плотный фон, чтобы читалась на любом снимке */
+.fyr-viewer-toolbar {
+  pointer-events: auto;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--md-surface-container) 86%, transparent);
+}
+.fyr-viewer-chrome.invisible .fyr-viewer-toolbar {
+  pointer-events: none;
+}
+button.fyr-viewer-toolbar:hover:not(:disabled) {
+  background: var(--md-surface-container-highest);
 }
 /* Кнопка под пальцем становится квадратнее, как в Material 3 Expressive */
 .fyr-viewer-btn {
