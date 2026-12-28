@@ -182,7 +182,7 @@ export function BatchEditDialog({ photos, albums, theme, busy, onSave, onClose }
                 value={description ?? start.description ?? ''}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder={hint(description, start.description, 'Короткая заметка')}
-                className="block w-full bg-transparent outline-none resize-none text-base leading-6 placeholder:text-[var(--md-on-surface-variant)] placeholder:opacity-70"
+                className="block w-full bg-transparent outline-none resize-none text-base leading-6 placeholder:text-[var(--md-on-surface-variant)] placeholder:opacity-100 [.dark_&]:placeholder:opacity-70"
               />
             </div>
             {erase(description, start.description, setDescription)}

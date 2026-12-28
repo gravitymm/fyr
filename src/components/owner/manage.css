@@ -27,7 +27,7 @@
 
 /* Поле с рамкой и подписью внутри */
 .manage-field {
-  border: 1px solid var(--md-outline-variant);
+  border: 1px solid var(--field-line, var(--md-outline-variant));
   border-radius: 12px;
   transition: border-color 200ms, box-shadow 200ms, border-radius 320ms var(--ease-emphasized);
 }
@@ -167,4 +167,9 @@
   content: '';
   position: absolute;
   inset: -4px 0;
+}
+
+/* В светлой теме рамка полей темнее, иначе её не видно */
+:root:not(.dark) {
+  --field-line: var(--md-outline);
 }

@@ -2,21 +2,21 @@
 
 /* Material 3, палитра Purple: светлая */
 .fyr-purple {
-  --md-surface: #fef7ff;
-  --md-surface-container: #f3ecf4;
-  --md-surface-container-high: #ede6ee;
-  --md-surface-container-highest: #e7e0e8;
+  --md-surface: #fdf8ff;
+  --md-surface-container: #f1e8fb;
+  --md-surface-container-high: #e9ddf7;
+  --md-surface-container-highest: #dfd0f1;
   --md-on-surface: #1d1b20;
   --md-on-surface-variant: #4a454e;
   --md-primary: #6b538c;
   --md-on-primary: #ffffff;
-  --md-primary-container: #eddcff;
+  --md-primary-container: #dcc3fb;
   --md-on-primary-container: #250e44;
-  --md-secondary-container: #ebddf7;
+  --md-secondary-container: #cfb6ee;
   --md-on-secondary-container: #352d40;
   --md-tertiary: #81515b;
-  --md-outline: #7b757f;
-  --md-outline-variant: #cbc4cf;
+  --md-outline: #5f5766;
+  --md-outline-variant: #bbaeca;
 }
 
 /* Тёмная, из макета */

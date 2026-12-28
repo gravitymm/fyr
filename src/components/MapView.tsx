@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
+import { LightMapFilter } from './MapPicker';
 import { ChevronLeft, ChevronRight, Loader2, Lock, MapPin, Minus, Plus, X } from './search/icons';
 import { CountUp, Reveal } from './search/motion';
 import { ShapeStyles } from './search/shapes';
@@ -438,11 +439,12 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
       style={{ background: 'var(--md-surface-container)' }}
     >
       <ShapeStyles />
+      <LightMapFilter />
       <div ref={containerRef} className="w-full h-full z-0" />
 
       <div
         className="fs-expand pointer-events-none absolute left-4 top-4 md:left-6 md:top-6 z-10 rounded-[28px] px-5 py-3.5 md:px-7 md:py-5"
-        style={{ background: 'var(--md-surface-container)' }}
+        style={{ background: theme === 'light' ? 'var(--md-surface)' : 'var(--md-surface-container)' }}
       >
         <h1 className="font-brand text-[17px] md:text-[26px]">Карта</h1>
         <p className="text-sm md:text-base font-medium mt-0.5" style={{ color: 'var(--text-2)' }}>
@@ -460,7 +462,7 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
         className={`absolute right-4 top-4 md:top-auto md:bottom-4 z-10 rounded-full p-2 flex flex-col gap-1 ${
           selectedPhoto ? 'md:-translate-x-[356px] lg:-translate-x-[416px]' : ''
         }`}
-        style={{ background: 'var(--md-surface-container)', transition: 'translate 560ms var(--fs-spring)' }}
+        style={{ background: theme === 'light' ? 'var(--md-surface)' : 'var(--md-surface-container)', transition: 'translate 560ms var(--fs-spring)' }}
       >
         <button type="button" aria-label="Приблизить" onClick={() => mapRef.current?.zoomIn()} className={zoomBtn}>
           <Plus className="w-6 h-6" />

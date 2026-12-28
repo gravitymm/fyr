@@ -206,7 +206,7 @@ export function AlbumHeader({
                   onStart={onStartDownload}
                 />
               )}
-              <button type="button" onClick={() => onShare(album)} className={pill} style={tonal}>
+              <button type="button" onClick={() => onShare(album)} className={`${pill} fyr-on-card`} style={tonal}>
                 <Icon name="share" />
                 Поделиться
               </button>
@@ -216,7 +216,7 @@ export function AlbumHeader({
                   onClick={() => onRevokeShare(album)}
                   title="Отозвать ссылку на альбом"
                   aria-label="Отозвать ссылку на альбом"
-                  className="w-14 h-14 rounded-full flex items-center justify-center cursor-pointer"
+                  className="fyr-on-card w-14 h-14 rounded-full flex items-center justify-center cursor-pointer"
                   style={tonal}
                 >
                   <AlbumIcon name="linkOff" />

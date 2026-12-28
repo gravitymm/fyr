@@ -814,10 +814,10 @@ export function UploadModal({
                         // ignore
                       }
                     }}
-                    className="fx-seg upl-hit relative basis-0 h-10 text-sm font-medium tabular-nums cursor-pointer"
+                    className={`fx-seg upl-hit relative basis-0 h-10 text-sm font-medium tabular-nums cursor-pointer ${active ? 'fyr-seg-on' : ''}`}
                     style={
                       active
-                        ? { background: 'var(--md-on-secondary-container)', color: 'var(--md-secondary-container)' }
+                        ? undefined
                         : tonal
                     }
                   >

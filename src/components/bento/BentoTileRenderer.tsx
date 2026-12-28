@@ -55,7 +55,7 @@ export function getTileFrame(tile: BentoTile, isMobile: boolean): { className: s
   else if (tile.type === 'custom' && tile.customBgUrl) background = '#0c1210';
   else if (hero) background = accent ? 'var(--md-primary)' : 'var(--md-primary-container)';
   else if (tile.type === 'status') {
-    background = `color-mix(in srgb, ${STATUS_COLORS[tile.statusColor || 'green'] || STATUS_COLORS.green} ${accent ? 34 : 14}%, var(--md-surface-container-high))`;
+    background = `color-mix(in srgb, ${STATUS_COLORS[tile.statusColor || 'green'] || STATUS_COLORS.green} ${accent ? 34 : 14}%, var(--bt-status-base, var(--md-surface-container-high)))`;
   }
 
   const theme =

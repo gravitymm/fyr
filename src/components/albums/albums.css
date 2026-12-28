@@ -19,13 +19,13 @@
   --md-on-surface-variant: oklch(0.399 0.023 var(--album-hue));
   --md-primary: oklch(0.493 0.100 var(--album-hue));
   --md-on-primary: #ffffff;
-  --md-primary-container: oklch(0.917 0.047 var(--album-hue));
+  --md-primary-container: oklch(0.885 0.068 var(--album-hue));
   --md-on-primary-container: oklch(0.231 0.062 var(--album-hue));
-  --md-secondary-container: oklch(0.917 0.047 var(--album-hue));
+  --md-secondary-container: oklch(0.895 0.050 var(--album-hue));
   --md-on-secondary-container: oklch(0.226 0.040 var(--album-hue));
   --md-tertiary: oklch(0.481 0.066 calc(var(--album-hue) + 58));
-  --md-outline: oklch(0.571 0.025 var(--album-hue));
-  --md-outline-variant: oklch(0.829 0.028 var(--album-hue));
+  --md-outline: oklch(0.490 0.025 var(--album-hue));
+  --md-outline-variant: oklch(0.780 0.028 var(--album-hue));
   /* Производные считаются там, где объявлены, поэтому повторяем их здесь */
   --bg: var(--md-surface);
   --surface: var(--md-surface-container);
@@ -63,6 +63,12 @@
   --md-tertiary: oklch(0.826 0.074 calc(var(--album-hue) + 58));
   --md-outline: oklch(0.657 0.026 var(--album-hue));
   --md-outline-variant: oklch(0.399 0.023 var(--album-hue));
+}
+
+/* Вторая кнопка на цветной карточке альбома: в светлой теме ей нужна своя заливка */
+html:not(.dark) .fyr-on-card {
+  background: var(--md-surface) !important;
+  color: var(--md-primary) !important;
 }
 
 /* Фигуры: у всех одинаковое число вершин, поэтому одна плавно перетекает в другую */

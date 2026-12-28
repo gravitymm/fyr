@@ -125,22 +125,22 @@
 /* Страница персонажа: палитра Blue. Производные токены повторены, потому что
    var() вычисляется там, где переменная объявлена. */
 .fyr-blue {
-  --md-surface: #faf8ff;
-  --md-surface-container: #eeedf4;
-  --md-surface-container-high: #e8e7ef;
-  --md-surface-container-highest: #e2e2e9;
+  --md-surface: #f9f9ff;
+  --md-surface-container: #e7edfc;
+  --md-surface-container-high: #dce5fa;
+  --md-surface-container-highest: #cfdaf5;
   --md-on-surface: #1a1b20;
   --md-on-surface-variant: #44464f;
   --md-primary: #475d92;
   --md-on-primary: #ffffff;
-  --md-primary-container: #d9e2ff;
+  --md-primary-container: #bfd0ff;
   --md-on-primary-container: #001945;
-  --md-secondary-container: #dce2f9;
+  --md-secondary-container: #b7c9f8;
   --md-on-secondary-container: #151b2c;
   --md-tertiary: #725572;
   --md-on-tertiary: #ffffff;
-  --md-outline: #757780;
-  --md-outline-variant: #c5c6d0;
+  --md-outline: #565a68;
+  --md-outline-variant: #a9b3cc;
   --bg: var(--md-surface);
   --surface: var(--md-surface-container);
   --surface-2: var(--md-surface-container-high);
@@ -176,4 +176,10 @@
   --md-on-tertiary: #412742;
   --md-outline: #8f9099;
   --md-outline-variant: #44464f;
+}
+
+/* Светлая тема: фигуры в цветной карточке берут основной цвет */
+html:not(.dark),
+html:not(.dark) .fyr-blue {
+  --hero-shade: color-mix(in srgb, var(--md-primary) 20%, transparent);
 }
