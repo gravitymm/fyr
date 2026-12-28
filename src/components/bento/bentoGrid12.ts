@@ -50,7 +50,7 @@ export interface BentoDataset {
   photosCount: number;
   mapCount: number;
   topPlaces: string[];
-  events: Array<{ id: string; title: string; location: string; dateLabel: string; isPast: boolean }>;
+  events: Array<{ id: string; title: string; location: string; dateLabel: string; isPast: boolean; item: EventItem }>;
   about: {
     siteName: string;
     displayName: string;
@@ -83,21 +83,21 @@ export interface BentoCatalogItem12 {
 }
 
 export const BENTO_CATALOG_12: BentoCatalogItem12[] = [
-  { type: 'profile', label: 'Профиль', desc: 'Аватар, имя, описание и быстрые контакты', icon: User, defaultW: 12, defaultH: 2, minW: 4, minH: 1 },
-  { type: 'showcase', label: 'Витрина фото', desc: 'От 1 до 4 избранных кадров с фокусом кадра', icon: ImageIcon, defaultW: 6, defaultH: 4, minW: 2, minH: 2 },
-  { type: 'random', label: 'Случайный кадр', desc: 'Интерактивный кадр с перемешиванием', icon: Shuffle, defaultW: 6, defaultH: 3, minW: 3, minH: 2 },
-  { type: 'links', label: 'Ссылки', desc: 'Telegram, Discord, VK, Boosty, FA и другие', icon: Link2, defaultW: 4, defaultH: 2, minW: 3, minH: 1 },
-  { type: 'status', label: 'Статус', desc: 'Текущий статус, город и индикатор', icon: Radio, defaultW: 4, defaultH: 1, minW: 3, minH: 1 },
-  { type: 'people', label: 'Люди / Сьюты', desc: 'Подборка персонажей из поиска с переходом', icon: Users, defaultW: 6, defaultH: 2, minW: 4, minH: 2 },
-  { type: 'map', label: 'Мини-карта', desc: 'Точки съёмок и переход на карту', icon: MapPin, defaultW: 4, defaultH: 2, minW: 3, minH: 2 },
-  { type: 'stats', label: 'Статистика', desc: 'Живые счётчики галереи с переходами', icon: BarChart3, defaultW: 6, defaultH: 2, minW: 3, minH: 1 },
-  { type: 'character', label: 'Персонаж', desc: 'Карточка сьюта, палитра и референс', icon: PawPrint, defaultW: 6, defaultH: 2, minW: 3, minH: 2 },
-  { type: 'with-me', label: 'Фото со мной', desc: 'Последние кадры от друзей + кнопка прислать', icon: Sparkles, defaultW: 6, defaultH: 2, minW: 4, minH: 2 },
-  { type: 'events', label: 'Ивенты', desc: 'Ближайшие и прошлые мероприятия', icon: Calendar, defaultW: 4, defaultH: 2, minW: 3, minH: 2 },
-  { type: 'albums', label: 'Альбомы', desc: 'Живой список альбомов с обложками', icon: FolderOpen, defaultW: 6, defaultH: 2, minW: 3, minH: 2 },
-  { type: 'gear', label: 'Техника', desc: 'Камеры, объективы или любой список', icon: Camera, defaultW: 6, defaultH: 4, minW: 3, minH: 2 },
-  { type: 'text', label: 'Заметка', desc: 'Заголовок, абзац и опциональная кнопка', icon: FileText, defaultW: 4, defaultH: 2, minW: 3, minH: 1 },
-  { type: 'custom', label: 'Своя плитка', desc: 'Конструктор: текст, фото, кнопки, теги и блоки', icon: Layers, defaultW: 6, defaultH: 3, minW: 3, minH: 2 },
+  { type: 'profile', label: 'Профиль', desc: 'Аватар, имя и контакты', icon: User, defaultW: 12, defaultH: 2, minW: 4, minH: 1 },
+  { type: 'showcase', label: 'Витрина фото', desc: 'До четырёх избранных кадров', icon: ImageIcon, defaultW: 6, defaultH: 4, minW: 2, minH: 2 },
+  { type: 'random', label: 'Случайный кадр', desc: 'Кадр, который можно перемешать', icon: Shuffle, defaultW: 6, defaultH: 3, minW: 3, minH: 2 },
+  { type: 'links', label: 'Ссылки', desc: 'Telegram, Discord, VK и другие', icon: Link2, defaultW: 4, defaultH: 2, minW: 3, minH: 1 },
+  { type: 'status', label: 'Статус', desc: 'Открыт ли к съёмкам и где', icon: Radio, defaultW: 4, defaultH: 1, minW: 3, minH: 1 },
+  { type: 'people', label: 'Люди / Сьюты', desc: 'Кто чаще всего в кадре', icon: Users, defaultW: 6, defaultH: 2, minW: 4, minH: 2 },
+  { type: 'map', label: 'Мини-карта', desc: 'Где сняты кадры', icon: MapPin, defaultW: 4, defaultH: 2, minW: 3, minH: 2 },
+  { type: 'stats', label: 'Статистика', desc: 'Живые счётчики галереи', icon: BarChart3, defaultW: 6, defaultH: 2, minW: 3, minH: 1 },
+  { type: 'character', label: 'Персонаж', desc: 'Портрет сьюта и палитра', icon: PawPrint, defaultW: 6, defaultH: 2, minW: 3, minH: 2 },
+  { type: 'with-me', label: 'Фото со мной', desc: 'Кадры от друзей и кнопка прислать', icon: Sparkles, defaultW: 6, defaultH: 2, minW: 4, minH: 2 },
+  { type: 'events', label: 'Ивенты', desc: 'Ближайшие и прошедшие', icon: Calendar, defaultW: 4, defaultH: 2, minW: 3, minH: 2 },
+  { type: 'albums', label: 'Альбомы', desc: 'Свежие альбомы с обложками', icon: FolderOpen, defaultW: 6, defaultH: 2, minW: 3, minH: 2 },
+  { type: 'gear', label: 'Техника', desc: 'Камеры, объективы, любой список', icon: Camera, defaultW: 6, defaultH: 4, minW: 3, minH: 2 },
+  { type: 'text', label: 'Заметка', desc: 'Заголовок, абзац и кнопка', icon: FileText, defaultW: 4, defaultH: 2, minW: 3, minH: 1 },
+  { type: 'custom', label: 'Своя плитка', desc: 'Собери сам из блоков', icon: Layers, defaultW: 6, defaultH: 3, minW: 3, minH: 2 },
 ];
 
 export function getCatalogItem12(type: BentoTileType): BentoCatalogItem12 {
@@ -396,6 +396,7 @@ export function buildDataset12(
       location: e.location,
       dateLabel: formatEventDateShort(e),
       isPast: e.isPast,
+      item: e,
     })),
     about: {
       siteName: profile.siteName,

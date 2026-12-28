@@ -434,9 +434,9 @@ export function BentoEditorDrawer({
                         <img
                           src={data.photos[0].mediumUrl}
                           alt=""
-                          className={`pointer-events-none absolute inset-0 w-full h-full object-cover ${getImagePosClass(tile.imagePosition)} opacity-35`}
+                          className={`pointer-events-none absolute inset-0 w-full h-full object-cover ${getImagePosClass(tile.imagePosition)} opacity-60`}
                         />
-                        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/45 to-black/25" />
+                        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/55 to-black/45" />
                       </>
                     )}
                   <BentoTileRenderer

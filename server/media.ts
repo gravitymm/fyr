@@ -309,10 +309,13 @@ export function resolveMediaFile(
 // ---- Avatar ----
 export async function saveAvatarImage(inputPath: string): Promise<string> {
   try {
+    const meta = await sharp(inputPath, { failOn: 'none' }).metadata();
+    // Квадрат до 1280px; маленькие снимки не растягиваем
+    const side = Math.min(1280, meta.width || 1280, meta.height || 1280);
     await sharp(inputPath, { failOn: 'none' })
       .rotate()
-      .resize({ width: 512, height: 512, fit: 'cover', position: 'centre' })
-      .webp({ quality: 86 })
+      .resize({ width: side, height: side, fit: 'cover', position: 'centre' })
+      .webp({ quality: 90 })
       .toFile(config.avatarPath);
   } finally {
     await fs.unlink(inputPath).catch(() => undefined);

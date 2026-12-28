@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
 import type { Photo, SubjectCluster } from '../../../shared/types';
 import { pill, shapeStyle, tonal, type ShapeName } from './shared';
+import { portraitUrl } from '../portrait';
 
 const FACE_SHAPES: ShapeName[] = ['cookie9', 'cookie4', 'circle', 'cookie12', 'sunny', 'cookie7', 'clover', 'cookie9'];
 const VISIBLE = 8;
@@ -155,7 +156,7 @@ export function AlbumPeople({
                     style={{ animationDelay: `${Math.min(i, 10) * 40}ms` }}
                   >
                     <img
-                      src={s.coverCropUrl}
+                      src={portraitUrl(s.coverCropUrl)}
                       alt=""
                       loading="lazy"
                       className={`fyr-shape object-cover ${face(i)}`}

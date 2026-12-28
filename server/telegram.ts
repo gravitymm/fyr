@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import { config } from './config.js';
+import { removeCropFiles } from './portraits.js';
 import {
   createMagicLoginCode,
   setAuthRequestMessageId,
@@ -2907,7 +2908,7 @@ async function handleCallbackQuery(cq: NonNullable<TelegramUpdate['callback_quer
       return;
     }
     await removePhotoFiles(deleted.id, deleted.filename);
-    await Promise.all(cropFiles.map((fn) => fs.unlink(path.join(config.cropsDir, fn)).catch(() => undefined)));
+    await Promise.all(cropFiles.map((fn) => removeCropFiles(fn)));
     await answerCb(cq.id, 'Фото удалено');
     await sendOrEditText(chatId, `Фото «${deleted.title}» удалено из галереи.`, undefined, editCtx);
     return;

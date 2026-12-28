@@ -3,6 +3,7 @@ import { api } from '../api';
 import { Icon } from './m3/Icon';
 import { PEOPLE_SHAPES, Shape } from './m3/shapes';
 import { useWalks, type Walk } from './walks';
+import { portraitUrl } from './portrait';
 import { reducedMotion, reveal, useCountUp } from './m3/motion';
 import type {
   AboutProfile,
@@ -289,7 +290,7 @@ function People({ people, onNavigate }: { people: SubjectCluster[]; onNavigate: 
   const face = (s: SubjectCluster, place: number, size: string, idle?: 'sway') => (
     <span ref={reveal} className={`fx-pop block shrink-0 ${size}`} style={step(place % 8)}>
       <Shape shape={PEOPLE_SHAPES[place][0]} hover={PEOPLE_SHAPES[place][1]} idle={idle} className="w-full h-full">
-        <img src={s.coverCropUrl} alt="" loading="lazy" />
+        <img src={portraitUrl(s.coverCropUrl, place === 0 ? 'l' : 'm')} alt="" loading="lazy" />
       </Shape>
     </span>
   );

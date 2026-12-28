@@ -11,13 +11,14 @@ import { resolveLink, type LinkActionContext } from './links';
 import { Shape, type ShapeName } from './shapes';
 import { filled, heroShade, heroTone, panel, panelInner, pill, pillLarge, plural, sub, tonal } from './ui';
 import './about.css';
+import { portraitUrl } from '../portrait';
 
 export interface StartPan {
   (e: PointerEvent<HTMLElement>, key: string): void;
 }
 
-const isCameraItem = (it: BentoListItem) => /камер|camera|body|туш/i.test(it.value || '');
-const isLensItem = (it: BentoListItem) => /объект|lens|фикс|зум/i.test(it.value || '');
+export const isCameraItem = (it: BentoListItem) => /камер|camera|body|туш/i.test(it.value || '');
+export const isLensItem = (it: BentoListItem) => /объект|lens|фикс|зум/i.test(it.value || '');
 
 /* ---------- Герой ---------- */
 
@@ -99,9 +100,9 @@ export function ProfileHero({ tile, data, isMobile, focus, onPan, ...ctx }: Hero
         const l = resolveLink(main, ctx);
         const telegram = l.visual.shape === 'cookie9';
         return (
-          <a {...l.anchorProps} className={low || row ? pill : pillLarge} style={filled}>
+          <a {...l.anchorProps} aria-label={telegram ? 'Написать в Telegram' : l.label} className={low || row ? `${pill} min-h-11 min-w-11` : pillLarge} style={filled}>
             <l.visual.Icon className="w-5 h-5" />
-            {telegram ? 'Написать в Telegram' : l.label}
+            <span className={row ? 'hidden @xl:inline' : ''}>{telegram ? 'Написать в Telegram' : l.label}</span>
           </a>
         );
       })()}
@@ -114,7 +115,7 @@ export function ProfileHero({ tile, data, isMobile, focus, onPan, ...ctx }: Hero
             {...l.anchorProps}
             title={title}
             aria-label={title}
-            className={`${low || row ? 'w-10 h-10' : 'w-14 h-14'} rounded-full inline-flex items-center justify-center shrink-0 cursor-pointer`}
+            className={`${low || row ? 'w-11 h-11' : 'w-14 h-14'} rounded-full inline-flex items-center justify-center shrink-0 cursor-pointer`}
             style={tonal}
           >
             <l.visual.Icon className="w-5 h-5" />
@@ -126,7 +127,7 @@ export function ProfileHero({ tile, data, isMobile, focus, onPan, ...ctx }: Hero
 
   if (row) {
     return (
-      <div className="group relative z-10 w-full h-full flex items-center gap-4 px-5" style={tone}>
+      <div className="group @container relative z-10 w-full h-full flex items-center gap-4 px-5" style={tone}>
         {face('w-[72px] h-[72px] shrink-0')}
         <div className="min-w-0 flex-1">
           <h1 className="font-brand text-[23px] truncate">{name}</h1>
@@ -160,16 +161,16 @@ export function ProfileHero({ tile, data, isMobile, focus, onPan, ...ctx }: Hero
       />
       <div className="absolute right-[-22%] @xl:right-[-1.5%] top-[-2%] h-[104%] aspect-square">{face('w-full h-full')}</div>
       <div className={`relative h-full flex flex-col items-start ${low ? 'p-5 gap-2 w-[68%]' : 'p-8 gap-3 w-[58%] @xl:w-[52%]'}`}>
-        <h1 className={`fyr-step font-brand max-w-full break-words ${low ? 'text-[29px]' : 'text-[29px] @2xl:text-[46px]'}`}>{name}</h1>
+        <h1 className={`fyr-step font-brand max-w-full break-words ${low ? 'text-[29px] @4xl:text-[46px]' : 'text-[29px] @2xl:text-[46px]'}`}>{name}</h1>
         {bio && (
-          <p className={low ? 'text-base line-clamp-2' : 'text-base @2xl:text-[22px] @2xl:leading-7 max-w-[340px] line-clamp-4 whitespace-pre-line'}>
+          <p className={low ? 'text-base @4xl:text-[22px] @4xl:leading-7 line-clamp-1 @xl:line-clamp-2 shrink-0' : 'text-base @2xl:text-[22px] @2xl:leading-7 max-w-[340px] line-clamp-4 whitespace-pre-line'}>
             {bio}
           </p>
         )}
         {!low && chips.length > 0 && <div className="flex flex-wrap gap-2 my-auto max-w-[340px]">{chips}</div>}
         <div className="flex flex-wrap items-center gap-2 fyr-step mt-auto" style={{ '--i': 4 } as CSSProperties}>
           {actions}
-          {low && chips}
+          {low && <span className="hidden @xl:contents">{chips}</span>}
         </div>
       </div>
     </div>
@@ -240,10 +241,17 @@ export function StatsBento({ items, data, isMobile, interactive, onNavigatePath 
           <span className="absolute right-3 top-1/2 -translate-y-1/2 h-[92%] max-w-[62%] aspect-[1.17]">
             {faces.map((s, i) => (
               <Shape key={s.id} shape={FACES[i].shape} hover="cookie12" className={`fyr-shape-in absolute aspect-square ${FACES[i].cls}`} style={{ '--i': i } as CSSProperties}>
-                <img src={s.coverCropUrl} alt="" loading="lazy" className="w-full h-full object-cover block" />
+                <img src={portraitUrl(s.coverCropUrl)} alt="" loading="lazy" className="w-full h-full object-cover block" />
               </Shape>
             ))}
           </span>
+        )}
+        {faces.length < 4 && first.kind === 'photos' && (
+          <Shape shape="cookie12" hover="sunny" className="fyr-shape-in absolute right-6 top-6 h-[58%] aspect-square" style={tonal}>
+            <span className="w-full h-full flex items-center justify-center">
+              <ImageGlyph className="w-1/3 h-1/3" />
+            </span>
+          </Shape>
         )}
         <span className="absolute left-6 md:left-7 bottom-6">
           <span className="block font-brand text-[29px] lg:text-[46px]"><CountUp value={first.value} /></span>
@@ -396,6 +404,13 @@ export function WithMePanel({ tile, data, interactive, focusOf, onPan, onOpenAll
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
     >
+      {count === 0 && (
+        <Shape shape="verySunny" hover="cookie12" className="fyr-shape-in absolute right-6 top-6 h-[46%] aspect-square" style={tonal}>
+          <span className="w-full h-full flex items-center justify-center">
+            <Camera className="w-1/3 h-1/3" />
+          </span>
+        </Shape>
+      )}
       {photos.map((photo, i) => {
         // Следующий кадр грузится заранее, остальные ждут своей очереди
         if (i > loaded) return null;
@@ -440,7 +455,7 @@ export function WithMePanel({ tile, data, interactive, focusOf, onPan, onOpenAll
             ]}
           />
           {n > 0 && (
-            <button type="button" onClick={() => interactive && onOpenAll()} className={pill} style={tonal}>
+            <button type="button" onClick={() => interactive && onOpenAll()} className={`${pill} min-h-11`} style={tonal}>
               Смотреть все
             </button>
           )}
@@ -507,7 +522,7 @@ export function GearBento({ title, items, isMobile }: { title: string; items: Be
 
   return (
     <div className={`relative z-10 w-full h-full flex flex-col min-h-0 ${isMobile ? '' : 'pt-4'}`}>
-      <h2 className="font-brand text-[23px] md:text-[26px] mb-4 shrink-0">{title}</h2>
+      <h2 className="font-brand text-[23px] md:text-[26px] mb-4 pl-1 shrink-0">{title}</h2>
       <div
         className={isMobile ? 'grid grid-flow-dense grid-cols-2 gap-4' : 'grid gap-4 flex-1 min-h-0 auto-rows-fr'}
         style={isMobile ? undefined : { gridTemplateColumns: items.length <= 5 ? items.map((it) => (isBig(it) ? 'minmax(0,1.8fr)' : 'minmax(0,1fr)')).join(' ') : 'repeat(4, minmax(0,1fr))' }}

@@ -4,6 +4,7 @@ import type { AuthStatus } from '../../shared/types';
 import { Icon } from './m3/Icon';
 import { Shape, type ShapeName } from './m3/shapes';
 import { AccessIcon, RingPhoto, btn, btnLarge, errorTone, filled, iconBtn, mediumUrl, primaryTone, tonal, useEscape } from './owner/AccessUi';
+import { portraitUrl } from './portrait';
 
 interface HiddenAuthModalProps {
   open: boolean;
@@ -36,7 +37,7 @@ function Portraits() {
     void Promise.allSettled([api.getAbout(), api.getSubjects(), api.getAlbums(false)]).then(([about, subjects, albums]) => {
       if (cancelled) return;
       const covers = albums.status === 'fulfilled' ? albums.value.flatMap((a) => (a.coverUrl ? [a.coverUrl] : [])) : [];
-      const people = subjects.status === 'fulfilled' ? subjects.value.map((s) => s.coverCropUrl).filter(Boolean) : [];
+      const people = subjects.status === 'fulfilled' ? subjects.value.map((s) => portraitUrl(s.coverCropUrl)).filter(Boolean) : [];
       const avatar = about.status === 'fulfilled' ? about.value.avatarUrl : null;
       const rest = people.length > 0 ? people : avatar ? covers : covers.slice(1);
       setMain(avatar || (covers[0] ? mediumUrl(covers[0]) : null));

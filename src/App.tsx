@@ -1,23 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import {
-  ArrowUpRight,
-  Moon,
-  Sun,
-  UploadCloud,
-} from 'lucide-react';
+import { UploadCloud } from 'lucide-react';
 import { api, DuplicateUploadError } from './api';
 import { AppNav, type AboutSubTab, type GallerySection, type MainTab } from './components/AppNav';
 import { HomeView } from './components/HomeView';
 import { Icon } from './components/m3/Icon';
-import { Shape } from './components/m3/shapes';
-import { OutlinedField } from './components/owner/AccessUi';
 import { SiteFooter } from './components/SiteFooter';
-import { FilterRow, matchesFilters, NO_FILTERS, OrderSwitch, type PhotoOrder } from './components/PhotoToolbar';
+import { SharedPage } from './components/share/SharedPage';
+import { FilterRow, matchesFilters, NO_FILTERS, OrderSwitch, type PhotoFilters, type PhotoOrder } from './components/PhotoToolbar';
 import { EarlierWalks, FloatingToolbar } from './components/PhotosExtras';
 import { useWalks } from './components/walks';
 import { withPageTransition } from './components/m3/pageTransition';
 import { PhotoGrid } from './components/PhotoGrid';
 import { SelectionBar } from './components/SelectionBar';
+import { Gear } from './components/search/SearchHome';
+import { ShapeStyles } from './components/search/shapes';
 import { AboutEditorModal } from './components/AboutEditorModal';
 import { AlbumHeader, type AlbumPhotoOrder } from './components/AlbumHeader';
 import { AlbumsView } from './components/AlbumsView';
@@ -519,6 +515,7 @@ export default function App() {
   // Shared album / selection fetched on /share/:token
   const [sharedCollection, setSharedCollection] = useState<SharedCollection | null>(null);
   const [loadingSharedCol, setLoadingSharedCol] = useState(false);
+  const [sharedColError, setSharedColError] = useState('');
   const [sharedColLightboxId, setSharedColLightboxId] = useState<string | null>(null);
   const [sharePassword, setSharePassword] = useState('');
   const [sharePasswordError, setSharePasswordError] = useState('');
@@ -962,6 +959,7 @@ export default function App() {
     }
     let cancelled = false;
     setLoadingSharedCol(true);
+    setSharedColError('');
     setSharePassword('');
     setSharePasswordError('');
     api
@@ -977,8 +975,7 @@ export default function App() {
       .catch((err) => {
         if (!cancelled) {
           setSharedCollection(null);
-          pushToast(err instanceof Error ? err.message : 'Ссылка недействительна', 'error');
-          navigate('/', true);
+          setSharedColError(err instanceof Error ? err.message : 'Ссылка недействительна');
         }
       })
       .finally(() => {
@@ -987,7 +984,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [route.shareColToken, navigate, pushToast]);
+  }, [route.shareColToken]);
 
   // Fetch single photo when opening /photo/:id or /s/:token directly
   useEffect(() => {
@@ -1115,6 +1112,10 @@ export default function App() {
   }, [photos, shuffleSeed]);
 
   const hasFilters = Object.values(filters).some(Boolean);
+  const openPhotosBy = (filter: Partial<PhotoFilters>) => {
+    setFilters({ ...NO_FILTERS, ...filter });
+    navigate('/photos');
+  };
   const walks = useWalks(albums, photos);
 
   const galleryList = useMemo(() => {
@@ -2229,7 +2230,7 @@ export default function App() {
           : ''
       : route.subjectId && effectiveSection === 'search'
         ? 'fyr-blue'
-        : activeAlbum
+        : activeAlbum || route.shareColToken
           ? 'fyr-album-theme'
           : '';
 
@@ -2492,253 +2493,35 @@ export default function App() {
       )}
 
       {route.shareColToken ? (
-        <div className="flex-1 flex flex-col min-h-0">
-          {/* Flat full-width header matching main site style */}
-          <div className="sticky top-0 z-40 shrink-0">
-            <header
-              className="h-16 px-3 sm:px-4 md:px-5 flex items-center justify-between gap-1.5 sm:gap-3"
-              style={{ background: 'var(--bg)' }}
-            >
-              <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
-                <a
-                  href="/"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate('/');
-                  }}
-                  title="Перейти на основной сайт"
-                  className="font-brand text-[17px] sm:text-[20px] px-1 sm:px-2 py-1 rounded-lg mr-0.5 sm:mr-2 shrink-0 max-w-[72px] sm:max-w-none truncate select-none transition-opacity hover:opacity-80"
-                  style={{ color: 'var(--text)' }}
-                >
-                  {about.siteName || 'фыр'}
-                </a>
-
-                <nav className="flex items-center gap-0.5 sm:gap-1 shrink-0" aria-label="Навигация">
-                  <a
-                    href={`/share/${encodeURIComponent(route.shareColToken)}`}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigate(`/share/${encodeURIComponent(route.shareColToken!)}`);
-                    }}
-                    className="fx-chip h-10 px-3 sm:px-4 inline-flex items-center text-sm font-medium whitespace-nowrap cursor-pointer shrink-0"
-                    style={
-                      route.tab === 'gallery'
-                        ? { background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }
-                        : { color: 'var(--text-2)' }
-                    }
-                  >
-                    Галерея
-                  </a>
-                  <a
-                    href={`/share/${encodeURIComponent(route.shareColToken)}/about`}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigate(`/share/${encodeURIComponent(route.shareColToken!)}/about`);
-                    }}
-                    className="fx-chip h-10 px-3 sm:px-4 inline-flex items-center text-sm font-medium whitespace-nowrap cursor-pointer shrink-0"
-                    style={
-                      route.tab === 'about'
-                        ? { background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }
-                        : { color: 'var(--text-2)' }
-                    }
-                  >
-                    Обо мне
-                  </a>
-                </nav>
-
-                {route.tab === 'about' && (
-                  <>
-                    <div
-                      className="hidden md:block h-5 w-px mx-2 shrink-0"
-                      style={{ backgroundColor: 'var(--border-strong)' }}
-                    />
-                    <div className="hidden md:flex items-center gap-1 shrink-0 animate-fade">
-                      {(
-                        [
-                          { id: 'overview', label: 'Обзор', suffix: '/about' },
-                          { id: 'fursuit', label: 'Персонаж', suffix: '/about/fursuit' },
-                          { id: 'photos', label: 'Фото со мной', suffix: '/about/photos' },
-                          { id: 'events', label: 'Ивенты', suffix: '/about/events' },
-                        ] as Array<{ id: AboutSubTab; label: string; suffix: string }>
-                      ).map((item) => {
-                        const active = route.aboutSubTab === item.id;
-                        const href = `/share/${encodeURIComponent(route.shareColToken!)}${item.suffix}`;
-                        return (
-                          <a
-                            key={item.id}
-                            href={href}
-                            onClick={(e) => {
-                              e.preventDefault();
-                              navigate(href);
-                            }}
-                            className="fx-chip h-10 px-3 sm:px-4 inline-flex items-center text-sm font-medium whitespace-nowrap cursor-pointer shrink-0"
-                            style={
-                              active
-                                ? { background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }
-                                : { color: 'var(--text-2)' }
-                            }
-                          >
-                            {item.label}
-                          </a>
-                        );
-                      })}
-                    </div>
-                  </>
-                )}
-              </div>
-
-              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-                <a
-                  href="/"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate('/');
-                  }}
-                  title="Открыть основной сайт"
-                  aria-label="Открыть основной сайт"
-                  className="inline-flex items-center justify-center gap-1.5 h-10 w-10 sm:w-auto sm:px-4 rounded-full text-sm font-medium whitespace-nowrap hover:bg-[var(--surface-hover)] cursor-pointer"
-                  style={{ color: 'var(--md-primary)' }}
-                >
-                  <span className="hidden sm:inline">На сайт</span>
-                  <ArrowUpRight className="w-5 h-5 shrink-0" />
-                </a>
-
-                {route.tab === 'gallery' &&
-                  route.shareColToken &&
-                  sharedCollection &&
-                  !sharedCollection.requiresPassword &&
-                  sharedCollection.allowDownload &&
-                  sharedCollection.photos.length > 0 && (
-                    <ZipDownloadButton
-                      originalUrl={api.getShareZipUrl(route.shareColToken, { quality: 'original' })}
-                      webUrl={api.getShareZipUrl(route.shareColToken, { quality: 'web' })}
-                      count={sharedCollection.photos.length}
-                      label="ZIP"
-                      variant="compact"
-                      iconOnlyOnMobile
-                      onStartDownload={() => pushToast('Архив собирается и начинает скачиваться…')}
-                    />
-                  )}
-
-                <button
-                  type="button"
-                  onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-                  title={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
-                  aria-label="Сменить тему"
-                  className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
-                  style={{ color: 'var(--md-primary)' }}
-                >
-                  {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
-                </button>
-              </div>
-            </header>
-
-            {route.tab === 'about' && (
-              <div
-                className="md:hidden px-3 pb-2 flex items-center gap-1 overflow-x-auto no-scrollbar"
-                style={{ background: 'var(--bg)' }}
-              >
-                {(
-                  [
-                    { id: 'overview', label: 'Обзор', suffix: '/about' },
-                    { id: 'fursuit', label: 'Персонаж', suffix: '/about/fursuit' },
-                    { id: 'photos', label: 'Фото со мной', suffix: '/about/photos' },
-                    { id: 'events', label: 'Ивенты', suffix: '/about/events' },
-                  ] as Array<{ id: AboutSubTab; label: string; suffix: string }>
-                ).map((item) => {
-                  const active = route.aboutSubTab === item.id;
-                  const href = `/share/${encodeURIComponent(route.shareColToken!)}${item.suffix}`;
-                  return (
-                    <a
-                      key={item.id}
-                      href={href}
-                      onClick={(e) => {
-                        e.preventDefault();
-                        navigate(href);
-                      }}
-                      className="fx-chip h-10 px-3 sm:px-4 inline-flex items-center text-sm font-medium whitespace-nowrap cursor-pointer shrink-0"
-                      style={
-                        active
-                          ? { background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }
-                          : { color: 'var(--text-2)' }
-                      }
-                    >
-                      {item.label}
-                    </a>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {route.tab === 'about' ? (
-            <main className="flex-1 pb-12">{renderAboutContent(true)}</main>
-          ) : (
-            <main className="flex-1 w-full px-3 md:px-4 py-3 space-y-3">
-              {sharedCollection && !sharedCollection.requiresPassword && sharedCollection.description && (
-                <p className="text-base px-1">
-                  {sharedCollection.description}
-                </p>
-              )}
-
-              {sharedCollection?.requiresPassword ? (
-                <form
-                  onSubmit={(e) => void handleUnlockShare(e)}
-                  className="max-w-[420px] mx-auto mt-10 md:mt-20 rounded-[28px] p-6 flex flex-col gap-4"
-                  style={{ background: 'var(--surface)' }}
-                >
-                  <Shape shape="cookie12" hover="sunny" className="w-20 h-20" style={{ background: 'var(--md-primary-container)' }}>
-                    <span
-                      className="w-full h-full flex items-center justify-center"
-                      style={{ color: 'var(--md-on-primary-container)' }}
-                    >
-                      <Icon name="lock" size={32} />
-                    </span>
-                  </Shape>
-                  <h1 className="font-brand text-[23px]">Доступ по паролю</h1>
-                  {sharedCollection.description && <p className="text-base">{sharedCollection.description}</p>}
-                  <OutlinedField
-                    label="Пароль"
-                    password
-                    autoFocus
-                    value={sharePassword}
-                    onChange={(e) => setSharePassword(e.target.value)}
-                  />
-                  {sharePasswordError && (
-                    <div className="text-sm" role="alert" style={{ color: 'var(--danger)' }}>
-                      {sharePasswordError}
-                    </div>
-                  )}
-                  <button
-                    type="submit"
-                    disabled={unlockingShare || !sharePassword.trim()}
-                    className="h-12 rounded-full text-base font-medium cursor-pointer disabled:opacity-45"
-                    style={{ background: 'var(--md-primary)', color: 'var(--md-on-primary)' }}
-                  >
-                    {unlockingShare ? 'Проверяю...' : 'Открыть'}
-                  </button>
-                </form>
-              ) : (
-                <PhotoGrid
-                  photos={sharedCollection?.photos || []}
-                  loading={loadingSharedCol}
-                  isOwner={false}
-                  canSelect={sharedCollection?.allowDownload !== false}
-                  showExifOverlay={showExifOverlay && sharedCollection?.showMetadata !== false}
-                  groupMode="flat"
-                  selectedIds={selectedIds}
-                  selectionMode={selectionMode}
-                  onOpenPhoto={(p) => setSharedColLightboxId(p.id)}
-                  onToggleSelect={handleToggleSelect}
-                  onToggleFavorite={() => undefined}
-                  emptyTitle="Фотографий нет"
-                  emptySubtitle=""
-                />
-              )}
-            </main>
-          )}
-          <SiteFooter />
-        </div>
+        <SharedPage
+          token={route.shareColToken}
+          tab={route.tab}
+          aboutSubTab={route.aboutSubTab}
+          siteName={about.siteName}
+          author={about.displayName}
+          shared={loadingSharedCol ? null : sharedCollection}
+          error={sharedColError}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          onNavigate={(p) => navigate(p)}
+          password={sharePassword}
+          passwordError={sharePasswordError}
+          unlocking={unlockingShare}
+          onPasswordChange={setSharePassword}
+          onUnlock={(e) => void handleUnlockShare(e)}
+          showExifOverlay={showExifOverlay}
+          selectedIds={selectedIds}
+          selectionMode={selectionMode}
+          onToggleSelectionMode={() => {
+            setSelectedIds(new Set());
+            setSelectionMode((v) => !v);
+          }}
+          onToggleSelect={handleToggleSelect}
+          onOpenPhoto={(p) => setSharedColLightboxId(p.id)}
+          onStartDownload={() => pushToast('Архив собирается и начинает скачиваться…')}
+        >
+          {route.tab === 'about' && renderAboutContent(true)}
+        </SharedPage>
       ) : route.tab === 'about' ? (
         <div className="flex-1 flex flex-col pb-20 md:pb-0">
           <main className="flex-1 w-full max-w-[1328px] mx-auto">{renderAboutContent(false)}</main>
@@ -2760,6 +2543,14 @@ export default function App() {
                   counts={counts}
                   hidePrivate={hidePrivate}
                   onNavigate={(p) => navigate(p)}
+                />
+                <ShapeStyles />
+                <Gear
+                  photos={photos}
+                  cameras={[]}
+                  lenses={[]}
+                  onCamera={(camera) => openPhotosBy({ camera })}
+                  onLens={(lens) => openPhotosBy({ lens })}
                 />
                 <section>
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -3023,6 +2814,7 @@ export default function App() {
         isOwner={auth.isOwner && !route.shareToken && !route.shareColToken}
         allowDownload={route.shareColToken ? sharedCollection?.allowDownload !== false : true}
         allowMetadata={route.shareColToken ? sharedCollection?.showMetadata !== false : true}
+        allowAlbumLink={!route.shareColToken && !route.shareToken}
         onFindSimilar={
           !route.shareColToken && !route.shareToken
             ? (p) => {

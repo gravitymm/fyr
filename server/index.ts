@@ -119,6 +119,7 @@ import {
   saveRefSheetImage,
   saveSuitPhotoImage,
 } from './media.js';
+import { getPortraitFile, removeCropFiles } from './portraits.js';
 import {
   sendLoginApprovalRequest,
   sendSubjectReportNotification,
@@ -482,6 +483,28 @@ app.get('/api/media/crops/:id', (req, res) => {
   });
 });
 
+app.get('/api/media/portraits/:id', async (req, res) => {
+  const id = String(req.params.id);
+  const det = getDetectionForAccess(id, req.isOwner);
+  if (!det) {
+    res.status(404).end();
+    return;
+  }
+  const size = req.query.size === 'l' ? 'l' : 'm';
+  const filePath =
+    (await getPortraitFile({ ...det, detectionId: id }, size)) ?? path.join(config.cropsDir, det.cropFilename);
+  if (!fs.existsSync(filePath)) {
+    res.status(404).end();
+    return;
+  }
+  res.setHeader('Cache-Control', req.isOwner ? 'private, max-age=3600' : 'public, max-age=86400');
+  res.type('image/webp');
+  res.sendFile(path.basename(filePath), {
+    root: path.dirname(filePath),
+    dotfiles: 'allow',
+  });
+});
+
 app.get('/api/media/with-me/:variant/:id', (req, res) => {
   const { variant, id } = req.params;
   const row = getWithMeRowForAccess(id, req.isOwner);
@@ -729,7 +752,7 @@ function scheduleBackgroundFileCleanup(
     for (let i = 0; i < cropFilenames.length; i += 64) {
       const slice = cropFilenames.slice(i, i + 64);
       await Promise.allSettled(
-        slice.map((fn) => fs.promises.unlink(path.join(config.cropsDir, fn)).catch(() => undefined))
+        slice.map((fn) => removeCropFiles(fn))
       );
     }
   })();
@@ -1916,7 +1939,7 @@ app.post('/api/subjects/reports/:id/resolve', requireOwner, (req, res) => {
     const removed = deleteSubjectCluster(report.clusterId);
     if (removed) {
       for (const fn of removed.cropFilenames) {
-        fs.unlink(path.join(config.cropsDir, fn), () => undefined);
+        void removeCropFiles(fn);
       }
     }
   }
@@ -2024,7 +2047,7 @@ app.delete('/api/subjects/:id/photos/:photoId/crop', requireOwner, (req, res) =>
     return;
   }
   for (const fn of removed.cropFilenames) {
-    fs.unlink(path.join(config.cropsDir, fn), () => undefined);
+    void removeCropFiles(fn);
   }
   res.json({ ok: true, deletedCount: removed.deletedCount });
 });
@@ -2037,7 +2060,7 @@ app.delete('/api/subjects/:id', requireOwner, (req, res) => {
     return;
   }
   for (const fn of removed.cropFilenames) {
-    fs.unlink(path.join(config.cropsDir, fn), () => undefined);
+    void removeCropFiles(fn);
   }
   res.json({ ok: true, deletedCount: removed.deletedCount });
 });
@@ -2049,7 +2072,7 @@ app.delete('/api/detections/:id', requireOwner, (req, res) => {
     res.status(404).json({ error: 'Кроп не найден' });
     return;
   }
-  fs.unlink(path.join(config.cropsDir, removed.cropFilename), () => undefined);
+  void removeCropFiles(removed.cropFilename);
   res.json({ ok: true });
 });
 

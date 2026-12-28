@@ -5,6 +5,7 @@ import { Worker } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
 import * as ort from 'onnxruntime-node';
 import { config } from './config.js';
+import { removeCropFiles } from './portraits.js';
 import { buildSemanticPrompts } from './query-enhance.js';
 import {
   clearAllAiIndex,
@@ -207,7 +208,7 @@ class AiSearchService {
   public async triggerFullReindex(): Promise<number> {
     const oldCrops = clearAllAiIndex();
     await Promise.all(
-      oldCrops.map((fn) => fs.unlink(path.join(config.cropsDir, fn)).catch(() => undefined))
+      oldCrops.map((fn) => removeCropFiles(fn))
     );
     this.queue = [];
     this.queuedSet.clear();
@@ -248,7 +249,7 @@ class AiSearchService {
           // Remove any previous detections/crops for this photo before saving fresh ones
           const oldCrops = clearPhotoDetections(photoId);
           for (const old of oldCrops) {
-            await fs.unlink(path.join(config.cropsDir, old)).catch(() => undefined);
+            await removeCropFiles(old);
           }
 
           savePhotoEmbedding(

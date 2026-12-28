@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { SubjectCluster } from '../../../shared/types';
+import { portraitUrl } from '../portrait';
 import { Reveal } from './motion';
 import { SpinPortrait } from './shapes';
 import { hero } from './ui';
@@ -29,7 +30,7 @@ export function CharacterHero({
 }) {
   const portrait = cover && (
     <span key={cover} className="fs-in block" style={{ animationDelay: '120ms' }}>
-      <SpinPortrait src={cover} shape="cookie12" className="w-[230px] h-[230px] md:w-[270px] md:h-[270px] xl:w-[300px] xl:h-[300px]" />
+      <SpinPortrait src={portraitUrl(cover, 'l')} shape="cookie12" className="w-[230px] h-[230px] md:w-[270px] md:h-[270px] xl:w-[300px] xl:h-[300px]" />
     </span>
   );
   return (
@@ -78,7 +79,7 @@ export function CharacterHero({
               </span>
               <span className="w-20 h-20 shrink-0 overflow-hidden">
                 <img
-                  src={s.coverCropUrl}
+                  src={portraitUrl(s.coverCropUrl)}
                   alt=""
                   loading="lazy"
                   className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"

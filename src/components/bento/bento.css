@@ -1,0 +1,300 @@
+/* Плитки «Обо мне»: тона, фигуры и движение */
+.bt {
+  --t-fg: var(--md-on-surface);
+  --t-sub: var(--md-on-surface-variant);
+  --t-chip: var(--md-surface-container-highest);
+  --t-mark: var(--md-primary);
+  --t-on-mark: var(--md-on-primary);
+  --t-soft: var(--md-secondary-container);
+  --t-on-soft: var(--md-on-secondary-container);
+  color: var(--t-fg);
+}
+.bt[data-tone='accent'] {
+  --t-fg: var(--md-on-secondary-container);
+  --t-sub: color-mix(in srgb, var(--md-on-secondary-container) 80%, transparent);
+  --t-chip: color-mix(in srgb, var(--md-on-secondary-container) 12%, transparent);
+  --t-soft: var(--md-primary-container);
+  --t-on-soft: var(--md-on-primary-container);
+}
+.bt[data-family='hero'] {
+  --t-fg: var(--md-on-primary-container);
+  --t-sub: color-mix(in srgb, var(--md-on-primary-container) 82%, transparent);
+  --t-chip: color-mix(in srgb, var(--md-on-primary-container) 12%, transparent);
+  --t-soft: color-mix(in srgb, var(--md-on-primary-container) 18%, transparent);
+  --t-on-soft: var(--md-on-primary-container);
+}
+.bt[data-family='hero'][data-tone='accent'] {
+  --t-fg: var(--md-on-primary);
+  --t-sub: color-mix(in srgb, var(--md-on-primary) 84%, transparent);
+  --t-chip: color-mix(in srgb, var(--md-on-primary) 12%, transparent);
+  --t-mark: var(--md-primary-container);
+  --t-on-mark: var(--md-on-primary-container);
+  --t-soft: color-mix(in srgb, var(--md-on-primary) 18%, transparent);
+  --t-on-soft: var(--md-on-primary);
+}
+.bt[data-tone='photo'] {
+  --t-fg: #fff;
+  --t-sub: rgb(255 255 255 / 0.84);
+  --t-chip: rgb(255 255 255 / 0.16);
+  --t-soft: rgb(255 255 255 / 0.2);
+  --t-on-soft: #fff;
+}
+
+.bt-brand {
+  font-family: 'Unbounded Variable', 'Roboto Variable', sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.16;
+  overflow-wrap: anywhere;
+}
+.bt-clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.bt-row {
+  background: var(--t-chip);
+  transition: background-color 240ms, translate 420ms var(--ease-spring);
+}
+/* Область нажатия не меньше 44px у небольших кнопок */
+.bt-hit {
+  position: relative;
+}
+.bt-hit::after {
+  content: '';
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: max(100%, 44px);
+  height: max(100%, 44px);
+  translate: -50% -50%;
+}
+.bt :is(button, a, [role='button']):focus-visible,
+.bt[role='button']:focus-visible,
+.bt-dialog button:focus-visible {
+  outline: 3px solid var(--md-primary);
+  outline-offset: 2px;
+}
+.bt[role='button']:focus-visible {
+  outline-color: var(--t-mark);
+  outline-offset: -5px;
+  border-radius: 28px;
+}
+
+/* Карусель: кадры разной ширины, под курсором ширина перетекает */
+.bt-car {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+.bt-car > * {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  transition: flex-grow 560ms var(--spring-soft), scale 320ms var(--ease-spring);
+}
+.bt-car > [data-size='l'] {
+  flex-grow: var(--lead, 2.6);
+}
+.bt-car > [data-size='m'] {
+  flex-grow: 1.4;
+}
+.bt-zoom {
+  transition: scale 700ms var(--ease-emphasized);
+}
+.bt-card {
+  container-type: size;
+}
+.bt-label {
+  opacity: 1;
+  transition: opacity 240ms;
+}
+/* Узкая карточка показывает только число, широкая - название */
+@container (max-width: 149px) {
+  .bt-label {
+    opacity: 0;
+    position: absolute;
+    pointer-events: none;
+  }
+}
+.bt-count {
+  transition: opacity 240ms;
+}
+@container (min-width: 150px) {
+  .bt-count {
+    opacity: 0;
+  }
+}
+@container (max-width: 47px) {
+  .bt-count {
+    opacity: 0;
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  .bt-car[data-live]:hover > * {
+    flex-grow: 1;
+  }
+  .bt-car[data-live]:hover > :hover {
+    flex-grow: var(--lead, 2.6);
+  }
+  .group:hover .bt-zoom,
+  .bt-card:hover .bt-zoom {
+    scale: 1.06;
+  }
+  .bt[role='button']:hover .bt-go,
+  .bt-head:hover .bt-go {
+    rotate: 45deg;
+  }
+  .bt-row:is(button, a):hover {
+    background: color-mix(in srgb, var(--t-fg) 16%, var(--t-chip));
+  }
+}
+.bt-go {
+  transition: rotate 520ms var(--ease-spring);
+}
+
+.bt-name {
+  -webkit-line-clamp: 2;
+}
+@container (max-height: 119px) {
+  .bt-name {
+    -webkit-line-clamp: 1;
+  }
+}
+.bt-fade {
+  mask-image: linear-gradient(#000 calc(100% - 34px), transparent);
+}
+
+/* Веер обложек */
+.bt-fan > * {
+  transition: transform 640ms var(--ease-spring);
+}
+.bt-fan > [data-fan='-2'] { transform: translate(-104%, 9%) rotate(-15deg); }
+.bt-fan > [data-fan='-1'] { transform: translate(-54%, 3%) rotate(-8deg); }
+.bt-fan > [data-fan='1'] { transform: translate(54%, 3%) rotate(8deg); }
+.bt-fan > [data-fan='2'] { transform: translate(104%, 9%) rotate(15deg); }
+@media (hover: hover) {
+  .group:hover .bt-fan > [data-fan='-2'] { transform: translate(-116%, 12%) rotate(-20deg); }
+  .group:hover .bt-fan > [data-fan='-1'] { transform: translate(-62%, 2%) rotate(-12deg); }
+  .group:hover .bt-fan > [data-fan='1'] { transform: translate(62%, 2%) rotate(12deg); }
+  .group:hover .bt-fan > [data-fan='2'] { transform: translate(116%, 12%) rotate(20deg); }
+}
+
+/* Случайный кадр раскрывается из кнопки */
+@keyframes btIris {
+  from {
+    clip-path: circle(0 at var(--x) var(--y));
+  }
+  to {
+    clip-path: circle(150% at var(--x) var(--y));
+  }
+}
+.bt-iris {
+  animation: btIris 720ms var(--ease-emphasized) both;
+}
+
+/* Статус: волна расходится от фигуры */
+@keyframes btWave {
+  from {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.75);
+  }
+}
+.bt-wave {
+  animation: btWave 2.8s ease-out infinite;
+}
+@keyframes btBeat {
+  0%, 60%, 100% { scale: 1; }
+  72% { scale: 1.09; }
+}
+.bt-beat {
+  animation: btBeat 2.8s var(--ease-emphasized) infinite;
+}
+
+/* Точки на мини-карте */
+.bt-pin {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.bt-pin > span {
+  position: absolute;
+  transition: scale 480ms var(--ease-spring), rotate 700ms var(--ease-spring);
+}
+.bt-pin:hover > span {
+  scale: 1.12;
+}
+.bt-pin:hover > .bt-pin-turn {
+  rotate: 45deg;
+}
+
+/* Окно «Добавить плитку» */
+@keyframes btScrim {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes btDialog {
+  from {
+    opacity: 0;
+    transform: translateY(40px) scale(0.92);
+  }
+}
+@keyframes btSheet {
+  from {
+    transform: translateY(100%);
+  }
+}
+.bt-scrim {
+  animation: btScrim 240ms ease-out both;
+}
+.bt-dialog {
+  animation: btSheet 480ms var(--ease-emphasized) both;
+}
+@media (min-width: 640px) {
+  .bt-dialog {
+    animation: btDialog 520ms var(--spring-soft) both;
+  }
+}
+@keyframes btKind {
+  from {
+    opacity: 0;
+    transform: translateY(20px) scale(0.94);
+  }
+}
+.bt-kind {
+  animation: btKind 480ms var(--ease-spring) calc(var(--i) * 28ms + 120ms) backwards;
+  transition: scale 380ms var(--ease-spring), background-color 200ms;
+}
+.bt-art {
+  transition: border-radius 420ms var(--ease-emphasized);
+}
+@media (hover: hover) {
+  .bt-kind:hover {
+    background: var(--md-surface-container-highest);
+  }
+  .bt-kind:hover .bt-art-move {
+    rotate: 24deg;
+    scale: 1.08;
+  }
+}
+.bt-art-move {
+  transition: rotate 640ms var(--ease-spring), scale 520ms var(--ease-spring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bt-wave,
+  .bt-beat,
+  .bt-iris,
+  .bt-kind,
+  .bt-dialog,
+  .bt-scrim {
+    animation: none !important;
+  }
+  .bt-wave {
+    opacity: 0;
+  }
+}

@@ -861,6 +861,7 @@ export function getSharedCollection(
   let rows: PhotoRow[] = [];
   let title = share.title;
   let description = share.description || '';
+  let coverPhotoId: string | null = null;
 
   if (share.kind === 'album' && share.album_id) {
     const album = db.prepare('SELECT * FROM albums WHERE id = ?').get(share.album_id) as unknown as
@@ -868,6 +869,7 @@ export function getSharedCollection(
       | undefined;
     if (!album) return { status: 'not_found' };
     title = album.name;
+    coverPhotoId = album.cover_photo_id;
     if (!description) description = album.description;
     rows = db.prepare(`
       SELECT p.*, a.name AS album_name, a.is_private AS album_is_private
@@ -910,6 +912,7 @@ export function getSharedCollection(
       showMetadata,
       allowDownload,
       expiresAt: share.expires_at,
+      coverPhotoId: photos.some((p) => p.id === coverPhotoId) ? coverPhotoId : null,
       photos,
       createdAt: share.created_at,
     },
@@ -3181,13 +3184,21 @@ export function listPhotoDetections(photoId: string, isOwner: boolean): PhotoSub
 export function getDetectionForAccess(
   detectionId: string,
   isOwner: boolean
-): { cropFilename: string; photoId: string } | null {
+): { cropFilename: string; photoId: string; filename: string; box: { x: number; y: number; w: number; h: number } } | null {
   const row = db
-    .prepare('SELECT photo_id, crop_filename FROM subject_detections WHERE id = ?')
-    .get(detectionId) as { photo_id: string; crop_filename: string } | undefined;
+    .prepare('SELECT photo_id, crop_filename, box_x, box_y, box_w, box_h FROM subject_detections WHERE id = ?')
+    .get(detectionId) as
+    | { photo_id: string; crop_filename: string; box_x: number; box_y: number; box_w: number; box_h: number }
+    | undefined;
   if (!row) return null;
-  if (!getPhotoRowForAccess(row.photo_id, isOwner)) return null;
-  return { cropFilename: row.crop_filename, photoId: row.photo_id };
+  const photo = getPhotoRowForAccess(row.photo_id, isOwner);
+  if (!photo) return null;
+  return {
+    cropFilename: row.crop_filename,
+    photoId: row.photo_id,
+    filename: photo.filename,
+    box: { x: row.box_x, y: row.box_y, w: row.box_w, h: row.box_h },
+  };
 }
 
 export function updateSubjectCluster(

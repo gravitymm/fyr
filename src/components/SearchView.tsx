@@ -8,12 +8,14 @@ import { CharacterOverview } from './about/CharacterOverview';
 import { CharacterHero } from './search/CharacterHero';
 import { FindByPhoto, Gear, PeoplePanel, Places, useArchive, usePlaces } from './search/SearchHome';
 import { CountUp, Reveal } from './search/motion';
+import { PeopleShapeStyles, assignShapes } from './search/peopleShapes';
 import { ShapeStyles } from './search/shapes';
 import { QueryBanner, Segmented, filled, iconBtn, panel, pill, tonal } from './search/ui';
 import { api } from '../api';
 import { CustomSelect } from './CustomSelect';
 import { PhotoGrid } from './PhotoGrid';
 import { useConfirm } from './ConfirmDialog';
+import { portraitUrl } from './portrait';
 import { ZipDownloadButton } from './ZipDownloadButton';
 import { hasOpenModalDialog, isEditableTarget } from '../utils/keyboard';
 import type {
@@ -1652,6 +1654,7 @@ export function SearchView({
       />
 
       <ShapeStyles />
+      <PeopleShapeStyles />
       <h1 className="sr-only">Поиск</h1>
 
       {/* Строка поиска, режим и фильтры */}
@@ -2417,7 +2420,7 @@ export function SearchView({
         const totalVisibleSubjects =
           visiblePersonSubjects.length + animalSubjects.length + otherSubjectsList.length;
 
-        const renderPersonCard = (sub: SubjectCluster) => {
+        const renderPersonCard = (sub: SubjectCluster, shape: number) => {
           const isPickedForMerge = isOwner && batchMergeMode && selectedPeopleMergeIds.has(sub.id);
           const curCat: SubjectCategory = sub.category || 'person';
           const nextCatInQuickMode: SubjectCategory =
@@ -2432,11 +2435,11 @@ export function SearchView({
               ? 'var(--private-border)'
               : isOwner && quickCategoryMode && curCat !== quickCategoryTarget
                 ? 'var(--accent-border)'
-                : 'transparent';
+                : null;
           return (
             <div
               key={sub.id}
-              className={`group fs-press relative ${sub.isHidden ? 'opacity-50' : ''}`}
+              className={`group relative fp-${shape} ${isPickedForMerge ? 'fp-picked' : ''} ${sub.isHidden ? 'opacity-50' : ''}`}
             >
               <button
                 type="button"
@@ -2453,33 +2456,25 @@ export function SearchView({
                 }}
                 className="w-full block text-left cursor-pointer"
               >
-                <span
-                  className="block relative aspect-square overflow-hidden"
-                  style={{
-                    background: 'var(--surface-2)',
-                    borderRadius: isPickedForMerge ? 48 : 28,
-                    boxShadow: `0 0 0 3px ${ring}`,
-                    transition: 'border-radius 320ms var(--ease-emphasized), box-shadow 200ms var(--ease-emphasized)',
-                  }}
-                >
-                  <img
-                    src={sub.coverCropUrl}
-                    alt={sub.name}
-                    loading="lazy"
-                    decoding="async"
-                    className="w-full h-full object-cover block transition-transform duration-500 group-hover:scale-105"
-                  />
+                {/* Обводка и значки лежат вне фигуры, поэтому контур их не режет */}
+                <span className="block relative aspect-square">
+                  {ring && <span className="fx-shape absolute -inset-1" style={{ background: ring }} />}
+                  <span className="fx-shape fp-face relative w-full h-full" style={{ background: 'var(--surface-2)' }}>
+                    <span className="fx-still">
+                      <img src={portraitUrl(sub.coverCropUrl)} alt={sub.name} loading="lazy" decoding="async" />
+                    </span>
+                  </span>
                   {isOwner && batchMergeMode && (
                     <span
-                      className="absolute top-2 right-2 w-8 h-8 rounded-full flex items-center justify-center"
-                      style={isPickedForMerge ? filled : { background: 'var(--md-surface)', color: 'var(--text-2)' }}
+                      className="fp-badge absolute top-0 right-0 w-8 h-8 rounded-full flex items-center justify-center"
+                      style={isPickedForMerge ? filled : { background: 'var(--md-surface-container-highest)', border: '2px solid var(--md-outline)' }}
                     >
                       {isPickedForMerge && <Check className="w-5 h-5" />}
                     </span>
                   )}
                   {isOwner && quickDeletePeopleMode && !batchMergeMode && (
                     <span
-                      className="absolute top-2 right-2 w-8 h-8 rounded-full flex items-center justify-center"
+                      className="fp-badge absolute top-0 right-0 w-8 h-8 rounded-full flex items-center justify-center"
                       style={{ background: 'var(--danger)', color: 'var(--md-surface)' }}
                     >
                       <X className="w-5 h-5" />
@@ -2487,8 +2482,8 @@ export function SearchView({
                   )}
                   {isOwner && quickCategoryMode && !batchMergeMode && !quickDeletePeopleMode && (
                     <span
-                      className="absolute top-2 right-2 px-3 py-1 rounded-full text-xs font-medium"
-                      style={curCat === quickCategoryTarget ? { background: 'var(--md-surface)', color: 'var(--text)' } : filled}
+                      className="fp-badge absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap"
+                      style={curCat === quickCategoryTarget ? { background: 'var(--md-surface-container-highest)', color: 'var(--text)' } : filled}
                     >
                       {curCat === quickCategoryTarget
                         ? quickCategoryTarget === 'person'
@@ -2516,8 +2511,8 @@ export function SearchView({
                     e.stopPropagation();
                     void handleDeleteCluster(sub);
                   }}
-                  className="absolute top-2 right-2 w-8 h-8 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 cursor-pointer"
-                  style={{ background: 'var(--md-surface)', color: 'var(--danger)' }}
+                  className="fp-badge absolute top-0 right-0 w-8 h-8 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 cursor-pointer"
+                  style={{ background: 'var(--md-surface-container-highest)', color: 'var(--danger)' }}
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -2532,6 +2527,10 @@ export function SearchView({
         const panelPeople = [...visiblePersonSubjects, ...animalSubjects]
           .filter((s) => !s.isHidden)
           .sort((a, b) => Number(Boolean(b.name.trim())) - Number(Boolean(a.name.trim())) || b.photoCount - a.photoCount);
+        const renderPeople = (list: SubjectCluster[]) => {
+          const shapes = assignShapes(list.map((s) => s.id));
+          return <Reveal className={cardGrid}>{list.map((s, i) => renderPersonCard(s, shapes[i]))}</Reveal>;
+        };
         const cardGrid = 'grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-x-3 gap-y-5';
         const toolBtn = 'inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-sm font-medium cursor-pointer';
         const emptyPeople = isIndexingNow ? (
@@ -3145,19 +3144,17 @@ export function SearchView({
                 </div>
               )}
 
-              {visiblePersonSubjects.length > 0 && (
-                <Reveal className={cardGrid}>{visiblePersonSubjects.map((s) => renderPersonCard(s))}</Reveal>
-              )}
+              {visiblePersonSubjects.length > 0 && renderPeople(visiblePersonSubjects)}
               {animalSubjects.length > 0 && (
                 <>
                   <h3 className="font-brand text-[17px] pt-3">Животные</h3>
-                  <Reveal className={cardGrid}>{animalSubjects.map((s) => renderPersonCard(s))}</Reveal>
+                  {renderPeople(animalSubjects)}
                 </>
               )}
               {otherSubjectsList.length > 0 && (
                 <>
                   <h3 className="font-brand text-[17px] pt-3">Другое</h3>
-                  <Reveal className={cardGrid}>{otherSubjectsList.map((s) => renderPersonCard(s))}</Reveal>
+                  {renderPeople(otherSubjectsList)}
                 </>
               )}
             </section>
@@ -3255,7 +3252,7 @@ export function SearchView({
                     className="w-full h-full block cursor-pointer"
                   >
                     <img
-                      src={det.cropUrl}
+                      src={portraitUrl(det.cropUrl)}
                       alt={det.photoTitle}
                       loading="lazy"
                       decoding="async"

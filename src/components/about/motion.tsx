@@ -124,7 +124,7 @@ export function SplitButton({
     };
   }, [open]);
 
-  const size = large ? 'h-14 text-base' : 'h-10 text-sm';
+  const size = large ? 'h-14 text-base' : 'h-11 text-sm';
   return (
     <div ref={root} className="relative inline-flex gap-0.5">
       <button
