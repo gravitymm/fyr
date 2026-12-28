@@ -14,7 +14,6 @@ import {
   Smartphone,
   Trash2,
   Undo2,
-  X,
 } from './about/glyphs';
 import { api } from '../api';
 import type {
@@ -30,11 +29,11 @@ import type {
 } from '../../shared/types';
 import { isEditableTarget } from '../utils/keyboard';
 import { CustomTileBuilderModal } from './CustomTileBuilderModal';
+import { AddTileDialog } from './bento/AddTileDialog';
 import { BentoEditorDrawer } from './bento/BentoEditorDrawer';
 import { BentoTileRenderer, getImagePosClass, getTileFrame } from './bento/BentoTileRenderer';
 import { Reveal } from './about/motion';
 import {
-  BENTO_CATALOG_12,
   BENTO_PRESETS_12,
   COLS_12,
   GAP_12,
@@ -774,9 +773,9 @@ export function AboutPage({
                       <img
                         src={data.photos[idx % data.photos.length].mediumUrl}
                         alt=""
-                        className={`pointer-events-none absolute inset-0 w-full h-full object-cover ${posCls} opacity-35`}
+                        className={`pointer-events-none absolute inset-0 w-full h-full object-cover ${posCls} opacity-60`}
                       />
-                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/45 to-black/25" />
+                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/55 to-black/45" />
                     </>
                   )}
 
@@ -827,7 +826,7 @@ export function AboutPage({
                           onClick={() => swapMobileOrder(tile.id, -1)}
                           title="Выше"
                           aria-label="Переместить выше"
-                          className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-30 hover:bg-[var(--surface-hover)]"
+                          className="w-11 h-11 md:w-8 md:h-8 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-30 hover:bg-[var(--surface-hover)]"
                           style={{ color: 'var(--text-2)' }}
                         >
                           <ArrowUp className="w-4 h-4" />
@@ -838,7 +837,7 @@ export function AboutPage({
                           onClick={() => swapMobileOrder(tile.id, 1)}
                           title="Ниже"
                           aria-label="Переместить ниже"
-                          className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-30 hover:bg-[var(--surface-hover)]"
+                          className="w-11 h-11 md:w-8 md:h-8 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-30 hover:bg-[var(--surface-hover)]"
                           style={{ color: 'var(--text-2)' }}
                         >
                           <ArrowDown className="w-4 h-4" />
@@ -854,7 +853,7 @@ export function AboutPage({
                       }}
                       title="Настроить плитку"
                       aria-label="Настроить плитку"
-                      className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
+                      className="w-11 h-11 md:w-8 md:h-8 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
                       style={{ color: 'var(--text)' }}
                     >
                       <Pencil className="w-4 h-4" />
@@ -865,7 +864,7 @@ export function AboutPage({
                       onClick={() => duplicateTile(tile.id)}
                       title="Дублировать плитку"
                       aria-label="Дублировать плитку"
-                      className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
+                      className="w-11 h-11 md:w-8 md:h-8 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
                       style={{ color: 'var(--text-2)' }}
                     >
                       <Copy className="w-4 h-4" />
@@ -876,7 +875,7 @@ export function AboutPage({
                       onClick={() => removeTile(tile.id)}
                       title="Удалить плитку"
                       aria-label="Удалить плитку"
-                      className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--danger-soft)]"
+                      className="w-11 h-11 md:w-8 md:h-8 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--danger-soft)]"
                       style={{ color: 'var(--danger)' }}
                     >
                       <Trash2 className="w-4 h-4" />
@@ -948,84 +947,13 @@ export function AboutPage({
         </div>
       </div>
 
-      {/* Add Tile Modal (works both from top "+ Добавить" button and clicking any empty "+" cell!) */}
       {addTargetCell && isOwner && (
-        <div
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Добавить плитку"
-          onClick={() => setAddTargetCell(null)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="animate-fade-in w-full sm:max-w-2xl max-h-[85vh] rounded-t-[28px] sm:rounded-[28px] shadow-2xl flex flex-col overflow-hidden pb-safe"
-            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
-          >
-            <div
-              className="px-5 py-4 border-b flex items-center justify-between gap-2 shrink-0"
-              style={{ borderColor: 'var(--border)' }}
-            >
-              <div>
-                <h2 className="font-brand text-[23px]" style={{ color: 'var(--text)' }}>
-                  Добавить плитку
-                </h2>
-                {addTargetCell !== 'top' && (
-                  <p className="text-xs" style={{ color: 'var(--muted)' }}>
-                    В ячейку ({addTargetCell.col}, {addTargetCell.row})
-                  </p>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => setAddTargetCell(null)}
-                aria-label="Закрыть"
-                className="w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer"
-                style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-4 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {BENTO_CATALOG_12.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.type}
-                    type="button"
-                    onClick={() => addTile(item.type, addTargetCell === 'top' ? undefined : addTargetCell)}
-                    className="rounded-xl border p-3 flex items-start gap-3 text-left cursor-pointer transition-colors hover:border-[var(--accent-border)] hover:bg-[var(--surface-hover)]"
-                    style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-                  >
-                    <span
-                      className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-                      style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-                    >
-                      <Icon className="w-4 h-4" />
-                    </span>
-                    <span className="min-w-0">
-                      <span className="flex items-center gap-1.5">
-                        <span className="text-sm font-medium" style={{ color: 'var(--text)' }}>
-                          {item.label}
-                        </span>
-                        <span
-                          className="text-xs tabular-nums px-1.5 py-0.2 rounded"
-                          style={{ backgroundColor: 'var(--surface)', color: 'var(--muted)' }}
-                        >
-                          {item.defaultW}×{item.defaultH}
-                        </span>
-                      </span>
-                      <span className="block text-xs mt-0.5 leading-snug" style={{ color: 'var(--muted)' }}>
-                        {item.desc}
-                      </span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
+        <AddTileDialog
+          data={data}
+          cell={addTargetCell === 'top' ? undefined : addTargetCell}
+          onPick={(type) => addTile(type, addTargetCell === 'top' ? undefined : addTargetCell)}
+          onClose={() => setAddTargetCell(null)}
+        />
       )}
 
       {/* Right Slide Editor Drawer */}

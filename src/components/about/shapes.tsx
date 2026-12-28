@@ -14,6 +14,24 @@ function scallop(lobes: number, depth: number, phase = 0): string {
   return `polygon(${pts.join(',')})`;
 }
 
+/** Любой контур по доле радиуса. */
+function polar(radius: (a: number) => number): string {
+  const pts: string[] = [];
+  for (let i = 0; i < POINTS; i += 1) {
+    const a = (i / POINTS) * Math.PI * 2;
+    const r = 50 * radius(a);
+    pts.push(`${(50 + r * Math.sin(a)).toFixed(2)}% ${(50 - r * Math.cos(a)).toFixed(2)}%`);
+  }
+  return `polygon(${pts.join(',')})`;
+}
+
+/** Прямоугольные фигуры со скруглением: у арки верх круглый, низ почти прямой. */
+const rounded = (power: (cos: number) => number) =>
+  polar((a) => {
+    const p = power(Math.cos(a));
+    return (Math.abs(Math.cos(a)) ** p + Math.abs(Math.sin(a)) ** p) ** (-1 / p);
+  });
+
 export const SHAPES = {
   circle: scallop(1, 0),
   cookie9: scallop(9, 0.045),
@@ -21,9 +39,12 @@ export const SHAPES = {
   sunny: scallop(8, 0.07),
   verySunny: scallop(8, 0.13),
   flower: scallop(8, 0.17),
-  clover: scallop(4, 0.17, Math.PI / 4),
+  clover: polar((a) => 0.72 + 0.28 * Math.abs(Math.sin(2 * a)) ** 0.7),
   puffy: scallop(10, 0.06),
   gem: scallop(6, 0.06),
+  cookie4: scallop(4, 0.09, Math.PI / 4),
+  arch: rounded((cos) => (cos >= 0 ? 2.1 : 6)),
+  soft: rounded(() => 4),
 } as const;
 
 export type ShapeName = keyof typeof SHAPES;
