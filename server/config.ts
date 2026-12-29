@@ -44,6 +44,57 @@ const telegramBotToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
 const telegramOwnerId = (process.env.TELEGRAM_OWNER_ID || '').trim();
 const telegramConfigured = Boolean(telegramBotToken && telegramOwnerId);
 
+// Optional cheap LLM API for parsing free-form Telegram event posts (OpenAI-compatible: OpenRouter, DeepSeek, Gemini, ProxyAPI, Groq, etc.)
+const eventLlmApiKey = (
+  process.env.EVENT_LLM_API_KEY ||
+  process.env.OPENROUTER_API_KEY ||
+  process.env.DEEPSEEK_API_KEY ||
+  process.env.GEMINI_API_KEY ||
+  process.env.OPENAI_API_KEY ||
+  ''
+).trim();
+const rawEventLlmBaseUrl = (process.env.EVENT_LLM_BASE_URL || '').trim().replace(/\/+$/, '');
+const rawEventLlmModel = (process.env.EVENT_LLM_MODEL || '').trim();
+
+function resolveEventLlmDefaults(): { baseUrl: string; model: string } {
+  if (rawEventLlmBaseUrl) {
+    return {
+      baseUrl: rawEventLlmBaseUrl,
+      model: rawEventLlmModel || 'gpt-4o-mini',
+    };
+  }
+  if (eventLlmApiKey.startsWith('AIza') || (process.env.GEMINI_API_KEY && !process.env.EVENT_LLM_API_KEY)) {
+    return {
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      model: rawEventLlmModel || 'gemini-2.5-flash-lite',
+    };
+  }
+  if (eventLlmApiKey.startsWith('sk-or-') || (process.env.OPENROUTER_API_KEY && !process.env.EVENT_LLM_API_KEY)) {
+    return {
+      baseUrl: 'https://openrouter.ai/api/v1',
+      model: rawEventLlmModel || 'google/gemini-2.5-flash-lite',
+    };
+  }
+  if (eventLlmApiKey.startsWith('gsk_')) {
+    return {
+      baseUrl: 'https://api.groq.com/openai/v1',
+      model: rawEventLlmModel || 'llama-3.1-8b-instant',
+    };
+  }
+  if (process.env.DEEPSEEK_API_KEY && !process.env.EVENT_LLM_API_KEY) {
+    return {
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: rawEventLlmModel || 'deepseek-chat',
+    };
+  }
+  return {
+    baseUrl: 'https://api.openai.com/v1',
+    model: rawEventLlmModel || 'gpt-4o-mini',
+  };
+}
+
+const resolvedEventLlm = resolveEventLlmDefaults();
+
 const isProd = process.env.NODE_ENV === 'production';
 const rawDevAuth = (process.env.DEV_AUTH_ENABLED || '').trim().toLowerCase();
 const devAuthEnabled = rawDevAuth === 'true'
@@ -75,6 +126,10 @@ export const config = {
   telegramBotToken,
   telegramOwnerId,
   telegramConfigured,
+  eventLlmApiKey,
+  eventLlmBaseUrl: resolvedEventLlm.baseUrl,
+  eventLlmModel: resolvedEventLlm.model,
+  eventLlmConfigured: Boolean(eventLlmApiKey),
   devAuthEnabled,
   dataDir,
   dbPath: path.join(dataDir, 'fyr.sqlite'),

@@ -1,3 +1,5 @@
+import { config } from './config.js';
+
 export interface TelegramEntityLike {
   type: string;
   offset: number;
@@ -13,6 +15,7 @@ export interface ParsedEventPost {
   statusNote: string;
   url: string;
   hasEventSignal: boolean;
+  parsedBy?: 'llm' | 'local';
 }
 
 const RU_MONTHS: Array<[RegExp, number]> = [
@@ -444,7 +447,186 @@ export function parseEventPost(
     statusNote: timeNote.slice(0, 160),
     url,
     hasEventSignal,
+    parsedBy: 'local',
   };
+}
+
+function sanitizeIsoYmd(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const m = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  return isValidYmd(y, mo, d) ? toYmd(y, mo, d) : null;
+}
+
+function extractJsonObject(raw: string): Record<string, unknown> | null {
+  const trimmed = raw.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : trimmed;
+  const start = candidate.indexOf('{');
+  const end = candidate.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    const parsed = JSON.parse(candidate.slice(start, end + 1));
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function parseEventPostWithLlm(
+  rawText: string,
+  options?: {
+    entities?: TelegramEntityLike[];
+    fallbackUrl?: string;
+    now?: Date;
+  }
+): Promise<ParsedEventPost | null> {
+  if (!config.eventLlmConfigured) return null;
+  const text = (rawText || '').trim();
+  if (!text) return null;
+
+  const now = options?.now ?? new Date();
+  const todayStr = toYmd(now.getFullYear(), now.getMonth() + 1, now.getDate());
+  const weekdays = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
+  const weekday = weekdays[now.getDay()];
+
+  const extraLinks: string[] = [];
+  if (options?.entities) {
+    for (const ent of options.entities) {
+      if (ent.type === 'text_link' && ent.url) extraLinks.push(ent.url);
+    }
+  }
+  if (options?.fallbackUrl) extraLinks.push(options.fallbackUrl);
+
+  const systemPrompt = [
+    'Ты парсер постов-анонсов мероприятий (сходок, прогулок, фестивалей, маркетов) из Telegram.',
+    `Сегодня: ${todayStr} (${weekday}).`,
+    'Извлеки из текста поста данные и верни ТОЛЬКО валидный JSON без пояснений:',
+    '{',
+    '  "isEvent": true/false,',
+    '  "title": "короткое чистое название ивента без эмодзи, хештегов и приветствий (до 85 символов)",',
+    '  "startDate": "YYYY-MM-DD или null (если дата относительная вроде \'в эту субботу\' или \'15 января\' — вычисли точную дату от сегодняшней)",',
+    '  "endDate": "YYYY-MM-DD или null (только если ивент идёт несколько дней)",',
+    '  "location": "город и место/метро/парк (до 120 символов) или пустая строка",',
+    '  "statusNote": "кратко время сбора и важные детали (до 140 символов) или пустая строка",',
+    '  "url": "главная ссылка на анонс/регистрацию или пустая строка"',
+    '}',
+    'Если текст — обычная переписка или подпись к фото без анонса мероприятия, верни {"isEvent": false}.',
+  ].join('\n');
+
+  const userContent = [
+    text.slice(0, 3500),
+    extraLinks.length > 0 ? `\nСсылки из поста/канала:\n${Array.from(new Set(extraLinks)).join('\n')}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  try {
+    const endpoint = `${config.eventLlmBaseUrl}/chat/completions`;
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${config.eventLlmApiKey}`,
+    };
+    if (config.eventLlmBaseUrl.includes('openrouter.ai')) {
+      headers['HTTP-Referer'] = config.publicUrl;
+      headers['X-Title'] = 'fyr-gallery-bot';
+    }
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      signal: controller.signal,
+      headers,
+      body: JSON.stringify({
+        model: config.eventLlmModel,
+        temperature: 0,
+        max_tokens: 340,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userContent },
+        ],
+      }),
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      console.warn(`[event-parser] LLM HTTP ${res.status}: ${errBody.slice(0, 200)}`);
+      return null;
+    }
+
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const content = data?.choices?.[0]?.message?.content;
+    if (!content) return null;
+
+    const obj = extractJsonObject(content);
+    if (!obj) return null;
+
+    const isEvent = Boolean(obj.isEvent);
+    const startDate = sanitizeIsoYmd(obj.startDate);
+    const rawEnd = sanitizeIsoYmd(obj.endDate);
+    const endDate = startDate && rawEnd && rawEnd > startDate ? rawEnd : null;
+    const rawTitle = typeof obj.title === 'string' ? stripDecorations(obj.title) : '';
+    const rawLocation = typeof obj.location === 'string' ? stripDecorations(obj.location).slice(0, 120) : '';
+    const rawNote = typeof obj.statusNote === 'string' ? obj.statusNote.trim().slice(0, 160) : '';
+    const rawUrl = typeof obj.url === 'string' ? obj.url.trim() : '';
+    const cleanUrl = /^https?:\/\//i.test(rawUrl)
+      ? rawUrl.slice(0, 300)
+      : extractUrl(text, options?.entities, options?.fallbackUrl);
+
+    return {
+      title: rawTitle ? clipTitle(rawTitle) : rawLocation ? clipTitle(`Встреча: ${rawLocation}`) : startDate ? `Ивент ${startDate}` : 'Новый ивент',
+      startDate,
+      endDate,
+      location: rawLocation,
+      statusNote: rawNote,
+      url: cleanUrl,
+      hasEventSignal: isEvent,
+      parsedBy: 'llm',
+    };
+  } catch (err) {
+    console.warn('[event-parser] LLM parse failed, falling back to local parser:', err instanceof Error ? err.message : err);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function parseEventPostSmart(
+  rawText: string,
+  options?: {
+    entities?: TelegramEntityLike[];
+    fallbackUrl?: string;
+    now?: Date;
+    allowLlm?: boolean;
+  }
+): Promise<ParsedEventPost> {
+  const local = parseEventPost(rawText, options);
+  const text = (rawText || '').trim();
+  const isPipeManual = text.split(/\r?\n/).length === 1 && text.includes('|') && Boolean(local.startDate);
+
+  if (options?.allowLlm !== false && config.eventLlmConfigured && !isPipeManual) {
+    const llm = await parseEventPostWithLlm(rawText, options);
+    if (llm) {
+      return {
+        ...llm,
+        // Keep local extracted values as fallback if LLM left a field empty
+        startDate: llm.startDate ?? local.startDate,
+        endDate: llm.endDate ?? (llm.startDate && local.endDate && local.endDate > llm.startDate ? local.endDate : null),
+        location: llm.location || local.location,
+        url: llm.url || local.url,
+        statusNote: llm.statusNote || local.statusNote,
+      };
+    }
+  }
+
+  return local;
 }
 
 export async function geocodeLocationSoft(location: string): Promise<{ lat: number; lng: number } | null> {

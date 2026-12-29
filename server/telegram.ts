@@ -59,7 +59,7 @@ import { aiSearch } from './ai.js';
 import {
   extractDatesFromText,
   geocodeLocationSoft,
-  parseEventPost,
+  parseEventPostSmart,
   type TelegramEntityLike,
 } from './event-parser.js';
 
@@ -1877,6 +1877,7 @@ async function finalizeEventCreation(
     url?: string;
     coverFileId?: string;
     coverExt?: string;
+    parsedBy?: 'llm' | 'local';
     autoDetectedPhoto?: Omit<RecentAutoEventPhoto, 'eventId'>;
   }
 ): Promise<void> {
@@ -1897,7 +1898,12 @@ async function finalizeEventCreation(
   }
 
   recentAutoEventPhoto = data.autoDetectedPhoto ? { ...data.autoDetectedPhoto, eventId: ev.id } : null;
-  await showEventDetailView(chatId, ev.id, undefined, 'Ивент добавлен на сайт!');
+  await showEventDetailView(
+    chatId,
+    ev.id,
+    undefined,
+    data.parsedBy === 'llm' ? 'Ивент распознан через AI и добавлен на сайт!' : 'Ивент добавлен на сайт!'
+  );
 }
 
 async function createEventFromTelegramMessage(msg: TelegramMessage, explicitMode: boolean): Promise<boolean> {
@@ -1919,7 +1925,9 @@ async function createEventFromTelegramMessage(msg: TelegramMessage, explicitMode
     return false;
   }
 
-  const parsed = parseEventPost(text, { entities, fallbackUrl });
+  // Only invoke LLM when explicitly requested (/event), forwarded post, or multi-line/long text (skip short casual messages)
+  const allowLlm = explicitMode || isForwardedMessage(msg) || text.length >= 45 || text.includes('\n');
+  const parsed = await parseEventPostSmart(text, { entities, fallbackUrl, allowLlm });
 
   if (!explicitMode && !parsed.hasEventSignal) {
     return false;
@@ -1971,6 +1979,7 @@ async function createEventFromTelegramMessage(msg: TelegramMessage, explicitMode
     url: parsed.url,
     coverFileId: img && img.fileSize <= MAX_TG_FILE_BYTES ? img.fileId : undefined,
     coverExt: img?.ext,
+    parsedBy: parsed.parsedBy,
     autoDetectedPhoto:
       !explicitMode && img
         ? {
