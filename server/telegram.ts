@@ -39,19 +39,29 @@ import {
   resolveSubjectReport,
   revokeAlbumShareToken,
   updateAlbum,
+  updateEvent,
   updatePhoto,
   updateWithMePendingBatch,
   updateWithMePhoto,
   type WithMeMetadataPatch,
   type WithMeRow,
 } from './db.js';
+import type { EventRole } from '../shared/types.js';
 import {
   DuplicatePhotoError,
   processAndSavePhoto,
+  removeEventCoverImage,
   removePhotoFiles,
   removeWithMePhotoFiles,
+  saveEventCoverImage,
 } from './media.js';
 import { aiSearch } from './ai.js';
+import {
+  extractDatesFromText,
+  geocodeLocationSoft,
+  parseEventPost,
+  type TelegramEntityLike,
+} from './event-parser.js';
 
 export interface TelegramPhotoSize {
   file_id: string;
@@ -68,15 +78,28 @@ export interface TelegramDocument {
   file_size?: number;
 }
 
+export interface TelegramForwardOrigin {
+  type: string;
+  date?: number;
+  chat?: { id: number; username?: string; title?: string; type?: string };
+  message_id?: number;
+}
+
 export interface TelegramMessage {
   message_id: number;
   from?: { id: number; username?: string };
   chat: { id: number };
   text?: string;
   caption?: string;
+  entities?: TelegramEntityLike[];
+  caption_entities?: TelegramEntityLike[];
   photo?: TelegramPhotoSize[];
   document?: TelegramDocument;
   media_group_id?: string;
+  forward_date?: number;
+  forward_from_chat?: { id: number; username?: string; title?: string; type?: string };
+  forward_from_message_id?: number;
+  forward_origin?: TelegramForwardOrigin;
 }
 
 export interface TelegramUpdate {
@@ -109,6 +132,25 @@ interface UploadPreferences {
 
 type WithMeEditField = 'ph' | 'ln' | 'cp' | 'ca' | 'dt';
 type PhotoEditField = 'ti' | 'ds' | 'da' | 'pl' | 'dt';
+type EventEditField = 'ti' | 'dt' | 'lc' | 'nt' | 'ur' | 'cv';
+
+interface PendingEventDraft {
+  title: string;
+  location: string;
+  statusNote: string;
+  url: string;
+  coverFileId?: string;
+  coverExt?: string;
+}
+
+interface RecentAutoEventPhoto {
+  eventId: string;
+  fileId: string;
+  fileSize: number;
+  originalName: string;
+  mimeType: string;
+  caption?: string;
+}
 
 interface WithMeEditContext {
   photoId: string;
@@ -128,6 +170,8 @@ interface PhotoEditContext {
 type AwaitingInputState =
   | { kind: 'new_album' }
   | { kind: 'new_event' }
+  | { kind: 'new_event_date'; draft: PendingEventDraft }
+  | { kind: 'ev_edit'; field: EventEditField; eventId: string }
   | { kind: 'find_query' }
   | { kind: 'wm_edit'; field: WithMeEditField; ctx: WithMeEditContext }
   | { kind: 'photo_edit'; field: PhotoEditField; ctx: PhotoEditContext }
@@ -160,6 +204,8 @@ let activePhotoEdit: PhotoEditContext | null = null;
 // Compact scope-key registry so callback_data always stays well below Telegram's 64-byte limit
 const batchKeyToId = new Map<string, string>();
 const mediaGroupBuckets = new Map<string, MediaGroupBucket>();
+const handledEventMediaGroups = new Map<string, ReturnType<typeof setTimeout>>();
+let recentAutoEventPhoto: RecentAutoEventPhoto | null = null;
 
 function isLocalhostUrl(url: string): boolean {
   return url.includes('localhost') || url.includes('127.0.0.1');
@@ -388,6 +434,7 @@ async function registerBotCommands(): Promise<void> {
       { command: 'status', description: 'Статус галереи, AI и моделей' },
       { command: 'upload', description: 'Настройки загрузки фото из TG' },
       { command: 'albums', description: 'Управление альбомами' },
+      { command: 'event', description: 'Добавить ивент из поста / переслать анонс' },
       { command: 'events', description: 'Ивенты («Где встретить»)' },
       { command: 'ai', description: 'AI-индекс, кластеры и модели' },
       { command: 'find', description: 'Умный поиск фото (/find запрос)' },
@@ -1320,33 +1367,67 @@ async function showEventsView(
   await sendOrEditText(chatId, lines.join('\n'), kb, editMessage);
 }
 
+const EVENT_ROLE_LABELS: Record<EventRole, string> = {
+  '': 'Не указана',
+  suit: 'В сьюте',
+  camera: 'Фотограф',
+  both: 'Сьют + фото',
+  guest: 'Гость',
+};
+
 async function showEventDetailView(
   chatId: number,
   eventId: string,
-  editMessage?: { message_id: number; isMedia?: boolean }
+  editMessage?: { message_id: number; isMedia?: boolean },
+  headerNote?: string
 ): Promise<void> {
-  const ev = getEventById(eventId);
+  const ev = getEventById(eventId, true);
   if (!ev) {
     await showEventsView(chatId, editMessage);
     return;
   }
   const dateStr = ev.endDate ? `${ev.startDate} — ${ev.endDate}` : ev.startDate;
   const lines = [
+    headerNote || '',
     `Ивент: ${ev.title}`,
     `Дата: ${dateStr} (${ev.isPast ? 'прошедший' : 'предстоящий'})`,
-    ev.location ? `Место: ${ev.location}` : '',
+    ev.location ? `Место: ${ev.location}${ev.lat !== null && ev.lng !== null ? ' (на карте)' : ''}` : 'Место: не указано',
+    `Роль: ${EVENT_ROLE_LABELS[ev.role || '']}`,
     ev.statusNote ? `Заметка: ${ev.statusNote}` : '',
     ev.url ? `Ссылка: ${ev.url}` : '',
+    ev.coverUrl ? 'Обложка: установлена' : '',
     `Одобренных «Фото со мной»: ${ev.photoCount}`,
   ].filter(Boolean);
 
+  const roleBtn = (r: EventRole, label: string): InlineButton => ({
+    text: ev.role === r ? `[${label}]` : label,
+    callback_data: `ev_role:${ev.id}:${r || 'none'}`,
+  });
+
   const kb: InlineButton[][] = [
-    [{ text: 'Удалить ивент', callback_data: `ev_del_ask:${ev.id}` }],
+    [roleBtn('suit', 'Сьют'), roleBtn('camera', 'Фото'), roleBtn('both', 'Оба'), roleBtn('guest', 'Гость')],
     [
-      { text: 'К ивентам', callback_data: 'menu:events' },
-      { text: 'Меню', callback_data: 'menu:main' },
+      { text: 'Название', callback_data: `ev_ed:ti:${ev.id}` },
+      { text: 'Дата', callback_data: `ev_ed:dt:${ev.id}` },
+      { text: 'Место', callback_data: `ev_ed:lc:${ev.id}` },
+    ],
+    [
+      { text: 'Заметка', callback_data: `ev_ed:nt:${ev.id}` },
+      { text: 'Ссылка', callback_data: `ev_ed:ur:${ev.id}` },
+      { text: 'Обложка', callback_data: `ev_ed:cv:${ev.id}` },
     ],
   ];
+
+  if (recentAutoEventPhoto && recentAutoEventPhoto.eventId === ev.id) {
+    kb.push([{ text: 'Нет, это фото в галерею', callback_data: `ev_to_gal:${ev.id}` }]);
+  }
+
+  kb.push([{ text: 'Удалить ивент', callback_data: `ev_del_ask:${ev.id}` }]);
+  kb.push([
+    { text: 'К ивентам', callback_data: 'menu:events' },
+    { text: 'Меню', callback_data: 'menu:main' },
+  ]);
+
   await sendOrEditText(chatId, lines.join('\n'), kb, editMessage);
 }
 
@@ -1715,26 +1796,235 @@ async function handleIncomingOwnerMedia(msg: TelegramMessage): Promise<void> {
   }
 }
 
-// ---- Command & Interactive Input Handling ----
+// ---- Event Post Parsing & Auto-Creation ----
 
-function parseEventLine(raw: string): { startDate: string; endDate?: string; title: string; location: string } | null {
-  const parts = raw.split('|').map((s) => s.trim());
-  if (parts.length < 2) return null;
-  const datePart = parts[0];
-  const title = parts[1];
-  const location = parts[2] || '';
-  if (!title) return null;
+function isForwardedMessage(msg: TelegramMessage): boolean {
+  return Boolean(msg.forward_origin || msg.forward_from_chat || msg.forward_date);
+}
 
-  const rangeMatch = datePart.match(/^(\d{4}-\d{2}-\d{2})\s*(?:\.\.|—|-)\s*(\d{4}-\d{2}-\d{2})$/);
-  if (rangeMatch) {
-    return { startDate: rangeMatch[1], endDate: rangeMatch[2], title, location };
+function extractForwardedPermalink(msg: TelegramMessage): string | undefined {
+  if (msg.forward_origin?.type === 'channel' && msg.forward_origin.chat?.username && msg.forward_origin.message_id) {
+    return `https://t.me/${msg.forward_origin.chat.username}/${msg.forward_origin.message_id}`;
   }
-  const singleMatch = datePart.match(/^(\d{4}-\d{2}-\d{2})$/);
-  if (singleMatch) {
-    return { startDate: singleMatch[1], title, location };
+  if (msg.forward_from_chat?.username && msg.forward_from_message_id) {
+    return `https://t.me/${msg.forward_from_chat.username}/${msg.forward_from_message_id}`;
+  }
+  return undefined;
+}
+
+function extractImageAttachment(
+  msg: TelegramMessage
+): { fileId: string; fileSize: number; originalName: string; mimeType: string; ext: string } | null {
+  if (msg.photo && msg.photo.length > 0) {
+    const largest = msg.photo[msg.photo.length - 1];
+    return {
+      fileId: largest.file_id,
+      fileSize: largest.file_size || 0,
+      originalName: `tg_${msg.message_id}.jpg`,
+      mimeType: 'image/jpeg',
+      ext: '.jpg',
+    };
+  }
+  if (msg.document) {
+    const docMime = (msg.document.mime_type || '').toLowerCase();
+    const docName = msg.document.file_name || `tg_${msg.message_id}.jpg`;
+    const ext = path.extname(docName).toLowerCase() || '.jpg';
+    const looksLikeImage =
+      ALLOWED_IMAGE_MIMES.has(docMime) || ['.jpg', '.jpeg', '.png', '.webp', '.avif'].includes(ext);
+    if (looksLikeImage) {
+      return {
+        fileId: msg.document.file_id,
+        fileSize: msg.document.file_size || 0,
+        originalName: docName,
+        mimeType: ALLOWED_IMAGE_MIMES.has(docMime) ? docMime : 'image/jpeg',
+        ext,
+      };
+    }
   }
   return null;
 }
+
+function markEventMediaGroupHandled(groupId?: string): void {
+  if (!groupId) return;
+  const old = handledEventMediaGroups.get(groupId);
+  if (old) clearTimeout(old);
+  const timer = setTimeout(() => {
+    handledEventMediaGroups.delete(groupId);
+  }, 20_000);
+  handledEventMediaGroups.set(groupId, timer);
+}
+
+async function attachTelegramCoverToEvent(eventId: string, fileId: string, fallbackExt = '.jpg'): Promise<boolean> {
+  try {
+    const { tmpPath } = await downloadTelegramFile(fileId, fallbackExt);
+    const coverUrl = await saveEventCoverImage(eventId, tmpPath);
+    updateEvent(eventId, { coverUrl });
+    return true;
+  } catch (err) {
+    console.warn('[telegram] Failed to save event cover:', err instanceof Error ? err.message : err);
+    return false;
+  }
+}
+
+async function finalizeEventCreation(
+  chatId: number,
+  data: {
+    title: string;
+    startDate: string;
+    endDate?: string | null;
+    location?: string;
+    statusNote?: string;
+    url?: string;
+    coverFileId?: string;
+    coverExt?: string;
+    autoDetectedPhoto?: Omit<RecentAutoEventPhoto, 'eventId'>;
+  }
+): Promise<void> {
+  const coords = data.location ? await geocodeLocationSoft(data.location) : null;
+  const ev = createEvent({
+    title: data.title,
+    startDate: data.startDate,
+    endDate: data.endDate || null,
+    location: data.location || '',
+    statusNote: data.statusNote || '',
+    url: data.url || '',
+    lat: coords?.lat ?? null,
+    lng: coords?.lng ?? null,
+  });
+
+  if (data.coverFileId) {
+    await attachTelegramCoverToEvent(ev.id, data.coverFileId, data.coverExt || '.jpg');
+  }
+
+  recentAutoEventPhoto = data.autoDetectedPhoto ? { ...data.autoDetectedPhoto, eventId: ev.id } : null;
+  await showEventDetailView(chatId, ev.id, undefined, 'Ивент добавлен на сайт!');
+}
+
+async function createEventFromTelegramMessage(msg: TelegramMessage, explicitMode: boolean): Promise<boolean> {
+  const chatId = msg.chat.id;
+  const text = (msg.text || msg.caption || '').trim();
+  const entities = msg.entities || msg.caption_entities;
+  const fallbackUrl = extractForwardedPermalink(msg);
+  const img = extractImageAttachment(msg);
+
+  if (!text) {
+    if (explicitMode) {
+      awaitingInput = { kind: 'new_event' };
+      await tgApi('sendMessage', {
+        chat_id: chatId,
+        text: 'В сообщении нет текста с описанием ивента. Перешлите пост с текстом (можно с афишей) или напишите: ГГГГ-ММ-ДД | Название | Город',
+        reply_markup: { inline_keyboard: [[{ text: 'Отмена', callback_data: 'input:cancel' }]] },
+      });
+    }
+    return false;
+  }
+
+  const parsed = parseEventPost(text, { entities, fallbackUrl });
+
+  if (!explicitMode && !parsed.hasEventSignal) {
+    return false;
+  }
+
+  markEventMediaGroupHandled(msg.media_group_id);
+
+  if (!parsed.startDate) {
+    if (!explicitMode) return false;
+    const draft: PendingEventDraft = {
+      title: parsed.title,
+      location: parsed.location,
+      statusNote: parsed.statusNote,
+      url: parsed.url,
+      coverFileId: img && img.fileSize <= MAX_TG_FILE_BYTES ? img.fileId : undefined,
+      coverExt: img?.ext,
+    };
+    awaitingInput = { kind: 'new_event_date', draft };
+    await tgApi('sendMessage', {
+      chat_id: chatId,
+      text: [
+        'Пост разобран, но дату в тексте не нашёл:',
+        `Название: ${draft.title}`,
+        draft.location ? `Место: ${draft.location}` : '',
+        draft.url ? `Ссылка: ${draft.url}` : '',
+        draft.coverFileId ? 'Обложка: афиша из поста' : '',
+        '',
+        'Пришлите дату (например 15.01.2027 или 10-12.07.2027):',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      disable_web_page_preview: true,
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: 'Сегодня', callback_data: 'ev_draft_today' }],
+          [{ text: 'Отмена', callback_data: 'input:cancel' }],
+        ],
+      },
+    });
+    return true;
+  }
+
+  await finalizeEventCreation(chatId, {
+    title: parsed.title,
+    startDate: parsed.startDate,
+    endDate: parsed.endDate,
+    location: parsed.location,
+    statusNote: parsed.statusNote,
+    url: parsed.url,
+    coverFileId: img && img.fileSize <= MAX_TG_FILE_BYTES ? img.fileId : undefined,
+    coverExt: img?.ext,
+    autoDetectedPhoto:
+      !explicitMode && img
+        ? {
+            fileId: img.fileId,
+            fileSize: img.fileSize,
+            originalName: img.originalName,
+            mimeType: img.mimeType,
+            caption: msg.caption,
+          }
+        : undefined,
+  });
+  return true;
+}
+
+async function handleEventEditTextInput(
+  chatId: number,
+  field: EventEditField,
+  eventId: string,
+  text: string
+): Promise<void> {
+  const existing = getEventById(eventId, true);
+  if (!existing) {
+    await tgApi('sendMessage', { chat_id: chatId, text: 'Ивент уже удалён.' });
+    return;
+  }
+
+  if (field === 'ti') {
+    updateEvent(eventId, { title: text.slice(0, 120) });
+  } else if (field === 'dt') {
+    const dates = extractDatesFromText(text);
+    if (!dates.startDate) {
+      awaitingInput = { kind: 'ev_edit', field, eventId };
+      await tgApi('sendMessage', {
+        chat_id: chatId,
+        text: 'Не удалось распознать дату. Введите например 15.01.2027, 2027-01-15 или 10-12.07.2027:',
+        reply_markup: { inline_keyboard: [[{ text: 'Отмена', callback_data: 'input:cancel' }]] },
+      });
+      return;
+    }
+    updateEvent(eventId, { startDate: dates.startDate, endDate: dates.endDate });
+  } else if (field === 'lc') {
+    const loc = text === '-' ? '' : text.slice(0, 120);
+    const coords = loc ? await geocodeLocationSoft(loc) : null;
+    updateEvent(eventId, { location: loc, lat: coords?.lat ?? null, lng: coords?.lng ?? null });
+  } else if (field === 'nt') {
+    updateEvent(eventId, { statusNote: text === '-' ? '' : text.slice(0, 240) });
+  } else if (field === 'ur') {
+    updateEvent(eventId, { url: text === '-' ? '' : normalizeAuthorLink(text).slice(0, 300) });
+  }
+
+  await showEventDetailView(chatId, eventId, undefined, 'Ивент обновлён.');
+}
+
+// ---- Command & Interactive Input Handling ----
 
 function buildHelpText(): string {
   return [
@@ -1745,14 +2035,16 @@ function buildHelpText(): string {
     '/upload — выбор альбома и приватности для загрузки из Telegram',
     '/albums — список и управление альбомами',
     '/newalbum Название — быстро создать альбом',
+    '/event — добавить ивент из поста (перешлите анонс с афишей или текстом)',
     '/events — управление ивентами «Где встретить»',
-    '/addevent ГГГГ-ММ-ДД | Название | Город — добавить ивент',
+    '/addevent ГГГГ-ММ-ДД | Название | Город — быстро добавить ивент строкой или текстом поста',
     '/ai — управление AI-индексом и кластерами',
     '/find запрос — умный поиск фото по галерее',
     '/login — одноразовая ссылка для входа владельца',
     '/cancel — отменить текущий ввод',
     '',
-    'Загрузка фото: отправьте фото или файл изображения (без сжатия, до 20 MB) в этот чат — после загрузки можно изменить название, описание, место, альбом и дату.',
+    'Ивенты из постов: просто перешлите анонс ивента из канала (с афишей или без) — бот сам извлечёт название, дату, место, ссылку и обложку и добавит на сайт.',
+    'Загрузка фото: отправьте своё фото или файл изображения (до 20 MB) в этот чат.',
   ].join('\n');
 }
 
@@ -1878,7 +2170,7 @@ async function handlePhotoTextInput(
   await showPhotoEditorView(chatId, ctx.photoId);
 }
 
-async function handleOwnerTextMessage(chatId: number, text: string): Promise<void> {
+async function handleOwnerTextMessage(chatId: number, text: string, rawMsg?: TelegramMessage): Promise<void> {
   const trimmed = text.trim();
   if (!trimmed) return;
 
@@ -1936,30 +2228,27 @@ async function handleOwnerTextMessage(chatId: number, text: string): Promise<voi
       case 'events':
         await showEventsView(chatId);
         return;
+      case 'event':
       case 'addevent': {
         if (!arg) {
           awaitingInput = { kind: 'new_event' };
           await tgApi('sendMessage', {
             chat_id: chatId,
-            text: 'Отправьте ивент в формате:\nГГГГ-ММ-ДД | Название | Город\n\nМожно с диапазоном дат:\n2026-07-10..2026-07-12 | Фурри-фест | Москва',
+            text: [
+              'Перешлите пост ивента (можно с афишей/фото) или отправьте текст анонса — бот сам распознает название, дату, место, ссылку и обложку.',
+              '',
+              'Также работает ручной формат:',
+              '2026-07-10 | Название | Город',
+            ].join('\n'),
             reply_markup: { inline_keyboard: [[{ text: 'Отмена', callback_data: 'input:cancel' }]] },
           });
           return;
         }
-        const parsed = parseEventLine(arg);
-        if (!parsed) {
-          await tgApi('sendMessage', {
-            chat_id: chatId,
-            text: 'Неверный формат. Пример:\n/addevent 2026-07-10 | Название ивента | Город',
-          });
-          return;
-        }
-        const ev = createEvent(parsed);
-        await tgApi('sendMessage', {
-          chat_id: chatId,
-          text: `Добавлен ивент: ${ev.startDate}${ev.endDate ? `..${ev.endDate}` : ''} — ${ev.title}${ev.location ? ` (${ev.location})` : ''}.`,
-          reply_markup: { inline_keyboard: [[{ text: 'Все ивенты', callback_data: 'menu:events' }]] },
-        });
+        const fakeMsg: TelegramMessage = {
+          ...(rawMsg || { message_id: 0, chat: { id: chatId } }),
+          text: arg,
+        };
+        await createEventFromTelegramMessage(fakeMsg, true);
         return;
       }
       case 'ai':
@@ -2014,22 +2303,44 @@ async function handleOwnerTextMessage(chatId: number, text: string): Promise<voi
       return;
     }
     if (mode.kind === 'new_event') {
-      const parsed = parseEventLine(trimmed);
-      if (!parsed) {
+      const msgObj: TelegramMessage = rawMsg || { message_id: 0, chat: { id: chatId }, text: trimmed };
+      await createEventFromTelegramMessage(msgObj, true);
+      return;
+    }
+    if (mode.kind === 'new_event_date') {
+      const dates = extractDatesFromText(trimmed);
+      if (!dates.startDate) {
         awaitingInput = mode;
         await tgApi('sendMessage', {
           chat_id: chatId,
-          text: 'Не удалось разобрать дату и название. Формат:\nГГГГ-ММ-ДД | Название | Город',
+          text: 'Не удалось распознать дату. Введите например 15.01.2027, 2027-01-15 или 10-12.07.2027:',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: 'Сегодня', callback_data: 'ev_draft_today' }],
+              [{ text: 'Отмена', callback_data: 'input:cancel' }],
+            ],
+          },
+        });
+        return;
+      }
+      await finalizeEventCreation(chatId, {
+        ...mode.draft,
+        startDate: dates.startDate,
+        endDate: dates.endDate,
+      });
+      return;
+    }
+    if (mode.kind === 'ev_edit') {
+      if (mode.field === 'cv') {
+        awaitingInput = mode;
+        await tgApi('sendMessage', {
+          chat_id: chatId,
+          text: 'Отправьте фотографию для обложки ивента (или нажмите «Отмена»).',
           reply_markup: { inline_keyboard: [[{ text: 'Отмена', callback_data: 'input:cancel' }]] },
         });
         return;
       }
-      const ev = createEvent(parsed);
-      await tgApi('sendMessage', {
-        chat_id: chatId,
-        text: `Добавлен ивент: ${ev.startDate}${ev.endDate ? `..${ev.endDate}` : ''} — ${ev.title}${ev.location ? ` (${ev.location})` : ''}.`,
-        reply_markup: { inline_keyboard: [[{ text: 'Все ивенты', callback_data: 'menu:events' }]] },
-      });
+      await handleEventEditTextInput(chatId, mode.field, mode.eventId, trimmed);
       return;
     }
     if (mode.kind === 'find_query') {
@@ -2046,9 +2357,15 @@ async function handleOwnerTextMessage(chatId: number, text: string): Promise<voi
     }
   }
 
+  // Auto-detect forwarded or pasted event announcement posts without requiring /event first
+  if (rawMsg) {
+    const autoCreated = await createEventFromTelegramMessage(rawMsg, false);
+    if (autoCreated) return;
+  }
+
   await tgApi('sendMessage', {
     chat_id: chatId,
-    text: 'Используйте /menu для управления сайтом, /find <запрос> для поиска или отправьте фото для загрузки.',
+    text: 'Используйте /menu для управления сайтом, /event чтобы добавить ивент из поста (или просто перешлите пост с датой), /find <запрос> для поиска или отправьте фото для загрузки.',
     reply_markup: { inline_keyboard: [[{ text: 'Главное меню', callback_data: 'menu:main' }]] },
   });
 }
@@ -3004,8 +3321,100 @@ async function handleCallbackQuery(cq: NonNullable<TelegramUpdate['callback_quer
     await answerCb(cq.id);
     await tgApi('sendMessage', {
       chat_id: chatId,
-      text: 'Отправьте ивент в формате:\nГГГГ-ММ-ДД | Название | Город\n\nМожно с диапазоном:\n2026-07-10..2026-07-12 | Фурри-фест | Москва',
+      text: [
+        'Перешлите пост ивента (можно с афишей/фото) или отправьте текст анонса — бот сам распознает название, дату, место, ссылку и обложку.',
+        '',
+        'Также работает ручной формат:',
+        '2026-07-10 | Название | Город',
+      ].join('\n'),
       reply_markup: { inline_keyboard: [[{ text: 'Отмена', callback_data: 'input:cancel' }]] },
+    });
+    return;
+  }
+
+  if (action === 'ev_draft_today') {
+    if (awaitingInput?.kind !== 'new_event_date') {
+      await answerCb(cq.id, 'Черновик уже закрыт');
+      return;
+    }
+    const draft = awaitingInput.draft;
+    awaitingInput = null;
+    await answerCb(cq.id, 'Создаю ивент...');
+    await finalizeEventCreation(chatId, {
+      ...draft,
+      startDate: todayYmd(),
+      endDate: null,
+    });
+    return;
+  }
+
+  if (action === 'ev_role' && parts[1] && parts[2]) {
+    const ev = getEventById(parts[1], true);
+    if (!ev) {
+      await answerCb(cq.id, 'Ивент не найден');
+      return;
+    }
+    const rawRole = parts[2] === 'none' ? '' : parts[2];
+    const nextRole: EventRole =
+      ev.role === rawRole
+        ? ''
+        : rawRole === 'suit' || rawRole === 'camera' || rawRole === 'both' || rawRole === 'guest'
+          ? rawRole
+          : '';
+    updateEvent(ev.id, { role: nextRole });
+    await answerCb(cq.id, `Роль: ${EVENT_ROLE_LABELS[nextRole]}`);
+    await showEventDetailView(chatId, ev.id, editCtx);
+    return;
+  }
+
+  if (action === 'ev_ed' && parts[1] && parts[2]) {
+    const field = parts[1] as EventEditField;
+    const ev = getEventById(parts[2], true);
+    if (!ev) {
+      await answerCb(cq.id, 'Ивент не найден');
+      return;
+    }
+    awaitingInput = { kind: 'ev_edit', field, eventId: ev.id };
+    await answerCb(cq.id);
+    const prompts: Record<EventEditField, string> = {
+      ti: `Введите новое название ивента (сейчас: ${ev.title}):`,
+      dt: `Введите дату или диапазон (например 15.01.2027 или 10-12.07.2027; сейчас: ${ev.startDate}${ev.endDate ? `..${ev.endDate}` : ''}):`,
+      lc: `Введите место проведения (сейчас: ${ev.location || 'не указано'}; отправьте «-» чтобы очистить):`,
+      nt: `Введите заметку (сейчас: ${ev.statusNote || 'пусто'}; отправьте «-» чтобы очистить):`,
+      ur: `Введите ссылку на пост/сайт (сейчас: ${ev.url || 'пусто'}; отправьте «-» чтобы очистить):`,
+      cv: 'Отправьте фотографию для новой обложки ивента:',
+    };
+    await tgApi('sendMessage', {
+      chat_id: chatId,
+      text: prompts[field] || 'Введите новое значение:',
+      disable_web_page_preview: true,
+      reply_markup: { inline_keyboard: [[{ text: 'Отмена', callback_data: 'input:cancel' }]] },
+    });
+    return;
+  }
+
+  if (action === 'ev_to_gal' && parts[1]) {
+    if (!recentAutoEventPhoto || recentAutoEventPhoto.eventId !== parts[1]) {
+      await answerCb(cq.id, 'Исходное фото уже недоступно', true);
+      return;
+    }
+    const savedPhotoRef = recentAutoEventPhoto;
+    recentAutoEventPhoto = null;
+    deleteEvent(savedPhotoRef.eventId);
+    await removeEventCoverImage(savedPhotoRef.eventId);
+    await answerCb(cq.id, 'Переношу фото в галерею...');
+    await handleIncomingOwnerMedia({
+      message_id: 0,
+      chat: { id: chatId },
+      caption: savedPhotoRef.caption,
+      photo: [
+        {
+          file_id: savedPhotoRef.fileId,
+          width: 0,
+          height: 0,
+          file_size: savedPhotoRef.fileSize,
+        },
+      ],
     });
     return;
   }
@@ -3039,6 +3448,8 @@ async function handleCallbackQuery(cq: NonNullable<TelegramUpdate['callback_quer
 
   if (action === 'ev_del_yes' && parts[1]) {
     const ok = deleteEvent(parts[1]);
+    await removeEventCoverImage(parts[1]);
+    if (recentAutoEventPhoto?.eventId === parts[1]) recentAutoEventPhoto = null;
     await answerCb(cq.id, ok ? 'Ивент удалён' : 'Ивент уже удалён');
     await showEventsView(chatId, editCtx);
     return;
@@ -3103,12 +3514,49 @@ export async function handleTelegramUpdate(update: TelegramUpdate): Promise<void
     }
 
     if (msg.photo || msg.document) {
+      // Ignore extra poster images belonging to an already-imported forwarded event media group
+      if (msg.media_group_id && handledEventMediaGroups.has(msg.media_group_id)) {
+        return;
+      }
+
+      // Explicit event-cover upload
+      if (awaitingInput?.kind === 'ev_edit' && awaitingInput.field === 'cv') {
+        const eventId = awaitingInput.eventId;
+        awaitingInput = null;
+        const img = extractImageAttachment(msg);
+        if (!img) {
+          await tgApi('sendMessage', { chat_id: msg.chat.id, text: 'Нужно отправить изображение для обложки.' });
+          return;
+        }
+        const ok = await attachTelegramCoverToEvent(eventId, img.fileId, img.ext);
+        await showEventDetailView(
+          msg.chat.id,
+          eventId,
+          undefined,
+          ok ? 'Обложка ивента обновлена.' : 'Не удалось сохранить обложку.'
+        );
+        return;
+      }
+
+      // Explicit /event or "Добавить ивент" mode accepts a photo+caption post directly
+      if (awaitingInput?.kind === 'new_event') {
+        awaitingInput = null;
+        await createEventFromTelegramMessage(msg, true);
+        return;
+      }
+
+      // Auto-detect forwarded event announcement post with poster image + caption
+      if (isForwardedMessage(msg) && msg.caption) {
+        const created = await createEventFromTelegramMessage(msg, false);
+        if (created) return;
+      }
+
       await handleIncomingOwnerMedia(msg);
       return;
     }
 
     if (msg.text) {
-      await handleOwnerTextMessage(msg.chat.id, msg.text);
+      await handleOwnerTextMessage(msg.chat.id, msg.text, msg);
     }
     return;
   }
@@ -3124,9 +3572,12 @@ export function resetTelegramRuntimeStateForTest(): void {
   awaitingInput = null;
   activeWithMeEdit = null;
   activePhotoEdit = null;
+  recentAutoEventPhoto = null;
   batchKeyToId.clear();
   for (const b of mediaGroupBuckets.values()) clearTimeout(b.timer);
   mediaGroupBuckets.clear();
+  for (const t of handledEventMediaGroups.values()) clearTimeout(t);
+  handledEventMediaGroups.clear();
 }
 
 async function pollLoop(): Promise<void> {
