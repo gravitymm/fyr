@@ -14,6 +14,7 @@ import {
   approveSubjectSuggestion,
   approveWithMeBatch,
   approveWithMePhoto,
+  clearStoredEventLlmSettings,
   createAlbum,
   createEvent,
   deleteAlbum,
@@ -25,6 +26,7 @@ import {
   getEventById,
   getPhotoById,
   getPhotoCropFilenames,
+  getStoredEventLlmSettings,
   getSubjectReportDetails,
   getSubjectSuggestionDetails,
   getWithMeBatchRows,
@@ -38,6 +40,7 @@ import {
   rejectWithMeBatchRows,
   resolveSubjectReport,
   revokeAlbumShareToken,
+  saveStoredEventLlmSettings,
   updateAlbum,
   updateEvent,
   updatePhoto,
@@ -46,7 +49,7 @@ import {
   type WithMeMetadataPatch,
   type WithMeRow,
 } from './db.js';
-import type { EventRole } from '../shared/types.js';
+import type { EventLlmProvider, EventRole } from '../shared/types.js';
 import {
   DuplicatePhotoError,
   processAndSavePhoto,
@@ -59,7 +62,9 @@ import { aiSearch } from './ai.js';
 import {
   extractDatesFromText,
   geocodeLocationSoft,
+  getEventLlmStatus,
   parseEventPostSmart,
+  testEventLlmConnection,
   type TelegramEntityLike,
 } from './event-parser.js';
 
@@ -172,6 +177,9 @@ type AwaitingInputState =
   | { kind: 'new_event' }
   | { kind: 'new_event_date'; draft: PendingEventDraft }
   | { kind: 'ev_edit'; field: EventEditField; eventId: string }
+  | { kind: 'llm_key'; provider: EventLlmProvider }
+  | { kind: 'llm_model' }
+  | { kind: 'llm_url' }
   | { kind: 'find_query' }
   | { kind: 'wm_edit'; field: WithMeEditField; ctx: WithMeEditContext }
   | { kind: 'photo_edit'; field: PhotoEditField; ctx: PhotoEditContext }
@@ -206,6 +214,7 @@ const batchKeyToId = new Map<string, string>();
 const mediaGroupBuckets = new Map<string, MediaGroupBucket>();
 const handledEventMediaGroups = new Map<string, ReturnType<typeof setTimeout>>();
 let recentAutoEventPhoto: RecentAutoEventPhoto | null = null;
+let selectedEventLlmProvider: EventLlmProvider = 'deepseek';
 
 function isLocalhostUrl(url: string): boolean {
   return url.includes('localhost') || url.includes('127.0.0.1');
@@ -1361,6 +1370,81 @@ async function showEventsView(
   }
   kb.push([
     { text: 'Добавить ивент', callback_data: 'ev_new' },
+    { text: 'AI-ключ ивентов', callback_data: 'llm:menu' },
+  ]);
+  kb.push([{ text: 'Меню', callback_data: 'menu:main' }]);
+
+  await sendOrEditText(chatId, lines.join('\n'), kb, editMessage);
+}
+
+const LLM_PROVIDER_LABELS: Record<EventLlmProvider, string> = {
+  deepseek: 'DeepSeek',
+  openrouter: 'OpenRouter',
+  gemini: 'Gemini',
+  openai: 'OpenAI',
+  custom: 'Свой URL',
+};
+
+const LLM_PROVIDER_DEFAULT_MODELS: Record<EventLlmProvider, string> = {
+  deepseek: 'deepseek-chat',
+  openrouter: 'deepseek/deepseek-chat',
+  gemini: 'gemini-2.5-flash-lite',
+  openai: 'gpt-4o-mini',
+  custom: 'gpt-4o-mini',
+};
+
+async function showEventLlmSettingsView(
+  chatId: number,
+  editMessage?: { message_id: number; isMedia?: boolean },
+  headerNote?: string
+): Promise<void> {
+  const st = getEventLlmStatus();
+  const activeProvider: EventLlmProvider = st.source === 'db' ? st.provider : selectedEventLlmProvider;
+
+  const statusText = st.configured
+    ? st.source === 'db'
+      ? 'Активен (сохранён в БД в зашифрованном виде AES-256)'
+      : 'Активен (из .env)'
+    : 'Не настроен (работает встроенный локальный парсер)';
+
+  const lines = [
+    headerNote || '',
+    'AI-ключ для разбора постов ивентов',
+    '',
+    `Статус: ${statusText}`,
+    `Провайдер: ${LLM_PROVIDER_LABELS[activeProvider]}`,
+    `Модель: ${st.configured ? st.model : LLM_PROVIDER_DEFAULT_MODELS[activeProvider]}`,
+    st.baseUrl && activeProvider === 'custom' ? `Base URL: ${st.baseUrl}` : '',
+    st.maskedKey ? `Ключ: ${st.maskedKey}` : '',
+    '',
+    'При отправке ключа бот сразу удалит твоё сообщение из истории чата и сохранит ключ в зашифрованном виде.',
+  ].filter(Boolean);
+
+  const pBtn = (p: EventLlmProvider): InlineButton => ({
+    text: activeProvider === p ? `[${LLM_PROVIDER_LABELS[p]}]` : LLM_PROVIDER_LABELS[p],
+    callback_data: `llm:prov:${p}`,
+  });
+
+  const kb: InlineButton[][] = [
+    [pBtn('deepseek'), pBtn('openrouter'), pBtn('gemini')],
+    [pBtn('openai'), pBtn('custom')],
+    [
+      { text: st.source === 'db' ? 'Сменить API-ключ' : 'Ввести API-ключ', callback_data: 'llm:key' },
+      ...(st.configured ? [{ text: 'Проверить ключ', callback_data: 'llm:test' }] : []),
+    ],
+  ];
+
+  if (st.source === 'db') {
+    kb.push([
+      { text: 'Сменить модель', callback_data: 'llm:model' },
+      { text: 'Сменить Base URL', callback_data: 'llm:url' },
+    ]);
+    kb.push([{ text: 'Удалить ключ из БД', callback_data: 'llm:del_ask' }]);
+  }
+
+  kb.push([
+    { text: 'К ивентам', callback_data: 'menu:events' },
+    { text: 'К AI', callback_data: 'menu:ai' },
     { text: 'Меню', callback_data: 'menu:main' },
   ]);
 
@@ -1457,6 +1541,7 @@ async function showAiView(chatId: number, editMessage?: { message_id: number; is
       { text: 'Перезагрузить воркер', callback_data: 'ai_reload' },
       { text: 'Полная переиндексация', callback_data: 'ai_full_ask' },
     ],
+    [{ text: 'AI-ключ ивентов (DeepSeek / OpenRouter)', callback_data: 'llm:menu' }],
     [
       { text: 'Обновить', callback_data: 'menu:ai' },
       { text: 'Меню', callback_data: 'menu:main' },
@@ -2350,6 +2435,74 @@ async function handleOwnerTextMessage(chatId: number, text: string, rawMsg?: Tel
         return;
       }
       await handleEventEditTextInput(chatId, mode.field, mode.eventId, trimmed);
+      return;
+    }
+    if (mode.kind === 'llm_key') {
+      // Immediately delete user's message with the API key so it doesn't linger in chat history
+      if (rawMsg?.message_id) {
+        await tgApi('deleteMessage', { chat_id: chatId, message_id: rawMsg.message_id });
+      }
+      const cleanKey = trimmed.replace(/\s+/g, '');
+      if (cleanKey.length < 10) {
+        awaitingInput = mode;
+        await tgApi('sendMessage', {
+          chat_id: chatId,
+          text: 'Ключ слишком короткий. Отправьте корректный API-ключ (или нажмите «Отмена»):',
+          reply_markup: { inline_keyboard: [[{ text: 'Отмена', callback_data: 'input:cancel' }]] },
+        });
+        return;
+      }
+      let provider = mode.provider;
+      if (cleanKey.startsWith('sk-or-')) provider = 'openrouter';
+      else if (cleanKey.startsWith('AIza')) provider = 'gemini';
+      selectedEventLlmProvider = provider;
+      const existing = getStoredEventLlmSettings();
+      saveStoredEventLlmSettings({
+        provider,
+        apiKey: cleanKey,
+        baseUrl: provider === 'custom' ? existing?.baseUrl || '' : '',
+        model: existing && existing.provider === provider && existing.model ? existing.model : LLM_PROVIDER_DEFAULT_MODELS[provider],
+      });
+      await showEventLlmSettingsView(
+        chatId,
+        undefined,
+        'API-ключ зашифрован (AES-256) и сохранён. Сообщение с ключом удалено из чата.'
+      );
+      return;
+    }
+    if (mode.kind === 'llm_model') {
+      const existing = getStoredEventLlmSettings();
+      if (!existing) {
+        await showEventLlmSettingsView(chatId, undefined, 'Сначала введите API-ключ.');
+        return;
+      }
+      const nextModel = trimmed === '-' ? LLM_PROVIDER_DEFAULT_MODELS[existing.provider] : trimmed.slice(0, 120);
+      saveStoredEventLlmSettings({ ...existing, model: nextModel });
+      await showEventLlmSettingsView(chatId, undefined, `Модель обновлена: ${nextModel}`);
+      return;
+    }
+    if (mode.kind === 'llm_url') {
+      const existing = getStoredEventLlmSettings();
+      if (!existing) {
+        await showEventLlmSettingsView(chatId, undefined, 'Сначала введите API-ключ.');
+        return;
+      }
+      if (trimmed !== '-' && !/^https?:\/\//i.test(trimmed)) {
+        awaitingInput = mode;
+        await tgApi('sendMessage', {
+          chat_id: chatId,
+          text: 'Base URL должен начинаться с https:// (например https://api.proxyapi.ru/openai/v1) или отправьте «-» для сброса:',
+          reply_markup: { inline_keyboard: [[{ text: 'Отмена', callback_data: 'input:cancel' }]] },
+        });
+        return;
+      }
+      const nextUrl = trimmed === '-' ? '' : trimmed.replace(/\/+$/, '');
+      saveStoredEventLlmSettings({
+        ...existing,
+        provider: nextUrl ? 'custom' : existing.provider,
+        baseUrl: nextUrl,
+      });
+      await showEventLlmSettingsView(chatId, undefined, nextUrl ? `Base URL обновлён: ${nextUrl}` : 'Base URL сброшен на стандартный.');
       return;
     }
     if (mode.kind === 'find_query') {
@@ -3464,7 +3617,99 @@ async function handleCallbackQuery(cq: NonNullable<TelegramUpdate['callback_quer
     return;
   }
 
-  // 8. AI management
+  // 8. Event LLM key management
+  if (action === 'llm') {
+    const sub = parts[1] || 'menu';
+    if (sub === 'menu') {
+      await answerCb(cq.id);
+      await showEventLlmSettingsView(chatId, editCtx);
+      return;
+    }
+    if (sub === 'prov' && parts[2]) {
+      const p = parts[2] as EventLlmProvider;
+      if (p === 'deepseek' || p === 'openrouter' || p === 'gemini' || p === 'openai' || p === 'custom') {
+        selectedEventLlmProvider = p;
+        const existing = getStoredEventLlmSettings();
+        if (existing) {
+          saveStoredEventLlmSettings({
+            ...existing,
+            provider: p,
+            baseUrl: p === 'custom' ? existing.baseUrl : '',
+            model: LLM_PROVIDER_DEFAULT_MODELS[p],
+          });
+        }
+        await answerCb(cq.id, `Провайдер: ${LLM_PROVIDER_LABELS[p]}`);
+        await showEventLlmSettingsView(chatId, editCtx);
+      } else {
+        await answerCb(cq.id, 'Неизвестный провайдер');
+      }
+      return;
+    }
+    if (sub === 'key') {
+      const st = getEventLlmStatus();
+      const targetProv: EventLlmProvider = st.source === 'db' ? st.provider : selectedEventLlmProvider;
+      awaitingInput = { kind: 'llm_key', provider: targetProv };
+      await answerCb(cq.id);
+      await tgApi('sendMessage', {
+        chat_id: chatId,
+        text: `Отправьте API-ключ для ${LLM_PROVIDER_LABELS[targetProv]} (сообщение с ключом сразу удалится из чата, ключ сохранится в БД зашифрованным):`,
+        reply_markup: { inline_keyboard: [[{ text: 'Отмена', callback_data: 'input:cancel' }]] },
+      });
+      return;
+    }
+    if (sub === 'model') {
+      awaitingInput = { kind: 'llm_model' };
+      await answerCb(cq.id);
+      await tgApi('sendMessage', {
+        chat_id: chatId,
+        text: 'Введите название модели (например deepseek-chat, deepseek/deepseek-chat, openrouter/free, gpt-4o-mini) или «-» для модели по умолчанию:',
+        reply_markup: { inline_keyboard: [[{ text: 'Отмена', callback_data: 'input:cancel' }]] },
+      });
+      return;
+    }
+    if (sub === 'url') {
+      awaitingInput = { kind: 'llm_url' };
+      await answerCb(cq.id);
+      await tgApi('sendMessage', {
+        chat_id: chatId,
+        text: 'Введите OpenAI-совместимый Base URL (например https://api.proxyapi.ru/openai/v1) или «-» чтобы вернуть стандартный:',
+        reply_markup: { inline_keyboard: [[{ text: 'Отмена', callback_data: 'input:cancel' }]] },
+      });
+      return;
+    }
+    if (sub === 'test') {
+      await answerCb(cq.id, 'Проверяю ключ...');
+      const res = await testEventLlmConnection();
+      const note = res.ok
+        ? `Проверка OK: ${res.model} ответила за ${res.latencyMs} мс${res.sampleDate ? ` (дата ${res.sampleDate})` : ''}.`
+        : `Ошибка проверки: ${res.error || 'не удалось подключиться'}`;
+      await showEventLlmSettingsView(chatId, editCtx, note);
+      return;
+    }
+    if (sub === 'del_ask') {
+      await answerCb(cq.id);
+      await sendOrEditText(
+        chatId,
+        'Удалить сохранённый в БД API-ключ? (После этого бот перейдёт на ключ из .env или на локальный парсер.)',
+        [
+          [
+            { text: 'Да, удалить', callback_data: 'llm:del_yes' },
+            { text: 'Отмена', callback_data: 'llm:menu' },
+          ],
+        ],
+        editCtx
+      );
+      return;
+    }
+    if (sub === 'del_yes') {
+      clearStoredEventLlmSettings();
+      await answerCb(cq.id, 'Ключ удалён из БД');
+      await showEventLlmSettingsView(chatId, editCtx, 'Ключ удалён из БД.');
+      return;
+    }
+  }
+
+  // 9. AI management
   if (action === 'ai_missing') {
     const queued = aiSearch.enqueueAllUnindexed();
     await answerCb(

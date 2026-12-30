@@ -7,6 +7,7 @@ import type {
   AboutProfile,
   Album,
   EventItem,
+  EventLlmProvider,
   EventRole,
   GalleryCounts,
   Photo,
@@ -1607,6 +1608,102 @@ export function saveAboutProfile(profile: AboutProfile): AboutProfile {
     'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
   ).run('about_profile', JSON.stringify(profile));
   return profile;
+}
+
+export interface StoredEventLlmSettings {
+  provider: EventLlmProvider;
+  apiKey: string;
+  baseUrl: string;
+  model: string;
+}
+
+interface PersistedEventLlmRow {
+  provider?: string;
+  encryptedApiKey?: string;
+  baseUrl?: string;
+  model?: string;
+}
+
+function deriveEventLlmCipherKey(): Buffer {
+  return crypto.createHash('sha256').update(`${config.sessionSecret}:fyr-event-llm-v1`).digest();
+}
+
+export function encryptEventLlmSecret(plain: string): string {
+  const key = deriveEventLlmCipherKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const ct = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc:v1:${iv.toString('hex')}:${tag.toString('hex')}:${ct.toString('hex')}`;
+}
+
+export function decryptEventLlmSecret(encoded: string): string | null {
+  const parts = encoded.split(':');
+  if (parts.length !== 5 || parts[0] !== 'enc' || parts[1] !== 'v1') return null;
+  try {
+    const iv = Buffer.from(parts[2], 'hex');
+    const tag = Buffer.from(parts[3], 'hex');
+    const ct = Buffer.from(parts[4], 'hex');
+    if (iv.length !== 12 || tag.length !== 16) return null;
+    const key = deriveEventLlmCipherKey();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8').trim();
+    return plain || null;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeEventLlmProvider(raw: unknown): EventLlmProvider {
+  if (raw === 'deepseek' || raw === 'openrouter' || raw === 'gemini' || raw === 'openai' || raw === 'custom') {
+    return raw;
+  }
+  return 'deepseek';
+}
+
+export function getStoredEventLlmSettings(): StoredEventLlmSettings | null {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get('event_llm_settings') as
+    | { value: string }
+    | undefined;
+  if (!row) return null;
+  try {
+    const parsed = JSON.parse(row.value) as PersistedEventLlmRow;
+    if (typeof parsed.encryptedApiKey !== 'string') return null;
+    const apiKey = decryptEventLlmSecret(parsed.encryptedApiKey);
+    if (!apiKey) return null;
+    return {
+      provider: sanitizeEventLlmProvider(parsed.provider),
+      apiKey,
+      baseUrl: typeof parsed.baseUrl === 'string' ? parsed.baseUrl.trim().replace(/\/+$/, '') : '',
+      model: typeof parsed.model === 'string' ? parsed.model.trim() : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveStoredEventLlmSettings(settings: StoredEventLlmSettings): StoredEventLlmSettings {
+  const clean: StoredEventLlmSettings = {
+    provider: sanitizeEventLlmProvider(settings.provider),
+    apiKey: settings.apiKey.trim(),
+    baseUrl: settings.baseUrl.trim().replace(/\/+$/, ''),
+    model: settings.model.trim(),
+  };
+  const persisted: PersistedEventLlmRow = {
+    provider: clean.provider,
+    encryptedApiKey: encryptEventLlmSecret(clean.apiKey),
+    baseUrl: clean.baseUrl,
+    model: clean.model,
+  };
+  db.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+  ).run('event_llm_settings', JSON.stringify(persisted));
+  return clean;
+}
+
+export function clearStoredEventLlmSettings(): void {
+  db.prepare('DELETE FROM settings WHERE key = ?').run('event_llm_settings');
 }
 
 // ---- Events ("Где встретить" / "Где был") ----

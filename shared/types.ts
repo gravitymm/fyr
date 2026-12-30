@@ -394,3 +394,14 @@ export interface CustomModelSlotInfo {
 export interface CustomModelsStatus {
   slots: CustomModelSlotInfo[];
 }
+
+export type EventLlmProvider = 'deepseek' | 'openrouter' | 'gemini' | 'openai' | 'custom';
+
+export interface EventLlmStatus {
+  configured: boolean;
+  source: 'db' | 'env' | 'none';
+  provider: EventLlmProvider;
+  baseUrl: string;
+  model: string;
+  maskedKey: string | null;
+}

@@ -1,4 +1,87 @@
 import { config } from './config.js';
+import { getStoredEventLlmSettings } from './db.js';
+import type { EventLlmProvider, EventLlmStatus } from '../shared/types.js';
+
+const PROVIDER_DEFAULTS: Record<EventLlmProvider, { baseUrl: string; model: string }> = {
+  deepseek: { baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  openrouter: { baseUrl: 'https://openrouter.ai/api/v1', model: 'google/gemini-2.5-flash-lite' },
+  gemini: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash-lite' },
+  openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+  custom: { baseUrl: '', model: 'gpt-4o-mini' },
+};
+
+function inferProviderFromUrl(baseUrl: string, apiKey: string): EventLlmProvider {
+  const low = baseUrl.toLowerCase();
+  if (low.includes('deepseek.com')) return 'deepseek';
+  if (low.includes('openrouter.ai') || apiKey.startsWith('sk-or-')) return 'openrouter';
+  if (low.includes('generativelanguage.googleapis.com') || apiKey.startsWith('AIza')) return 'gemini';
+  if (low.includes('api.openai.com')) return 'openai';
+  return 'custom';
+}
+
+function maskApiKey(key: string): string {
+  const clean = key.trim();
+  if (!clean) return '';
+  if (clean.length <= 8) return '••••••';
+  return `${clean.slice(0, 4)}••••••${clean.slice(-4)}`;
+}
+
+export interface EffectiveEventLlmConfig {
+  configured: boolean;
+  source: 'db' | 'env' | 'none';
+  provider: EventLlmProvider;
+  apiKey: string;
+  baseUrl: string;
+  model: string;
+}
+
+export function getEffectiveEventLlmConfig(): EffectiveEventLlmConfig {
+  const stored = getStoredEventLlmSettings();
+  if (stored && stored.apiKey) {
+    const def = PROVIDER_DEFAULTS[stored.provider] || PROVIDER_DEFAULTS.deepseek;
+    const baseUrl = stored.baseUrl || def.baseUrl;
+    const model = stored.model || def.model;
+    return {
+      configured: Boolean(stored.apiKey && baseUrl),
+      source: 'db',
+      provider: stored.provider,
+      apiKey: stored.apiKey,
+      baseUrl,
+      model,
+    };
+  }
+  if (config.eventLlmConfigured && config.eventLlmApiKey) {
+    const provider = inferProviderFromUrl(config.eventLlmBaseUrl, config.eventLlmApiKey);
+    return {
+      configured: true,
+      source: 'env',
+      provider,
+      apiKey: config.eventLlmApiKey,
+      baseUrl: config.eventLlmBaseUrl,
+      model: config.eventLlmModel,
+    };
+  }
+  return {
+    configured: false,
+    source: 'none',
+    provider: 'deepseek',
+    apiKey: '',
+    baseUrl: PROVIDER_DEFAULTS.deepseek.baseUrl,
+    model: PROVIDER_DEFAULTS.deepseek.model,
+  };
+}
+
+export function getEventLlmStatus(): EventLlmStatus {
+  const eff = getEffectiveEventLlmConfig();
+  return {
+    configured: eff.configured,
+    source: eff.source,
+    provider: eff.provider,
+    baseUrl: eff.baseUrl,
+    model: eff.model,
+    maskedKey: eff.apiKey ? maskApiKey(eff.apiKey) : null,
+  };
+}
 
 export interface TelegramEntityLike {
   type: string;
@@ -484,7 +567,8 @@ export async function parseEventPostWithLlm(
     now?: Date;
   }
 ): Promise<ParsedEventPost | null> {
-  if (!config.eventLlmConfigured) return null;
+  const llmCfg = getEffectiveEventLlmConfig();
+  if (!llmCfg.configured) return null;
   const text = (rawText || '').trim();
   if (!text) return null;
 
@@ -527,31 +611,44 @@ export async function parseEventPostWithLlm(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12_000);
   try {
-    const endpoint = `${config.eventLlmBaseUrl}/chat/completions`;
+    const endpoint = `${llmCfg.baseUrl}/chat/completions`;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.eventLlmApiKey}`,
+      Authorization: `Bearer ${llmCfg.apiKey}`,
     };
-    if (config.eventLlmBaseUrl.includes('openrouter.ai')) {
+    if (llmCfg.baseUrl.includes('openrouter.ai')) {
       headers['HTTP-Referer'] = config.publicUrl;
       headers['X-Title'] = 'fyr-gallery-bot';
     }
 
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      signal: controller.signal,
-      headers,
-      body: JSON.stringify({
-        model: config.eventLlmModel,
+    const buildBody = (withJsonFormat: boolean) =>
+      JSON.stringify({
+        model: llmCfg.model,
         temperature: 0,
         max_tokens: 340,
-        response_format: { type: 'json_object' },
+        ...(withJsonFormat ? { response_format: { type: 'json_object' } } : {}),
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userContent },
         ],
-      }),
+      });
+
+    let res = await fetch(endpoint, {
+      method: 'POST',
+      signal: controller.signal,
+      headers,
+      body: buildBody(true),
     });
+
+    // Some OpenRouter/free models reject response_format=json_object with HTTP 400 — retry once without it
+    if (res.status === 400) {
+      res = await fetch(endpoint, {
+        method: 'POST',
+        signal: controller.signal,
+        headers,
+        body: buildBody(false),
+      });
+    }
 
     if (!res.ok) {
       const errBody = await res.text().catch(() => '');
@@ -598,6 +695,83 @@ export async function parseEventPostWithLlm(
   }
 }
 
+export async function testEventLlmConnection(): Promise<{
+  ok: boolean;
+  model: string;
+  latencyMs: number;
+  sampleTitle?: string;
+  sampleDate?: string | null;
+  error?: string;
+}> {
+  const llmCfg = getEffectiveEventLlmConfig();
+  if (!llmCfg.configured) {
+    return { ok: false, model: llmCfg.model, latencyMs: 0, error: 'API-ключ не настроен' };
+  }
+  const t0 = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  try {
+    const endpoint = `${llmCfg.baseUrl}/chat/completions`;
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${llmCfg.apiKey}`,
+    };
+    if (llmCfg.baseUrl.includes('openrouter.ai')) {
+      headers['HTTP-Referer'] = config.publicUrl;
+      headers['X-Title'] = 'fyr-gallery-bot';
+    }
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      signal: controller.signal,
+      headers,
+      body: JSON.stringify({
+        model: llmCfg.model,
+        temperature: 0,
+        max_tokens: 120,
+        messages: [
+          {
+            role: 'system',
+            content: 'Верни только JSON вида {"title": "...", "startDate": "YYYY-MM-DD"}.',
+          },
+          {
+            role: 'user',
+            content: 'Зимняя прогулка в парке Сокольники, 15 января 2027 в 14:00, Москва',
+          },
+        ],
+      }),
+    });
+    const latencyMs = Date.now() - t0;
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      return {
+        ok: false,
+        model: llmCfg.model,
+        latencyMs,
+        error: `HTTP ${res.status}: ${errText.slice(0, 180) || res.statusText}`,
+      };
+    }
+    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const content = data?.choices?.[0]?.message?.content || '';
+    const obj = extractJsonObject(content);
+    return {
+      ok: true,
+      model: llmCfg.model,
+      latencyMs,
+      sampleTitle: typeof obj?.title === 'string' ? obj.title : undefined,
+      sampleDate: typeof obj?.startDate === 'string' ? obj.startDate : null,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      model: llmCfg.model,
+      latencyMs: Date.now() - t0,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function parseEventPostSmart(
   rawText: string,
   options?: {
@@ -611,7 +785,7 @@ export async function parseEventPostSmart(
   const text = (rawText || '').trim();
   const isPipeManual = text.split(/\r?\n/).length === 1 && text.includes('|') && Boolean(local.startDate);
 
-  if (options?.allowLlm !== false && config.eventLlmConfigured && !isPipeManual) {
+  if (options?.allowLlm !== false && getEffectiveEventLlmConfig().configured && !isPipeManual) {
     const llm = await parseEventPostWithLlm(rawText, options);
     if (llm) {
       return {
