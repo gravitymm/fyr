@@ -153,16 +153,193 @@ app.use(express.json({ limit: '2mb' }));
 app.use(cookieParser());
 app.use(attachAuth);
 
-// Simple in-memory rate limit for auth request spam protection
-const authHits = new Map<string, number[]>();
-function checkAuthRateLimit(ip: string): boolean {
+// Progressive anti-spam cooldown & rate limit for auth login push requests
+const AUTH_WINDOW_MS = 15 * 60_000; // 15 minutes
+const AUTH_BASE_COOLDOWN_MS = 30_000; // 30s between requests
+const AUTH_GLOBAL_COOLDOWN_MS = 20_000; // 20s minimum gap across all IPs
+const AUTH_MAX_PER_IP_WINDOW = 6;
+const AUTH_MAX_GLOBAL_WINDOW = 10;
+
+const authHitsByIp = new Map<string, number[]>();
+let authGlobalHits: number[] = [];
+
+function getClientIp(req: express.Request): string {
+  const cf = req.get('cf-connecting-ip');
+  const real = req.get('x-real-ip');
+  const xff = req.get('x-forwarded-for');
+  const candidate = (cf || real || (xff ? xff.split(',')[0] : '') || req.ip || 'local').trim();
+  return candidate.replace(/^::ffff:/i, '');
+}
+
+function checkAuthCooldown(ip: string): { ok: true; attemptCount: number } | { ok: false; retryAfterSec: number; reason: string } {
   const now = Date.now();
-  const windowMs = 60_000;
-  const recent = (authHits.get(ip) || []).filter((ts) => now - ts < windowMs);
-  if (recent.length >= 15) return false;
-  recent.push(now);
-  authHits.set(ip, recent);
-  return true;
+  const recentIp = (authHitsByIp.get(ip) || []).filter((ts) => now - ts < AUTH_WINDOW_MS);
+  authGlobalHits = authGlobalHits.filter((ts) => now - ts < AUTH_WINDOW_MS);
+
+  // Per-IP progressive cooldown: 30s -> 60s (after 3 attempts) -> 5 min (after 5 attempts)
+  const lastIpHit = recentIp[recentIp.length - 1] || 0;
+  if (lastIpHit > 0) {
+    const requiredCooldownMs =
+      recentIp.length >= 5
+        ? 5 * 60_000
+        : recentIp.length >= 3
+          ? 60_000
+          : AUTH_BASE_COOLDOWN_MS;
+    const elapsed = now - lastIpHit;
+    if (elapsed < requiredCooldownMs) {
+      const retryAfterSec = Math.max(1, Math.ceil((requiredCooldownMs - elapsed) / 1000));
+      return {
+        ok: false,
+        retryAfterSec,
+        reason: `Подождите ${retryAfterSec} сек. перед повторным запросом входа.`,
+      };
+    }
+  }
+
+  if (recentIp.length >= AUTH_MAX_PER_IP_WINDOW) {
+    const oldest = recentIp[0];
+    const retryAfterSec = Math.max(1, Math.ceil((AUTH_WINDOW_MS - (now - oldest)) / 1000));
+    return {
+      ok: false,
+      retryAfterSec,
+      reason: `Слишком много попыток входа. Повторите через ${Math.ceil(retryAfterSec / 60)} мин.`,
+    };
+  }
+
+  // Global anti-flood guard across different IPs
+  const lastGlobalHit = authGlobalHits[authGlobalHits.length - 1] || 0;
+  if (lastGlobalHit > 0 && now - lastGlobalHit < AUTH_GLOBAL_COOLDOWN_MS) {
+    const retryAfterSec = Math.max(1, Math.ceil((AUTH_GLOBAL_COOLDOWN_MS - (now - lastGlobalHit)) / 1000));
+    return {
+      ok: false,
+      retryAfterSec,
+      reason: `Слишком частые запросы входа. Подождите ${retryAfterSec} сек.`,
+    };
+  }
+  if (authGlobalHits.length >= AUTH_MAX_GLOBAL_WINDOW) {
+    const oldest = authGlobalHits[0];
+    const retryAfterSec = Math.max(1, Math.ceil((AUTH_WINDOW_MS - (now - oldest)) / 1000));
+    return {
+      ok: false,
+      retryAfterSec,
+      reason: `Временно достигнут лимит запросов входа. Повторите через ${Math.ceil(retryAfterSec / 60)} мин.`,
+    };
+  }
+
+  recentIp.push(now);
+  authHitsByIp.set(ip, recentIp);
+  authGlobalHits.push(now);
+  return { ok: true, attemptCount: recentIp.length };
+}
+
+function parseUserAgentSummary(ua: string, chPlatform?: string, chMobile?: string): string {
+  const s = (ua || '').trim();
+  if (!s) return 'Неизвестный клиент';
+
+  // Device type
+  let device = 'ПК';
+  if (/iPad|Tablet|PlayBook|Silk|(?:Android(?!.*Mobile))/i.test(s)) {
+    device = 'Планшет';
+  } else if (/Mobile|iPhone|iPod|Android.*Mobile|Windows Phone/i.test(s) || chMobile === '?1') {
+    device = 'Телефон';
+  }
+
+  // OS detection
+  let osName = '';
+  const cleanPlatform = (chPlatform || '').replace(/^"|"$/g, '').trim();
+  if (/Windows NT 10\.0/i.test(s)) osName = 'Windows 10/11';
+  else if (/Windows NT 6\.3/i.test(s)) osName = 'Windows 8.1';
+  else if (/Windows NT 6\.1/i.test(s)) osName = 'Windows 7';
+  else if (/Windows/i.test(s)) osName = 'Windows';
+  else if (/iPhone/i.test(s)) {
+    const v = s.match(/OS (\d+[_.\d]*)/i);
+    osName = v ? `iOS ${v[1].replace(/_/g, '.')} (iPhone)` : 'iOS (iPhone)';
+  } else if (/iPad/i.test(s)) {
+    const v = s.match(/OS (\d+[_.\d]*)/i);
+    osName = v ? `iPadOS ${v[1].replace(/_/g, '.')}` : 'iPadOS';
+  } else if (/Android/i.test(s)) {
+    const v = s.match(/Android\s+([\d.]+)/i);
+    osName = v ? `Android ${v[1]}` : 'Android';
+  } else if (/Mac OS X/i.test(s)) {
+    const v = s.match(/Mac OS X\s+([\d_]+)/i);
+    osName = v ? `macOS ${v[1].replace(/_/g, '.')}` : 'macOS';
+  } else if (/CrOS/i.test(s)) osName = 'ChromeOS';
+  else if (/Linux/i.test(s)) osName = 'Linux';
+  else if (cleanPlatform) osName = cleanPlatform;
+
+  // Browser detection
+  let browser = '';
+  const ya = s.match(/YaBrowser\/([\d.]+)/i);
+  const edg = s.match(/EdgA?\/([\d.]+)/i);
+  const opr = s.match(/(?:OPR|Opera)\/([\d.]+)/i);
+  const vivaldi = s.match(/Vivaldi\/([\d.]+)/i);
+  const ff = s.match(/(?:Firefox|FxiOS)\/([\d.]+)/i);
+  const tg = /Telegram/i.test(s);
+  const chrome = s.match(/(?:Chrome|CriOS)\/([\d.]+)/i);
+  const safari = s.match(/Version\/([\d.]+).*Safari/i);
+
+  if (ya) browser = `Яндекс.Браузер ${ya[1].split('.')[0]}`;
+  else if (edg) browser = `Edge ${edg[1].split('.')[0]}`;
+  else if (opr) browser = `Opera ${opr[1].split('.')[0]}`;
+  else if (vivaldi) browser = `Vivaldi ${vivaldi[1].split('.')[0]}`;
+  else if (ff) browser = `Firefox ${ff[1].split('.')[0]}`;
+  else if (tg) browser = 'Telegram WebView';
+  else if (chrome) browser = `Chrome ${chrome[1].split('.')[0]}`;
+  else if (safari) browser = `Safari ${safari[1].split('.')[0]}`;
+
+  if (!osName && !browser) {
+    return s.slice(0, 80);
+  }
+  return [device, osName, browser].filter(Boolean).join(' · ');
+}
+
+function isPrivateOrLocalIp(ip: string): boolean {
+  const s = ip.trim().toLowerCase();
+  if (!s || s === 'local' || s === 'localhost' || s === '::1' || s === '127.0.0.1') return true;
+  if (s.startsWith('127.') || s.startsWith('10.') || s.startsWith('192.168.') || s.startsWith('169.254.')) return true;
+  if (s.startsWith('fc') || s.startsWith('fd') || s.startsWith('fe80:')) return true;
+  const m172 = s.match(/^172\.(\d+)\./);
+  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
+  return false;
+}
+
+async function lookupIpGeo(ip: string): Promise<{ location: string; isProxyOrHosting: boolean } | null> {
+  if (isPrivateOrLocalIp(ip)) {
+    return { location: 'Локальная сеть', isProxyOrHosting: false };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2200);
+  try {
+    const url = `http://ip-api.com/json/${encodeURIComponent(ip)}?fields=status,country,regionName,city,isp,org,proxy,hosting&lang=ru`;
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      status?: string;
+      country?: string;
+      regionName?: string;
+      city?: string;
+      isp?: string;
+      org?: string;
+      proxy?: boolean;
+      hosting?: boolean;
+    };
+    if (data.status !== 'success') return null;
+    const placeParts = [data.country, data.city || data.regionName].filter(Boolean);
+    const provider = data.isp || data.org || '';
+    const location = placeParts.length > 0
+      ? provider
+        ? `${placeParts.join(', ')} (${provider})`
+        : placeParts.join(', ')
+      : provider;
+    return {
+      location,
+      isProxyOrHosting: Boolean(data.proxy || data.hosting),
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function decodeUploadFilename(raw: string): string {
@@ -252,22 +429,63 @@ app.get('/auth/tg', (req, res) => {
 
 // Push login request from hidden modal -> sends inline confirmation to owner's TG bot
 app.post('/api/auth/request', async (req, res) => {
-  if (!checkAuthRateLimit(req.ip || 'local')) {
-    res.status(429).json({ error: 'Слишком много попыток входа. Попробуйте через минуту.' });
+  const ip = getClientIp(req);
+  const limit = checkAuthCooldown(ip);
+  if (!limit.ok) {
+    res.setHeader('Retry-After', String(limit.retryAfterSec));
+    res.status(429).json({ error: limit.reason, retryAfterSec: limit.retryAfterSec });
     return;
   }
   if (!config.telegramConfigured) {
     res.status(400).json({ error: 'Telegram-бот ещё не настроен в .env' });
     return;
   }
+
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const rawUa = (req.get('user-agent') || '').trim();
+  const deviceSummary = parseUserAgentSummary(
+    rawUa,
+    req.get('sec-ch-ua-platform') || undefined,
+    req.get('sec-ch-ua-mobile') || undefined
+  );
+  const acceptLang = (req.get('accept-language') || '')
+    .split(',')
+    .map((x) => x.split(';')[0].trim())
+    .filter(Boolean)
+    .slice(0, 3)
+    .join(', ');
+  const screen = typeof body.screen === 'string' ? body.screen.trim().slice(0, 32) : '';
+  const timezone = typeof body.timezone === 'string' ? body.timezone.trim().slice(0, 64) : '';
+  const pageUrl =
+    (typeof body.pageUrl === 'string' ? body.pageUrl.trim() : req.get('referer') || req.get('origin') || '').slice(
+      0,
+      180
+    );
+
+  const geo = await lookupIpGeo(ip);
   const authReq = createPushAuthRequest();
-  const ua = (req.get('user-agent') || '').slice(0, 80);
-  const sent = await sendLoginApprovalRequest(authReq.id, ua);
+  const sent = await sendLoginApprovalRequest(authReq.id, {
+    deviceSummary,
+    rawUserAgent: deviceSummary.includes('·') ? undefined : rawUa,
+    ip,
+    location: geo?.location,
+    isProxyOrHosting: geo?.isProxyOrHosting,
+    screen: screen || undefined,
+    timezone: timezone || undefined,
+    language: acceptLang || undefined,
+    pageUrl: pageUrl || undefined,
+    attemptCount: limit.attemptCount,
+  });
   if (!sent) {
     res.status(502).json({ error: 'Не удалось отправить запрос в Telegram. Проверьте токен бота и TELEGRAM_OWNER_ID.' });
     return;
   }
-  res.json({ id: authReq.id, status: authReq.status, expiresAt: authReq.expires_at });
+  res.json({
+    id: authReq.id,
+    status: authReq.status,
+    expiresAt: authReq.expires_at,
+    cooldownSec: Math.ceil(AUTH_BASE_COOLDOWN_MS / 1000),
+  });
 });
 
 app.get('/api/auth/request/:id', (req, res) => {

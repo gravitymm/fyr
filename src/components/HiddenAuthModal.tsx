@@ -84,10 +84,19 @@ export function HiddenAuthModal({ open, auth, onClose, onAuthenticated }: Hidden
   const [stage, setStage] = useState<'idle' | 'waiting' | 'denied' | 'error'>('idle');
   const [errorMsg, setErrorMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const [cooldownSec, setCooldownSec] = useState(0);
   const pollTimer = useRef<number | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   // На странице по ссылке и поверх просмотра снимка меню сайта не видно: занимаем весь экран
   const [bare, setBare] = useState(false);
+
+  useEffect(() => {
+    if (cooldownSec <= 0) return;
+    const t = window.setInterval(() => {
+      setCooldownSec((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [cooldownSec]);
 
   useEffect(() => {
     if (!open) {
@@ -122,10 +131,23 @@ export function HiddenAuthModal({ open, auth, onClose, onAuthenticated }: Hidden
   if (!open) return null;
 
   async function startTelegramPush() {
+    if (cooldownSec > 0) return;
     setBusy(true);
     setErrorMsg('');
     try {
-      const req = await api.createPushAuth();
+      const screen = `${window.screen.width}x${window.screen.height}`;
+      let timezone = '';
+      try {
+        timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+      } catch {
+        // ignore
+      }
+      const req = await api.createPushAuth({
+        screen,
+        timezone,
+        pageUrl: window.location.href,
+      });
+      setCooldownSec(req.cooldownSec ?? 30);
       setStage('waiting');
 
       pollTimer.current = window.setInterval(async () => {
@@ -145,8 +167,11 @@ export function HiddenAuthModal({ open, auth, onClose, onAuthenticated }: Hidden
         }
       }, 1500);
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Ошибка запроса';
+      const secMatch = msg.match(/Подождите\s+(\d+)\s*сек/i);
+      if (secMatch) setCooldownSec(Number(secMatch[1]) || 30);
       setStage('error');
-      setErrorMsg(err instanceof Error ? err.message : 'Ошибка запроса');
+      setErrorMsg(msg);
       setBusy(false);
     }
   }
@@ -237,14 +262,18 @@ export function HiddenAuthModal({ open, auth, onClose, onAuthenticated }: Hidden
               {auth.telegramConfigured ? (
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || cooldownSec > 0}
                   onClick={() => void startTelegramPush()}
                   className={`${btnLarge} lg:h-24 lg:px-12 lg:!rounded-[48px] lg:active:!rounded-[28px] ${waiting ? '!opacity-100' : ''}`}
                   style={waiting ? tonal : filled}
                   aria-live="polite"
                 >
                   {waiting ? <AccessIcon name="spinner" size={24} className="fyra-spin" /> : <AccessIcon name="send" size={24} />}
-                  {waiting ? 'Жду подтверждения' : 'Войти через Telegram'}
+                  {waiting
+                    ? 'Жду подтверждения'
+                    : cooldownSec > 0
+                      ? `Подожди ${cooldownSec} с`
+                      : 'Войти через Telegram'}
                 </button>
               ) : (
                 <div className="w-full rounded-2xl px-4 py-3 text-sm break-words" style={{ background: 'var(--surface-hover)', color: 'var(--text-2)' }}>

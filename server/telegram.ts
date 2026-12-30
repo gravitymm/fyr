@@ -455,19 +455,82 @@ async function registerBotCommands(): Promise<void> {
 
 // ---- Login Approval ----
 
-export async function sendLoginApprovalRequest(requestId: string, clientHint: string): Promise<boolean> {
+export interface LoginClientInfo {
+  deviceSummary: string;
+  rawUserAgent?: string;
+  ip: string;
+  location?: string;
+  isProxyOrHosting?: boolean;
+  screen?: string;
+  timezone?: string;
+  language?: string;
+  pageUrl?: string;
+  attemptCount?: number;
+}
+
+export async function sendLoginApprovalRequest(
+  requestId: string,
+  client: string | LoginClientInfo
+): Promise<boolean> {
   if (!config.telegramConfigured) return false;
-  const text = [
-    'Запрос на вход в «фыр»',
-    clientHint ? `Устройство: ${clientHint}` : '',
-    'Подтвердить вход владельца?',
-  ]
-    .filter(Boolean)
-    .join('\n');
+
+  const nowStr = new Intl.DateTimeFormat('ru-RU', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).format(new Date());
+
+  let lines: string[];
+  if (typeof client === 'string') {
+    lines = [
+      'Запрос на вход в «фыр»',
+      client ? `Устройство: ${client}` : '',
+      `Время: ${nowStr}`,
+      '',
+      'Подтвердить вход владельца?',
+    ];
+  } else {
+    const ipLine = client.ip
+      ? `IP: ${client.ip}${client.isProxyOrHosting ? ' [VPN / Proxy / Сервер]' : ''}`
+      : '';
+    const screenTz = [
+      client.screen ? `Экран: ${client.screen}` : '',
+      client.timezone ? `Часовой пояс: ${client.timezone}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    lines = [
+      'Запрос на вход в «фыр»',
+      '',
+      client.deviceSummary ? `Устройство: ${client.deviceSummary}` : '',
+      ipLine,
+      client.location ? `Локация: ${client.location}` : '',
+      screenTz,
+      client.language ? `Язык: ${client.language}` : '',
+      client.pageUrl ? `Страница: ${client.pageUrl}` : '',
+      `Время: ${nowStr}`,
+      client.attemptCount && client.attemptCount > 1
+        ? `Попытка: ${client.attemptCount} за последние 15 мин`
+        : '',
+      client.rawUserAgent ? `UA: ${truncateText(client.rawUserAgent, 140)}` : '',
+      '',
+      'Подтвердить вход владельца?',
+    ];
+  }
+
+  const text = lines.filter((line, idx, arr) => {
+    if (line !== '') return true;
+    return idx > 0 && arr[idx - 1] !== '';
+  }).join('\n');
 
   const msg = await tgApi<{ message_id: number }>('sendMessage', {
     chat_id: config.telegramOwnerId,
     text,
+    disable_web_page_preview: true,
     reply_markup: {
       inline_keyboard: [
         [

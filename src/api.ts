@@ -208,9 +208,11 @@ async function uploadFileInChunks(
 export const api = {
   getAuthStatus: () => request<AuthStatus>('/api/auth/status'),
 
-  createPushAuth: () =>
-    request<{ id: string; status: string; expiresAt: string }>('/api/auth/request', {
+  createPushAuth: (meta?: { screen?: string; timezone?: string; pageUrl?: string }) =>
+    request<{ id: string; status: string; expiresAt: string; cooldownSec?: number }>('/api/auth/request', {
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(meta || {}),
     }),
 
   pollPushAuth: (id: string) =>
