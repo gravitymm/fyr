@@ -109,6 +109,14 @@ export function BentoEditorDrawer({
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  useEffect(() => {
     const el = previewContainerRef.current;
     if (!el) return;
     const measure = () => {
@@ -343,12 +351,12 @@ export function BentoEditorDrawer({
       <aside
         onClick={(e) => e.stopPropagation()}
         className="fyr-drawer-right w-full max-w-lg h-full sm:rounded-l-[28px] shadow-2xl flex flex-col overflow-hidden"
-        style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+        style={{ backgroundColor: 'var(--md-surface-container-high)' }}
       >
         {/* Header */}
         <div
           className="px-5 py-4 border-b flex items-center justify-between gap-3 shrink-0"
-          style={{ borderColor: 'var(--border)' }}
+          style={{ borderColor: 'var(--md-outline-variant)' }}
         >
           <div className="min-w-0">
             <div className="text-sm" style={{ color: 'var(--text-2)' }}>
@@ -362,10 +370,10 @@ export function BentoEditorDrawer({
             type="button"
             onClick={onClose}
             aria-label="Закрыть панель"
-            className="w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
-            style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-2)' }}
+            className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
+            style={{ backgroundColor: 'var(--md-surface-container-highest)', color: 'var(--text)' }}
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5" />
           </button>
         </div>
 
@@ -463,24 +471,24 @@ export function BentoEditorDrawer({
           {/* 12-Col Free Size Steppers */}
           <div className="grid grid-cols-2 gap-2.5">
             <div
-              className="rounded-xl border p-2.5 flex items-center justify-between gap-2"
-              style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+              className="rounded-2xl p-3 flex items-center justify-between gap-2"
+              style={{ backgroundColor: 'var(--md-surface-container)' }}
             >
-              <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+              <span className="text-xs font-medium" style={{ color: 'var(--text-2)' }}>
                 Ширина
               </span>
-              <div className="inline-flex items-center gap-1">
+              <div className="inline-flex items-center gap-1.5">
                 <button
                   type="button"
                   disabled={tile.w <= catalogItem.minW}
                   onClick={() => onResize(Math.max(catalogItem.minW, tile.w - 1), tile.h)}
                   aria-label="Уменьшить ширину"
-                  className="w-6 h-6 rounded-lg border flex items-center justify-center cursor-pointer disabled:opacity-30"
-                  style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text)' }}
+                  className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-30 hover:bg-[var(--surface-hover)]"
+                  style={{ backgroundColor: 'var(--md-surface-container-highest)', color: 'var(--text)' }}
                 >
-                  <Minus className="w-3 h-3" />
+                  <Minus className="w-3.5 h-3.5" />
                 </button>
-                <span className="w-6 text-center text-xs tabular-nums font-semibold" style={{ color: 'var(--text)' }}>
+                <span className="w-6 text-center text-sm tabular-nums font-semibold" style={{ color: 'var(--text)' }}>
                   {tile.w}
                 </span>
                 <button
@@ -488,33 +496,33 @@ export function BentoEditorDrawer({
                   disabled={tile.w >= COLS_12}
                   onClick={() => onResize(Math.min(COLS_12, tile.w + 1), tile.h)}
                   aria-label="Увеличить ширину"
-                  className="w-6 h-6 rounded-lg border flex items-center justify-center cursor-pointer disabled:opacity-30"
-                  style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text)' }}
+                  className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-30 hover:bg-[var(--surface-hover)]"
+                  style={{ backgroundColor: 'var(--md-surface-container-highest)', color: 'var(--text)' }}
                 >
-                  <Plus className="w-3 h-3" />
+                  <Plus className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
 
             <div
-              className="rounded-xl border p-2.5 flex items-center justify-between gap-2"
-              style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
+              className="rounded-2xl p-3 flex items-center justify-between gap-2"
+              style={{ backgroundColor: 'var(--md-surface-container)' }}
             >
-              <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+              <span className="text-xs font-medium" style={{ color: 'var(--text-2)' }}>
                 Высота
               </span>
-              <div className="inline-flex items-center gap-1">
+              <div className="inline-flex items-center gap-1.5">
                 <button
                   type="button"
                   disabled={tile.h <= catalogItem.minH}
                   onClick={() => onResize(tile.w, Math.max(catalogItem.minH, tile.h - 1))}
                   aria-label="Уменьшить высоту"
-                  className="w-6 h-6 rounded-lg border flex items-center justify-center cursor-pointer disabled:opacity-30"
-                  style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text)' }}
+                  className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-30 hover:bg-[var(--surface-hover)]"
+                  style={{ backgroundColor: 'var(--md-surface-container-highest)', color: 'var(--text)' }}
                 >
-                  <Minus className="w-3 h-3" />
+                  <Minus className="w-3.5 h-3.5" />
                 </button>
-                <span className="w-6 text-center text-xs tabular-nums font-semibold" style={{ color: 'var(--text)' }}>
+                <span className="w-6 text-center text-sm tabular-nums font-semibold" style={{ color: 'var(--text)' }}>
                   {tile.h}
                 </span>
                 <button
@@ -522,10 +530,10 @@ export function BentoEditorDrawer({
                   disabled={tile.h >= 6}
                   onClick={() => onResize(tile.w, Math.min(6, tile.h + 1))}
                   aria-label="Увеличить высоту"
-                  className="w-6 h-6 rounded-lg border flex items-center justify-center cursor-pointer disabled:opacity-30"
-                  style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text)' }}
+                  className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-30 hover:bg-[var(--surface-hover)]"
+                  style={{ backgroundColor: 'var(--md-surface-container-highest)', color: 'var(--text)' }}
                 >
-                  <Plus className="w-3 h-3" />
+                  <Plus className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>

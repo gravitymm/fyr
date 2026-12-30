@@ -15,7 +15,8 @@ export type GallerySection =
   | 'search'
   | 'private'
   | 'shares'
-  | 'trash';
+  | 'trash'
+  | 'stats';
 
 type NavId = 'home' | 'photos' | 'albums' | 'characters' | 'map' | 'events' | 'fyr';
 
@@ -30,7 +31,7 @@ const NAV: Record<NavId, { label: string; path: string; icon: IconName; iconActi
   fyr: { label: 'Фыр', path: '/about', icon: 'person', iconActive: 'personFill' },
 };
 const DESKTOP_NAV: NavId[] = ['home', 'photos', 'albums', 'characters', 'map', 'events', 'fyr'];
-const MOBILE_NAV: NavId[] = ['home', 'photos', 'albums', 'events', 'fyr'];
+const MOBILE_NAV: NavId[] = ['home', 'photos', 'albums', 'characters', 'fyr'];
 
 const ABOUT_TABS: Array<{ id: AboutSubTab; label: string; path: string }> = [
   { id: 'overview', label: 'Обзор', path: '/about' },
@@ -40,13 +41,13 @@ const ABOUT_TABS: Array<{ id: AboutSubTab; label: string; path: string }> = [
 ];
 
 function activeNav(tab: MainTab, sub: AboutSubTab, section: GallerySection, mobile: boolean): NavId | null {
-  if (tab === 'about') return sub === 'events' ? 'events' : 'fyr';
+  if (tab === 'about') return mobile ? 'fyr' : sub === 'events' ? 'events' : 'fyr';
   if (section === 'home') return 'home';
   if (section === 'albums') return 'albums';
-  if (section === 'search') return mobile ? null : 'characters';
+  if (section === 'search') return 'characters';
   if (section === 'map') return mobile ? 'photos' : 'map';
   if (section === 'all' || section === 'favorites' || section === 'private') return 'photos';
-  if (section === 'shares' || section === 'trash') return 'fyr';
+  if (section === 'shares' || section === 'trash' || section === 'stats') return 'fyr';
   return null;
 }
 
@@ -317,19 +318,19 @@ export function AppNav(props: AppNavProps) {
 
       {/* Верхняя строка: поиск и главные действия */}
       <header
-        className={`fyr-topbar sticky top-0 z-30 ${ownHeader ? 'md:hidden' : ''} px-3 md:px-6 ${isHome ? 'py-2 md:pt-6 md:pb-4' : 'py-1 md:pt-4 md:pb-1'}`}
+        className={`fyr-topbar sticky top-0 z-[35] ${ownHeader ? 'md:hidden' : ''} px-3 md:px-6 ${isHome ? 'py-2 md:pt-6 md:pb-4' : 'py-1 md:pt-4 md:pb-1'}`}
         style={{ background: 'var(--bg)' }}
       >
         <div className="max-w-[1280px] mx-auto flex items-center gap-2">
           {isHome ? (
-            <div className="flex-1 md:max-w-[720px] h-14 rounded-full flex items-center px-1 min-w-0" style={{ background: 'var(--surface-2)' }}>
+            <div className="flex-1 md:max-w-[720px] h-14 rounded-full flex items-center px-1 md:pl-4 min-w-0" style={{ background: 'var(--surface-2)' }}>
               <button
                 type="button"
                 data-menu-toggle
                 onClick={() => setMenuOpen((v) => !v)}
                 aria-label="Меню"
                 aria-expanded={menuOpen}
-                className="w-12 h-12 shrink-0 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
+                className="md:hidden w-12 h-12 shrink-0 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
               >
                 <Icon name="menu" />
               </button>

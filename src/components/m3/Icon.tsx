@@ -49,13 +49,14 @@ import person from '@material-symbols/svg-400/rounded/person.svg?raw';
 import personFill from '@material-symbols/svg-400/rounded/person-fill.svg?raw';
 import groupSearch from '@material-symbols/svg-400/rounded/group_search.svg?raw';
 import groupSearchFill from '@material-symbols/svg-400/rounded/group_search-fill.svg?raw';
+import barChart from '@material-symbols/svg-400/rounded/bar_chart.svg?raw';
 
 const ICONS = {
   check, dropDown, calendar,
   add, arrowBack, arrowOutward, arrowRight, up, down, left, right, close, menu, search, upload, download, share, more, edit, copy,
   sparkle, globe, lock, link, trash, dark, light, keyboard, camera, eye, eyeOff, logout, like, likeFill, heart,
   heartFill, folder, folderFill, home, homeFill, image, imageFill, pin, pinFill, event, eventFill, person, personFill,
-  groupSearch, groupSearchFill,
+  groupSearch, groupSearchFill, barChart,
 };
 
 export type IconName = keyof typeof ICONS;

@@ -20,6 +20,8 @@ import type {
   SubjectReportKind,
   SubjectSuggestion,
   BatchPhotoPatch,
+  SiteStatsResponse,
+  HomePayload,
 } from '../shared/types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -739,6 +741,11 @@ export const api = {
     }),
 
   deleteWithMePhoto: (id: string) => request<{ ok: boolean }>(`/api/with-me/${id}`, { method: 'DELETE' }),
+
+  getStats: () => request<SiteStatsResponse>('/api/stats'),
+
+  getHome: (hidePrivate: boolean) =>
+    request<HomePayload>(`/api/home${hidePrivate ? '?hidePrivate=1' : ''}`),
 
   getSearchStatus: () => request<SearchIndexStatus>('/api/search/status'),
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { plural } from './albums/shared';
 import { Icon, type IconName } from './m3/Icon';
 import { PEOPLE_SHAPES, Shape } from './m3/shapes';
@@ -60,6 +60,30 @@ export function SelectionBar({
   const [creatingAlbum, setCreatingAlbum] = useState(false);
   const [newAlbumName, setNewAlbumName] = useState('');
   const [newAlbumPrivate, setNewAlbumPrivate] = useState(false);
+  const barAreaRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!albumMenuOpen && !downloadMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!barAreaRef.current?.contains(e.target as Node)) {
+        setAlbumMenuOpen(false);
+        setDownloadMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setAlbumMenuOpen(false);
+        setDownloadMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [albumMenuOpen, downloadMenuOpen]);
 
   useEffect(() => {
     if (selectedPhotos.length === 0) {
@@ -203,7 +227,7 @@ export function SelectionBar({
         </div>
       </div>
 
-      <div className="fixed z-50 inset-x-0 md:left-24 bottom-[calc(76px+env(safe-area-inset-bottom,0px))] md:bottom-8 px-3 flex flex-col items-center gap-3 pointer-events-none">
+      <div ref={barAreaRef} className="fixed z-50 inset-x-0 md:left-24 bottom-[calc(76px+env(safe-area-inset-bottom,0px))] md:bottom-8 px-3 flex flex-col items-center gap-3 pointer-events-none">
         {albumMenuOpen && (
           <div className="fx-menu pointer-events-auto w-full max-w-80 rounded-[28px] p-4 shadow-2xl" style={popover}>
             <div className="flex items-center justify-between gap-2 mb-2">

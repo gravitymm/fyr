@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import { LightMapFilter } from './MapPicker';
 import { ChevronLeft, ChevronRight, Loader2, Lock, MapPin, Minus, Plus, X } from './search/icons';
 import { CountUp, Reveal } from './search/motion';
@@ -152,7 +153,7 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
 
   const [zoomVersion, setZoomVersion] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(mappedPhotos[0]?.id ?? null);
-  const [cardDismissed, setCardDismissed] = useState(false);
+  const [cardDismissed, setCardDismissed] = useState(() => !isDesktop());
   const [selectedClusterPhotos, setSelectedClusterPhotos] = useState<Photo[]>([]);
   const [loadedPreviewUrl, setLoadedPreviewUrl] = useState<string | null>(null);
 
@@ -305,6 +306,7 @@ export function MapView({ photos, theme, onOpenPhoto }: MapViewProps) {
       if (largest) {
         setSelectedId(largest.photos[0].id);
         setSelectedClusterPhotos(largest.photos.length > 1 ? largest.photos : []);
+        if (!isDesktop()) setCardDismissed(true);
       }
       setZoomVersion((v) => v + 1);
     }

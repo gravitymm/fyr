@@ -168,6 +168,15 @@ export function SearchView({
   onToast,
 }: SearchViewProps) {
   const confirm = useConfirm();
+  const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 768px)').matches : true
+  );
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 768px)');
+    const onChange = () => setIsDesktopViewport(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const peopleListRef = useRef<HTMLDivElement>(null);
@@ -1742,7 +1751,7 @@ export function SearchView({
                 setQuery(e.target.value);
               }}
               aria-label="Поиск"
-              placeholder={window.matchMedia('(min-width: 768px)').matches ? 'Поиск по фото, местам, камерам, сьютам' : 'Поиск по фото'}
+              placeholder={isDesktopViewport ? 'Поиск по фото, местам, камерам, сьютам' : 'Поиск по фото'}
               className="flex-1 min-w-0 h-full px-2 bg-transparent text-base focus:outline-none text-ellipsis placeholder:text-[var(--text-2)]"
               style={{ color: 'var(--text)' }}
             />
@@ -3464,8 +3473,8 @@ export function SearchView({
           <form
             onSubmit={(e) => void handleSubmitSuggestion(e)}
             onClick={(e) => e.stopPropagation()}
-            className="fyr-rise w-full sm:max-w-md rounded-t-[28px] sm:rounded-[28px] p-5 space-y-4 shadow-2xl pb-safe-5"
-            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+            className="fyr-rise w-full sm:max-w-md rounded-t-[28px] sm:rounded-[28px] p-6 space-y-4 shadow-2xl pb-safe-5"
+            style={{ backgroundColor: 'var(--md-surface-container-high)' }}
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -3596,7 +3605,7 @@ export function SearchView({
               onSubmit={(e) => void handleSubmitReport(e)}
               onClick={(e) => e.stopPropagation()}
               className="fyr-rise w-full sm:max-w-lg max-h-[90vh] flex flex-col rounded-t-[28px] sm:rounded-[28px] shadow-2xl overflow-hidden pb-safe"
-              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+              style={{ backgroundColor: 'var(--md-surface-container-high)' }}
             >
               <div
                 className="px-5 py-4 border-b flex items-center justify-between gap-2 shrink-0"
@@ -3870,7 +3879,7 @@ export function SearchView({
             <div
               onClick={(e) => e.stopPropagation()}
               className="fyr-rise w-full sm:max-w-4xl max-h-[92vh] rounded-t-[28px] sm:rounded-[28px] shadow-2xl flex flex-col overflow-hidden pb-safe"
-              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+              style={{ backgroundColor: 'var(--md-surface-container-high)' }}
             >
               {/* Modal Header */}
               <div
@@ -4264,18 +4273,23 @@ export function SearchView({
       {/* Owner Modal: Custom ONNX Models (YOLO11 / Re-ID) */}
       {modelsModalOpen && isOwner && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Локальные ONNX-модели"
           onClick={() => setModelsModalOpen(false)}
         >
           <div
-            className="fyr-rise w-full max-w-md rounded-[28px] p-6 space-y-4 shadow-2xl"
-            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+            className="fyr-rise w-full sm:max-w-md rounded-t-[28px] sm:rounded-[28px] p-6 space-y-4 shadow-2xl pb-safe-5"
+            style={{ backgroundColor: 'var(--md-surface-container-high)' }}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--text)' }}>
-                <Cpu className="w-4 h-4" style={{ color: 'var(--accent)' }} />
-                <span>Локальные ONNX-модели</span>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Cpu className="w-5 h-5 shrink-0" style={{ color: 'var(--md-primary)' }} />
+                <h2 className="font-brand text-[19px] truncate" style={{ color: 'var(--text)' }}>
+                  Локальные ONNX-модели
+                </h2>
               </div>
               <button
                 type="button"

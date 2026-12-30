@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import { LightMapFilter } from '../MapPicker';
 import { ArrowUpRight, Crosshair, Minus, Plus } from '../about/glyphs';
 import { SHAPES } from '../about/shapes';

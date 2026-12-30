@@ -1,0 +1,20 @@
+{
+  "name": "фыр — фотоархив",
+  "short_name": "фыр",
+  "description": "Личный фотоархив и поиск персонажей",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0e1513",
+  "theme_color": "#1a211f",
+  "lang": "ru",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

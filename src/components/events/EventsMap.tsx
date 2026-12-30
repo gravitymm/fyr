@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import { LightMapFilter } from '../MapPicker';
 import { Icon } from '../m3/Icon';
 import type { EventItem } from '../../../shared/types';

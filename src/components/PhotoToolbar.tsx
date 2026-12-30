@@ -208,8 +208,9 @@ export function FilterRow({
       ...tally(photos, 'place').map((v) => ({ ...v, label: v.value })),
     ];
   }, [photos]);
-  const cameras = useMemo(() => tally(photos, 'camera').map((v) => ({ ...v, label: cameraLabel(v.value) })), [photos]);
-  const lenses = useMemo(() => tally(photos, 'lens').slice(0, 3), [photos]);
+  const cameras = useMemo(() => tally(photos, 'camera').map((v) => ({ value: v.value, label: cameraLabel(v.value), count: v.count })), [photos]);
+  const allLenses = useMemo(() => tally(photos, 'lens').map((v) => ({ value: v.value, label: lensLabel(v.value), count: v.count })), [photos]);
+  const lenses = useMemo(() => allLenses.slice(0, 3), [allLenses]);
   const characters = useMemo(
     () =>
       people
@@ -225,6 +226,9 @@ export function FilterRow({
       <FilterChip icon="person" label="Персонажи" value={filters.subjectId} options={characters} onChange={set('subjectId')} />
       <FilterChip icon="pin" label="Места" value={filters.place} options={places} onChange={set('place')} />
       <FilterChip icon="camera" label="Камеры" value={filters.camera} options={cameras} onChange={set('camera')} />
+      <div className="lg:hidden">
+        <FilterChip icon="camera" label="Объективы" value={filters.lens} options={allLenses} onChange={set('lens')} />
+      </div>
       {lenses.map((l) => {
         const on = filters.lens === l.value;
         return (
@@ -241,7 +245,7 @@ export function FilterRow({
             <span className="fx-chip-check">
               <Icon name="check" size={18} />
             </span>
-            {lensLabel(l.value)}
+            {l.label}
           </button>
         );
       })}

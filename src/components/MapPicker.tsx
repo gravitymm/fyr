@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 
 /** Цвета карты в светлой теме: лес почти белый, вода остаётся голубой. Включается в index.css */
 export function LightMapFilter() {

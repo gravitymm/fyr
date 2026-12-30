@@ -38,7 +38,7 @@ export function ShortcutsModal({ open, isOwner, onClose }: ShortcutsModalProps) 
     {
       title: 'Навигация',
       items: [
-        { keys: ['1', '–', '6'], label: 'Фото, Избранное, Альбомы, Карта, Поиск, О себе' },
+        { keys: ['1', '–', '6'], label: 'Главная, Избранное, Альбомы, Карта, Персонажи, Фыр' },
         ...(isOwner ? [{ keys: ['7', '–', '9'], label: 'Скрытое, Ссылки, Корзина' }] : []),
         { keys: ['/', 'Ctrl+K'], label: 'Открыть поиск' },
         { keys: ['Esc', 'Backspace'], label: 'Вернуться назад / сбросить режим' },

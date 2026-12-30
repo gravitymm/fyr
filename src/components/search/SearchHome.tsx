@@ -47,7 +47,7 @@ export function FindByPhoto({
   ];
   return (
     <section
-      className="relative overflow-hidden rounded-[28px] p-7 min-h-[380px] lg:min-h-[440px] flex flex-col justify-end"
+      className="relative isolate overflow-hidden rounded-[28px] p-7 min-h-[380px] lg:min-h-[440px] flex flex-col justify-end"
       style={{
         ...hero,
         outline: dragging ? '3px solid var(--md-primary)' : '3px solid transparent',
@@ -70,7 +70,7 @@ export function FindByPhoto({
           </span>
         ))}
       </div>
-      <div className="relative z-30">
+      <div className="relative z-10">
         <h2 className="font-brand text-[23px] md:text-[26px]">Найти себя по фото</h2>
         <p className="text-base font-medium mt-3">Загрузите снимок сьюта или лица, и архив найдёт похожие кадры</p>
         <button type="button" onClick={onPick} className={`fs-press ${pill} !h-14 !px-6 !text-base mt-3`} style={filled}>
@@ -342,17 +342,27 @@ export function Gear({
   photos,
   cameras,
   lenses,
+  cameraStats,
+  lensStats,
   onCamera,
   onLens,
 }: {
   photos: Photo[];
   cameras: string[];
   lenses: string[];
+  cameraStats?: Array<{ name: string; count: number }>;
+  lensStats?: Array<{ name: string; count: number }>;
   onCamera: (name: string) => void;
   onLens: (name: string) => void;
 }) {
-  const topCameras = useMemo(() => tally(photos.map((p) => p.camera), cameras).slice(0, 4), [photos, cameras]);
-  const topLenses = useMemo(() => tally(photos.map((p) => p.lens), lenses).slice(0, 5), [photos, lenses]);
+  const topCameras = useMemo(
+    () => (cameraStats && cameraStats.length > 0 ? cameraStats.slice(0, 4) : tally(photos.map((p) => p.camera), cameras).slice(0, 4)),
+    [photos, cameras, cameraStats]
+  );
+  const topLenses = useMemo(
+    () => (lensStats && lensStats.length > 0 ? lensStats.slice(0, 5) : tally(photos.map((p) => p.lens), lenses).slice(0, 5)),
+    [photos, lenses, lensStats]
+  );
   if (topCameras.length === 0 && topLenses.length === 0) return null;
   const max = topCameras[0]?.count || 1;
   return (

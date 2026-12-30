@@ -19,113 +19,26 @@ import {
 } from './owner/UploadParts';
 import type { UploadItemState, UploadJobState } from './UploadProgressWidget';
 import type { Album } from '../../shared/types';
+import {
+  CONCURRENCY_STORAGE_KEY,
+  extractDroppedFiles,
+  isArchiveFile,
+  isExternalOsFileDrag,
+  isUploadableImageFile,
+  readSavedConcurrency,
+  type UploadStartPayload,
+} from '../utils/uploadFiles';
 
-const ARCHIVE_EXT_RE = /\.(zip|7z|rar|tar|tgz|tar\.gz|gz)$/i;
-const IMAGE_EXT_RE = /\.(jpe?g|png|webp|avif|gif|heic|heif)$/i;
+export {
+  extractDroppedFiles,
+  isArchiveFile,
+  isExternalOsFileDrag,
+  isUploadableImageFile,
+  readSavedConcurrency,
+  type UploadStartPayload,
+};
 
-export function isArchiveFile(file: File): boolean {
-  return ARCHIVE_EXT_RE.test(file.name);
-}
-
-export function isUploadableImageFile(file: File): boolean {
-  return file.type.startsWith('image/') || IMAGE_EXT_RE.test(file.name);
-}
-
-export function isExternalOsFileDrag(dataTransfer: DataTransfer | null): boolean {
-  if (!dataTransfer) return false;
-  const types = Array.from(dataTransfer.types || []);
-  if (!types.includes('Files')) return false;
-  // Dragging an <img> or link from this page or another browser tab always includes text/uri-list or text/html
-  if (types.includes('text/uri-list') || types.includes('text/html')) return false;
-  return true;
-}
-
-interface WebkitFileSystemEntry {
-  isFile: boolean;
-  isDirectory: boolean;
-  file?: (cb: (f: File) => void, err?: (e: unknown) => void) => void;
-  createReader?: () => {
-    readEntries: (cb: (entries: WebkitFileSystemEntry[]) => void, err?: (e: unknown) => void) => void;
-  };
-}
-
-async function readEntryFiles(entry: WebkitFileSystemEntry): Promise<File[]> {
-  if (entry.isFile && entry.file) {
-    return new Promise<File[]>((resolve) => {
-      entry.file!(
-        (f) => resolve([f]),
-        () => resolve([])
-      );
-    });
-  }
-  if (entry.isDirectory && entry.createReader) {
-    const reader = entry.createReader();
-    const out: File[] = [];
-    while (true) {
-      const batch = await new Promise<WebkitFileSystemEntry[]>((resolve) => {
-        reader.readEntries(
-          (entries) => resolve(entries),
-          () => resolve([])
-        );
-      });
-      if (batch.length === 0) break;
-      for (const child of batch) {
-        const nested = await readEntryFiles(child);
-        for (const f of nested) out.push(f);
-      }
-    }
-    return out;
-  }
-  return [];
-}
-
-export async function extractDroppedFiles(dataTransfer: DataTransfer | null): Promise<File[]> {
-  if (!dataTransfer) return [];
-  const fallbackFiles = Array.from(dataTransfer.files || []);
-  const items = dataTransfer.items ? Array.from(dataTransfer.items) : [];
-  const entries: WebkitFileSystemEntry[] = [];
-  for (const item of items) {
-    const withEntry = item as DataTransferItem & { webkitGetAsEntry?: () => WebkitFileSystemEntry | null };
-    if (typeof withEntry.webkitGetAsEntry === 'function') {
-      const entry = withEntry.webkitGetAsEntry();
-      if (entry) entries.push(entry);
-    }
-  }
-  if (entries.length > 0 && entries.some((e) => e.isDirectory)) {
-    const collected: File[] = [];
-    for (const entry of entries) {
-      const list = await readEntryFiles(entry);
-      for (const f of list) collected.push(f);
-    }
-    if (collected.length > 0) return collected;
-  }
-  return fallbackFiles;
-}
-
-export interface UploadStartPayload {
-  files: File[];
-  albumId: string | null;
-  place: string;
-  title: string;
-  isPrivate: boolean;
-  isFavorite: boolean;
-  lat: number | null;
-  lng: number | null;
-  concurrency: number;
-}
-
-const CONCURRENCY_STORAGE_KEY = 'fyr_upload_concurrency';
 const CONCURRENCY_OPTIONS = [1, 2, 4, 6, 8] as const;
-
-export function readSavedConcurrency(): number {
-  try {
-    const raw = Number(window.localStorage.getItem(CONCURRENCY_STORAGE_KEY));
-    if (Number.isInteger(raw) && raw >= 1 && raw <= 8) return raw;
-  } catch {
-    // ignore
-  }
-  return 4;
-}
 
 interface UploadModalProps {
   open: boolean;
@@ -749,17 +662,17 @@ export function UploadModal({
             )}
           </div>
 
-          {/* Privacy & Like Toggles */}
+          {/* Privacy & Favorite Toggles */}
           <div className="hidden md:block space-y-1">
             <UploadSwitch
-              title="Приватные"
+              title="Скрытые"
               checked={isPrivate}
               onChange={setIsPrivate}
               disabled={locked}
               className="h-14 rounded-t-[20px] rounded-b-[4px]"
             />
             <UploadSwitch
-              title="Поставить лайк"
+              title="В избранное"
               checked={isFavorite}
               onChange={setIsFavorite}
               disabled={locked}
@@ -769,8 +682,8 @@ export function UploadModal({
           <div className="md:hidden flex flex-wrap gap-2">
             {(
               [
-                ['Приватные', isPrivate, setIsPrivate],
-                ['Поставить лайк', isFavorite, setIsFavorite],
+                ['Скрытые', isPrivate, setIsPrivate],
+                ['В избранное', isFavorite, setIsFavorite],
               ] as const
             ).map(([label, on, set]) => (
               <button

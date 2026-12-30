@@ -214,6 +214,10 @@ export function AccessMenu(props: AccessMenuProps) {
               onStartDownload={() => onClose()}
             />
           )}
+          <button type="button" onClick={run(() => props.onNavigate('/stats'))} className={`${btn} max-md:!px-3 hover:bg-[var(--accent-soft)]`}>
+            <Icon name="barChart" size={20} />
+            Статистика
+          </button>
           <button type="button" onClick={run(props.onOpenShortcuts)} className={`${btn} max-md:!px-3 hover:bg-[var(--accent-soft)]`}>
             <Icon name="keyboard" size={20} />
             Горячие клавиши

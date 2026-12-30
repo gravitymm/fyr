@@ -405,3 +405,69 @@ export interface EventLlmStatus {
   model: string;
   maskedKey: string | null;
 }
+
+export interface SiteStatsResponse {
+  generatedAt: string;
+  summary: {
+    totalPhotos: number;
+    publicPhotos: number;
+    privatePhotos: number;
+    favoritePhotos: number;
+    totalLikes: number;
+    totalAlbums: number;
+    totalCharacters: number;
+    namedCharacters: number;
+    totalEvents: number;
+    totalViews30d: number;
+    totalViewsAll: number;
+    totalDownloads30d: number;
+    totalDownloadsAll: number;
+  };
+  availableYears: number[];
+  dailyActivity: Array<{ day: string; views: number; downloads: number }>;
+  topAlbums: Array<{
+    id: string;
+    name: string;
+    photoCount: number;
+    views: number;
+    downloads: number;
+    coverUrl: string | null;
+  }>;
+  topCharacters: Array<{
+    id: string;
+    name: string;
+    photoCount: number;
+    views: number;
+    downloads: number;
+    coverCropUrl: string;
+  }>;
+  topShares: Array<{
+    token: string;
+    title: string;
+    kind: string;
+    views: number;
+    downloads: number;
+  }>;
+  exif: {
+    cameras: Array<{ name: string; count: number }>;
+    lenses: Array<{ name: string; count: number }>;
+    focalLengths: Array<{ label: string; count: number }>;
+    isoBuckets: Array<{ label: string; count: number }>;
+  };
+  monthlyPhotos: Array<{ month: string; count: number }>;
+  topLikedPhotos: Array<{
+    id: string;
+    title: string;
+    likesCount: number;
+    thumbUrl: string;
+  }>;
+}
+
+export interface HomePayload {
+  photos: Photo[];
+  randomPhotos: Photo[];
+  albums: Album[];
+  counts: GalleryCounts;
+  cameras: Array<{ name: string; count: number }>;
+  lenses: Array<{ name: string; count: number }>;
+}

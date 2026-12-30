@@ -223,6 +223,16 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_reindex_anchors_photo ON subject_reindex_anchors(photo_id);
   CREATE INDEX IF NOT EXISTS idx_reindex_anchors_cluster ON subject_reindex_anchors(cluster_id);
+
+  -- Lightweight cookie-less daily analytics aggregates (views & downloads)
+  CREATE TABLE IF NOT EXISTS site_stats_daily (
+    day TEXT NOT NULL,
+    metric TEXT NOT NULL,
+    target_id TEXT NOT NULL DEFAULT '',
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, metric, target_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_stats_metric_day ON site_stats_daily(metric, day);
 `);
 
 // Schema migrations for events
@@ -605,6 +615,21 @@ export function verifySharePassword(password: string, stored: string): boolean {
   return crypto.timingSafeEqual(actual, expected);
 }
 
+export function verifySharePasswordAsync(password: string, stored: string): Promise<boolean> {
+  const [salt, expectedHex] = stored.split(':');
+  if (!salt || !expectedHex) return Promise.resolve(false);
+  const expected = Buffer.from(expectedHex, 'hex');
+  return new Promise((resolve) => {
+    crypto.scrypt(password, salt, 32, (err, actual) => {
+      if (err || actual.length !== expected.length) {
+        resolve(false);
+        return;
+      }
+      resolve(crypto.timingSafeEqual(actual, expected));
+    });
+  });
+}
+
 export function isShareExpired(share: ShareRow): boolean {
   return Boolean(share.expires_at && new Date(share.expires_at).getTime() <= Date.now());
 }
@@ -771,28 +796,45 @@ export function deleteShareLink(token: string): boolean {
 }
 
 export function listShares(): ShareSummary[] {
-  const rows = db.prepare('SELECT * FROM shares ORDER BY created_at DESC').all() as unknown as ShareRow[];
+  const rows = db
+    .prepare(`
+      SELECT
+        s.*,
+        a.name AS album_name,
+        a.cover_photo_id AS album_cover_photo_id,
+        CASE WHEN s.kind = 'album' AND s.album_id IS NOT NULL
+          THEN (SELECT COUNT(*) FROM photos p WHERE p.album_id = s.album_id AND p.deleted_at IS NULL)
+          ELSE 0
+        END AS album_photo_count,
+        CASE WHEN s.kind = 'album' AND s.album_id IS NOT NULL
+          THEN COALESCE(
+            (SELECT p.id FROM photos p WHERE p.id = a.cover_photo_id AND p.album_id = s.album_id AND p.deleted_at IS NULL LIMIT 1),
+            (SELECT p.id FROM photos p WHERE p.album_id = s.album_id AND p.deleted_at IS NULL ORDER BY COALESCE(p.taken_at, p.created_at) DESC LIMIT 1)
+          )
+          ELSE NULL
+        END AS resolved_album_cover_id
+      FROM shares s
+      LEFT JOIN albums a ON a.id = s.album_id
+      ORDER BY s.created_at DESC
+    `)
+    .all() as unknown as Array<
+    ShareRow & {
+      album_name: string | null;
+      album_cover_photo_id: string | null;
+      album_photo_count: number;
+      resolved_album_cover_id: string | null;
+    }
+  >;
+
   return rows.map((share) => {
     let photoCount = 0;
     let coverId: string | null = null;
     let title = share.title;
 
     if (share.kind === 'album' && share.album_id) {
-      const album = db.prepare('SELECT name, cover_photo_id FROM albums WHERE id = ?').get(share.album_id) as
-        | { name: string; cover_photo_id: string | null }
-        | undefined;
-      if (album) title = album.name;
-      const cnt = db.prepare('SELECT COUNT(*) AS cnt FROM photos WHERE album_id = ? AND deleted_at IS NULL').get(share.album_id) as {
-        cnt: number;
-      };
-      photoCount = cnt.cnt || 0;
-      coverId = album?.cover_photo_id || null;
-      if (!coverId) {
-        const first = db
-          .prepare('SELECT id FROM photos WHERE album_id = ? AND deleted_at IS NULL ORDER BY COALESCE(taken_at, created_at) DESC LIMIT 1')
-          .get(share.album_id) as { id: string } | undefined;
-        coverId = first?.id || null;
-      }
+      if (share.album_name) title = share.album_name;
+      photoCount = share.album_photo_count || 0;
+      coverId = share.resolved_album_cover_id || null;
     } else {
       let ids: string[] = [];
       try {
@@ -803,7 +845,9 @@ export function listShares(): ShareSummary[] {
       if (ids.length > 0) {
         const placeholders = ids.map(() => '?').join(', ');
         const existing = db
-          .prepare(`SELECT id FROM photos WHERE id IN (${placeholders}) AND deleted_at IS NULL ORDER BY COALESCE(taken_at, created_at) DESC`)
+          .prepare(
+            `SELECT id FROM photos WHERE id IN (${placeholders}) AND deleted_at IS NULL ORDER BY COALESCE(taken_at, created_at) DESC`
+          )
           .all(...ids) as Array<{ id: string }>;
         photoCount = existing.length;
         coverId = existing[0]?.id || null;
@@ -1440,53 +1484,43 @@ interface AlbumRow {
 
 export function listAlbums(isOwner: boolean, includePrivate: boolean): Album[] {
   const allowPrivate = isOwner && includePrivate;
-  const rows = db.prepare(
-    allowPrivate
-      ? 'SELECT * FROM albums ORDER BY created_at DESC'
-      : 'SELECT * FROM albums WHERE is_private = 0 ORDER BY created_at DESC'
-  ).all() as unknown as AlbumRow[];
+  const photoCond = allowPrivate
+    ? 'p.album_id = a.id AND p.deleted_at IS NULL'
+    : 'p.album_id = a.id AND p.is_private = 0 AND p.deleted_at IS NULL';
+  const albumWhere = allowPrivate ? '' : 'WHERE a.is_private = 0';
+  const shareSelect = isOwner
+    ? "(SELECT s.token FROM shares s WHERE s.kind = 'album' AND s.album_id = a.id LIMIT 1)"
+    : 'NULL';
 
-  return rows.map((row) => {
-    const photoFilter = allowPrivate
-      ? 'album_id = ? AND deleted_at IS NULL'
-      : 'album_id = ? AND is_private = 0 AND deleted_at IS NULL';
-    const countRow = db.prepare(`SELECT COUNT(*) AS cnt FROM photos WHERE ${photoFilter}`).get(row.id) as unknown as {
-      cnt: number;
-    };
+  const rows = db
+    .prepare(`
+      SELECT
+        a.*,
+        (SELECT COUNT(*) FROM photos p WHERE ${photoCond}) AS photo_count,
+        COALESCE(
+          (SELECT p.id FROM photos p WHERE p.id = a.cover_photo_id AND ${photoCond} LIMIT 1),
+          (SELECT p.id FROM photos p WHERE ${photoCond} ORDER BY COALESCE(p.taken_at, p.created_at) DESC LIMIT 1)
+        ) AS resolved_cover_id,
+        ${shareSelect} AS share_token
+      FROM albums a
+      ${albumWhere}
+      ORDER BY a.created_at DESC
+    `)
+    .all() as unknown as Array<
+    AlbumRow & { photo_count: number; resolved_cover_id: string | null; share_token: string | null }
+  >;
 
-    let coverId: string | null = row.cover_photo_id;
-    if (coverId) {
-      const check = db.prepare(`SELECT id FROM photos WHERE id = ? AND ${photoFilter}`).get(coverId, row.id) as
-        | { id: string }
-        | undefined;
-      if (!check) coverId = null;
-    }
-
-    if (!coverId) {
-      const latest = db
-        .prepare(`SELECT id FROM photos WHERE ${photoFilter} ORDER BY COALESCE(taken_at, created_at) DESC LIMIT 1`)
-        .get(row.id) as { id: string } | undefined;
-      coverId = latest?.id || null;
-    }
-
-    const albumShare = isOwner
-      ? (db
-          .prepare("SELECT token FROM shares WHERE kind = 'album' AND album_id = ? LIMIT 1")
-          .get(row.id) as { token: string } | undefined)
-      : undefined;
-
-    return {
-      id: row.id,
-      name: row.name,
-      description: row.description,
-      isPrivate: Boolean(row.is_private),
-      shareToken: albumShare?.token ?? null,
-      coverPhotoId: coverId,
-      coverUrl: coverId ? `/api/media/thumb/${coverId}` : null,
-      photoCount: countRow.cnt || 0,
-      createdAt: row.created_at,
-    };
-  });
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    isPrivate: Boolean(row.is_private),
+    shareToken: row.share_token ?? null,
+    coverPhotoId: row.resolved_cover_id || null,
+    coverUrl: row.resolved_cover_id ? `/api/media/thumb/${row.resolved_cover_id}` : null,
+    photoCount: row.photo_count || 0,
+    createdAt: row.created_at,
+  }));
 }
 
 export function createAlbum(data: { name: string; description?: string; isPrivate?: boolean }): Album {
@@ -3250,7 +3284,28 @@ export function listSubjectClusters(options: {
         c.is_hidden,
         c.cover_detection_id,
         c.created_at,
-        COUNT(DISTINCT d.photo_id) AS photo_count
+        COUNT(DISTINCT d.photo_id) AS photo_count,
+        COALESCE(
+          (
+            SELECT d2.id
+            FROM subject_detections d2
+            INNER JOIN photos p2 ON p2.id = d2.photo_id
+            LEFT JOIN albums a2 ON a2.id = p2.album_id
+            WHERE d2.id = c.cover_detection_id
+              AND ${allowPrivate ? 'p2.deleted_at IS NULL' : 'p2.deleted_at IS NULL AND p2.is_private = 0 AND (a2.id IS NULL OR a2.is_private = 0)'}
+            LIMIT 1
+          ),
+          (
+            SELECT d3.id
+            FROM subject_detections d3
+            INNER JOIN photos p3 ON p3.id = d3.photo_id
+            LEFT JOIN albums a3 ON a3.id = p3.album_id
+            WHERE d3.cluster_id = c.id
+              AND ${allowPrivate ? 'p3.deleted_at IS NULL' : 'p3.deleted_at IS NULL AND p3.is_private = 0 AND (a3.id IS NULL OR a3.is_private = 0)'}
+            ORDER BY (d3.score * d3.box_w * d3.box_h) DESC
+            LIMIT 1
+          )
+        ) AS resolved_cover_id
       FROM subject_clusters c
       INNER JOIN subject_detections d ON d.cluster_id = c.id
       INNER JOIN photos p ON p.id = d.photo_id
@@ -3269,47 +3324,19 @@ export function listSubjectClusters(options: {
     cover_detection_id: string | null;
     created_at: string;
     photo_count: number;
+    resolved_cover_id: string | null;
   }>;
 
   const result: SubjectCluster[] = [];
   for (const r of rows) {
-    // Pick cover crop strictly from an accessible photo (never leak private photo crop!)
-    let coverId: string | null = null;
-    if (r.cover_detection_id) {
-      const check = db
-        .prepare(`
-          SELECT d.id
-          FROM subject_detections d
-          INNER JOIN photos p ON p.id = d.photo_id
-          LEFT JOIN albums a ON a.id = p.album_id
-          WHERE d.id = ? AND ${visibilitySql}
-        `)
-        .get(r.cover_detection_id) as { id: string } | undefined;
-      if (check) coverId = check.id;
-    }
-    if (!coverId) {
-      const fallback = db
-        .prepare(`
-          SELECT d.id
-          FROM subject_detections d
-          INNER JOIN photos p ON p.id = d.photo_id
-          LEFT JOIN albums a ON a.id = p.album_id
-          WHERE d.cluster_id = ? AND ${visibilitySql}
-          ORDER BY (d.score * d.box_w * d.box_h) DESC
-          LIMIT 1
-        `)
-        .get(r.id) as { id: string } | undefined;
-      coverId = fallback?.id || null;
-    }
-    if (!coverId) continue;
-
+    if (!r.resolved_cover_id) continue;
     result.push({
       id: r.id,
       name: r.name,
       link: r.link || '',
       category: normalizeSubjectCategory(r.category),
       isHidden: Boolean(r.is_hidden),
-      coverCropUrl: `/api/media/crops/${coverId}`,
+      coverCropUrl: `/api/media/crops/${r.resolved_cover_id}`,
       photoCount: r.photo_count,
       createdAt: r.created_at,
     });
@@ -3569,43 +3596,50 @@ export function mergeMultipleSubjectClusters(clusterIds: string[]): string | nul
   const moveRepTargetStmt = db.prepare('UPDATE subject_reports SET target_cluster_id = ? WHERE target_cluster_id = ?');
   const delStmt = db.prepare('DELETE FROM subject_clusters WHERE id = ?');
 
-  for (const drop of absorbed) {
-    moveDetStmt.run(keep.id, drop.id);
-    moveSugStmt.run(keep.id, drop.id);
-    moveRepStmt.run(keep.id, drop.id);
-    moveRepTargetStmt.run(keep.id, drop.id);
-    if (!finalName && drop.name) finalName = drop.name;
-    if (!finalLink && drop.link) finalLink = drop.link;
-    if (finalCategory === 'person' && drop.category !== 'person') finalCategory = drop.category;
-    if (!finalCoverLocked && drop.coverLocked && drop.coverDetectionId) {
-      finalCoverId = drop.coverDetectionId;
-      finalCoverLocked = true;
+  db.exec('BEGIN');
+  try {
+    for (const drop of absorbed) {
+      moveDetStmt.run(keep.id, drop.id);
+      moveSugStmt.run(keep.id, drop.id);
+      moveRepStmt.run(keep.id, drop.id);
+      moveRepTargetStmt.run(keep.id, drop.id);
+      if (!finalName && drop.name) finalName = drop.name;
+      if (!finalLink && drop.link) finalLink = drop.link;
+      if (finalCategory === 'person' && drop.category !== 'person') finalCategory = drop.category;
+      if (!finalCoverLocked && drop.coverLocked && drop.coverDetectionId) {
+        finalCoverId = drop.coverDetectionId;
+        finalCoverLocked = true;
+      }
+      delStmt.run(drop.id);
     }
-    delStmt.run(drop.id);
-  }
-  db.prepare('UPDATE subject_reports SET target_cluster_id = NULL WHERE cluster_id = target_cluster_id').run();
+    db.prepare('UPDATE subject_reports SET target_cluster_id = NULL WHERE cluster_id = target_cluster_id').run();
 
-  if (
-    finalName !== keep.name ||
-    finalLink !== keep.link ||
-    finalCategory !== keep.category ||
-    finalCoverLocked !== keep.coverLocked
-  ) {
-    if (finalCoverLocked && finalCoverId) {
-      db.prepare(
-        'UPDATE subject_clusters SET name = ?, link = ?, category = ?, cover_detection_id = ?, cover_locked = 1 WHERE id = ?'
-      ).run(finalName, finalLink, finalCategory, finalCoverId, keep.id);
-    } else {
-      db.prepare('UPDATE subject_clusters SET name = ?, link = ?, category = ? WHERE id = ?').run(
-        finalName,
-        finalLink,
-        finalCategory,
-        keep.id
-      );
+    if (
+      finalName !== keep.name ||
+      finalLink !== keep.link ||
+      finalCategory !== keep.category ||
+      finalCoverLocked !== keep.coverLocked
+    ) {
+      if (finalCoverLocked && finalCoverId) {
+        db.prepare(
+          'UPDATE subject_clusters SET name = ?, link = ?, category = ?, cover_detection_id = ?, cover_locked = 1 WHERE id = ?'
+        ).run(finalName, finalLink, finalCategory, finalCoverId, keep.id);
+      } else {
+        db.prepare('UPDATE subject_clusters SET name = ?, link = ?, category = ? WHERE id = ?').run(
+          finalName,
+          finalLink,
+          finalCategory,
+          keep.id
+        );
+      }
     }
-  }
 
-  recomputeClusterCentroid(keep.id);
+    recomputeClusterCentroid(keep.id);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
   return keep.id;
 }
 
@@ -4604,4 +4638,725 @@ export function listSharePhotoFilesForZip(
   }
 
   return { title, files };
+}
+
+// ---- Lightweight Analytics (/stats) & Year-in-Review Data ----
+
+export type StatMetric =
+  | 'album_view'
+  | 'subject_view'
+  | 'share_view'
+  | 'photo_view'
+  | 'download_original'
+  | 'download_zip_album'
+  | 'download_zip_subject'
+  | 'download_zip_share'
+  | 'download_zip_all';
+
+const statUpsertStmt = db.prepare(`
+  INSERT INTO site_stats_daily (day, metric, target_id, count)
+  VALUES (?, ?, ?, 1)
+  ON CONFLICT(day, metric, target_id) DO UPDATE SET count = count + 1
+`);
+
+export function recordStatEvent(metric: StatMetric, targetId = ''): void {
+  try {
+    const day = new Date().toISOString().slice(0, 10);
+    statUpsertStmt.run(day, metric, (targetId || '').slice(0, 128));
+  } catch {
+    // Non-blocking analytics — never fail a request
+  }
+}
+
+export interface YearRecapData {
+  year: number;
+  siteName: string;
+  displayName: string;
+  totalPhotos: number;
+  albumsCount: number;
+  eventsCount: number;
+  charactersCount: number;
+  totalLikes: number;
+  totalViews: number;
+  totalDownloads: number;
+  topCamera: string | null;
+  topLens: string | null;
+  topCharacters: Array<{
+    id: string;
+    name: string;
+    photoCount: number;
+    cropFilename: string | null;
+  }>;
+  heroPhotoId: string | null;
+  heroPhotoTitle: string;
+  heroPhotoLikes: number;
+  monthlyCounts: number[]; // length 12 (Jan..Dec)
+}
+
+export function getSiteStats(): import('../shared/types.js').SiteStatsResponse {
+  const now = new Date();
+  const since30 = new Date(now.getTime() - 29 * 86400 * 1000).toISOString().slice(0, 10);
+
+  const photoSummary = db
+    .prepare(`
+      SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN p.is_private = 0 AND (a.id IS NULL OR a.is_private = 0) THEN 1 ELSE 0 END) AS pub,
+        SUM(CASE WHEN p.is_private = 1 OR (a.id IS NOT NULL AND a.is_private = 1) THEN 1 ELSE 0 END) AS priv,
+        SUM(CASE WHEN p.is_favorite = 1 THEN 1 ELSE 0 END) AS fav
+      FROM photos p
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE p.deleted_at IS NULL
+    `)
+    .get() as { total: number; pub: number | null; priv: number | null; fav: number | null };
+
+  const totalLikes = (
+    db
+      .prepare(`
+        SELECT COUNT(*) AS c
+        FROM photo_likes l
+        INNER JOIN photos p ON p.id = l.photo_id
+        WHERE p.deleted_at IS NULL
+      `)
+      .get() as { c: number }
+  ).c;
+
+  const totalAlbums = (db.prepare('SELECT COUNT(*) AS c FROM albums').get() as { c: number }).c;
+  const totalEvents = (db.prepare('SELECT COUNT(*) AS c FROM events').get() as { c: number }).c;
+
+  const charSummary = db
+    .prepare(`
+      SELECT
+        COUNT(DISTINCT sc.id) AS total,
+        SUM(CASE WHEN TRIM(sc.name) != '' THEN 1 ELSE 0 END) AS named
+      FROM subject_clusters sc
+      WHERE EXISTS (
+        SELECT 1 FROM subject_detections d
+        INNER JOIN photos p ON p.id = d.photo_id
+        WHERE d.cluster_id = sc.id AND p.deleted_at IS NULL
+      )
+    `)
+    .get() as { total: number; named: number | null };
+
+  const viewMetricsSql = "('album_view', 'subject_view', 'share_view', 'photo_view')";
+  const dlMetricsSql =
+    "('download_original', 'download_zip_album', 'download_zip_subject', 'download_zip_share', 'download_zip_all')";
+
+  const totalsViews = db
+    .prepare(`
+      SELECT
+        COALESCE(SUM(count), 0) AS allTime,
+        COALESCE(SUM(CASE WHEN day >= ? THEN count ELSE 0 END), 0) AS last30
+      FROM site_stats_daily
+      WHERE metric IN ${viewMetricsSql}
+    `)
+    .get(since30) as { allTime: number; last30: number };
+
+  const totalsDownloads = db
+    .prepare(`
+      SELECT
+        COALESCE(SUM(count), 0) AS allTime,
+        COALESCE(SUM(CASE WHEN day >= ? THEN count ELSE 0 END), 0) AS last30
+      FROM site_stats_daily
+      WHERE metric IN ${dlMetricsSql}
+    `)
+    .get(since30) as { allTime: number; last30: number };
+
+  // Build dense 30-day timeline
+  const dailyRows = db
+    .prepare(`
+      SELECT
+        day,
+        SUM(CASE WHEN metric IN ${viewMetricsSql} THEN count ELSE 0 END) AS views,
+        SUM(CASE WHEN metric IN ${dlMetricsSql} THEN count ELSE 0 END) AS downloads
+      FROM site_stats_daily
+      WHERE day >= ?
+      GROUP BY day
+      ORDER BY day ASC
+    `)
+    .all(since30) as unknown as Array<{ day: string; views: number; downloads: number }>;
+  const dailyMap = new Map(dailyRows.map((r) => [r.day, r]));
+  const dailyActivity: Array<{ day: string; views: number; downloads: number }> = [];
+  for (let i = 29; i >= 0; i -= 1) {
+    const d = new Date(now.getTime() - i * 86400 * 1000).toISOString().slice(0, 10);
+    const row = dailyMap.get(d);
+    dailyActivity.push({ day: d, views: row?.views || 0, downloads: row?.downloads || 0 });
+  }
+
+  // Available years from photos
+  const yearRows = db
+    .prepare(`
+      SELECT DISTINCT substr(COALESCE(taken_at, created_at), 1, 4) AS y
+      FROM photos
+      WHERE deleted_at IS NULL AND COALESCE(taken_at, created_at) IS NOT NULL
+      ORDER BY y DESC
+    `)
+    .all() as unknown as Array<{ y: string }>;
+  const availableYears = yearRows
+    .map((r) => Number(r.y))
+    .filter((y) => Number.isFinite(y) && y >= 2000 && y <= 2100);
+  const currentYear = now.getFullYear();
+  if (!availableYears.includes(currentYear)) {
+    availableYears.unshift(currentYear);
+  }
+
+  // Top albums by views + downloads (fallback to photo count if no stats yet)
+  const albumStatsRows = db
+    .prepare(`
+      SELECT
+        a.id,
+        a.name,
+        (SELECT COUNT(*) FROM photos p WHERE p.album_id = a.id AND p.deleted_at IS NULL) AS photoCount,
+        COALESCE(a.cover_photo_id, (
+          SELECT p.id FROM photos p WHERE p.album_id = a.id AND p.deleted_at IS NULL
+          ORDER BY COALESCE(p.taken_at, p.created_at) DESC LIMIT 1
+        )) AS coverPhotoId,
+        COALESCE((SELECT SUM(count) FROM site_stats_daily s WHERE s.metric = 'album_view' AND s.target_id = a.id), 0) AS views,
+        COALESCE((SELECT SUM(count) FROM site_stats_daily s WHERE s.metric = 'download_zip_album' AND s.target_id = a.id), 0) AS downloads
+      FROM albums a
+      ORDER BY (views + downloads * 3) DESC, photoCount DESC
+      LIMIT 10
+    `)
+    .all() as unknown as Array<{
+    id: string;
+    name: string;
+    photoCount: number;
+    coverPhotoId: string | null;
+    views: number;
+    downloads: number;
+  }>;
+
+  const topAlbums = albumStatsRows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    photoCount: r.photoCount,
+    views: r.views,
+    downloads: r.downloads,
+    coverUrl: r.coverPhotoId ? `/api/media/${r.coverPhotoId}/thumb` : null,
+  }));
+
+  // Top characters by views + downloads (fallback to photo count)
+  const charStatsRows = db
+    .prepare(`
+      SELECT
+        sc.id,
+        sc.name,
+        COUNT(DISTINCT d.photo_id) AS photoCount,
+        COALESCE(sc.cover_detection_id, MIN(d.id)) AS coverDetId,
+        COALESCE((SELECT SUM(count) FROM site_stats_daily s WHERE s.metric = 'subject_view' AND s.target_id = sc.id), 0) AS views,
+        COALESCE((SELECT SUM(count) FROM site_stats_daily s WHERE s.metric = 'download_zip_subject' AND s.target_id = sc.id), 0) AS downloads
+      FROM subject_clusters sc
+      INNER JOIN subject_detections d ON d.cluster_id = sc.id
+      INNER JOIN photos p ON p.id = d.photo_id AND p.deleted_at IS NULL
+      WHERE sc.is_hidden = 0
+      GROUP BY sc.id
+      ORDER BY (views + downloads * 3) DESC, photoCount DESC
+      LIMIT 12
+    `)
+    .all() as unknown as Array<{
+    id: string;
+    name: string;
+    photoCount: number;
+    coverDetId: string | null;
+    views: number;
+    downloads: number;
+  }>;
+
+  const topCharacters = charStatsRows.map((r) => ({
+    id: r.id,
+    name: r.name || 'Без имени',
+    photoCount: r.photoCount,
+    views: r.views,
+    downloads: r.downloads,
+    coverCropUrl: r.coverDetId ? `/api/media/crops/${r.coverDetId}` : '',
+  }));
+
+  // Top shares
+  const shareStatsRows = db
+    .prepare(`
+      SELECT
+        sh.token,
+        sh.title,
+        sh.kind,
+        COALESCE((SELECT SUM(count) FROM site_stats_daily s WHERE s.metric = 'share_view' AND s.target_id = sh.token), 0) AS views,
+        COALESCE((SELECT SUM(count) FROM site_stats_daily s WHERE s.metric = 'download_zip_share' AND s.target_id = sh.token), 0) AS downloads
+      FROM shares sh
+      ORDER BY (views + downloads * 3) DESC, sh.created_at DESC
+      LIMIT 8
+    `)
+    .all() as unknown as Array<{
+    token: string;
+    title: string;
+    kind: string;
+    views: number;
+    downloads: number;
+  }>;
+
+  // EXIF breakdowns
+  const cameras = db
+    .prepare(`
+      SELECT TRIM(camera) AS name, COUNT(*) AS count
+      FROM photos
+      WHERE deleted_at IS NULL AND camera IS NOT NULL AND TRIM(camera) != ''
+      GROUP BY TRIM(camera)
+      ORDER BY count DESC
+      LIMIT 8
+    `)
+    .all() as unknown as Array<{ name: string; count: number }>;
+
+  const lenses = db
+    .prepare(`
+      SELECT TRIM(lens) AS name, COUNT(*) AS count
+      FROM photos
+      WHERE deleted_at IS NULL AND lens IS NOT NULL AND TRIM(lens) != ''
+      GROUP BY TRIM(lens)
+      ORDER BY count DESC
+      LIMIT 10
+    `)
+    .all() as unknown as Array<{ name: string; count: number }>;
+
+  const focalLengths = db
+    .prepare(`
+      SELECT TRIM(focal_length) AS label, COUNT(*) AS count
+      FROM photos
+      WHERE deleted_at IS NULL AND focal_length IS NOT NULL AND TRIM(focal_length) != ''
+      GROUP BY TRIM(focal_length)
+      ORDER BY count DESC
+      LIMIT 10
+    `)
+    .all() as unknown as Array<{ label: string; count: number }>;
+
+  const isoRows = db
+    .prepare(`
+      SELECT
+        CASE
+          WHEN iso <= 200 THEN 'ISO ≤ 200'
+          WHEN iso <= 800 THEN 'ISO 201–800'
+          WHEN iso <= 3200 THEN 'ISO 801–3200'
+          WHEN iso <= 6400 THEN 'ISO 3201–6400'
+          ELSE 'ISO 6400+'
+        END AS label,
+        CASE
+          WHEN iso <= 200 THEN 1
+          WHEN iso <= 800 THEN 2
+          WHEN iso <= 3200 THEN 3
+          WHEN iso <= 6400 THEN 4
+          ELSE 5
+        END AS ord,
+        COUNT(*) AS count
+      FROM photos
+      WHERE deleted_at IS NULL AND iso IS NOT NULL AND iso > 0
+      GROUP BY label, ord
+      ORDER BY ord ASC
+    `)
+    .all() as unknown as Array<{ label: string; count: number }>;
+
+  const monthlyPhotos = (
+    db
+      .prepare(`
+        SELECT substr(COALESCE(taken_at, created_at), 1, 7) AS month, COUNT(*) AS count
+        FROM photos
+        WHERE deleted_at IS NULL AND COALESCE(taken_at, created_at) IS NOT NULL
+        GROUP BY month
+        ORDER BY month DESC
+        LIMIT 18
+      `)
+      .all() as unknown as Array<{ month: string; count: number }>
+  ).reverse();
+
+  const topLikedRows = db
+    .prepare(`
+      SELECT p.id, p.title, COUNT(l.visitor_id) AS likesCount
+      FROM photo_likes l
+      INNER JOIN photos p ON p.id = l.photo_id
+      WHERE p.deleted_at IS NULL
+      GROUP BY p.id
+      ORDER BY likesCount DESC, p.created_at DESC
+      LIMIT 10
+    `)
+    .all() as unknown as Array<{ id: string; title: string; likesCount: number }>;
+
+  return {
+    generatedAt: now.toISOString(),
+    summary: {
+      totalPhotos: photoSummary.total || 0,
+      publicPhotos: photoSummary.pub || 0,
+      privatePhotos: photoSummary.priv || 0,
+      favoritePhotos: photoSummary.fav || 0,
+      totalLikes,
+      totalAlbums,
+      totalCharacters: charSummary.total || 0,
+      namedCharacters: charSummary.named || 0,
+      totalEvents,
+      totalViews30d: totalsViews.last30 || 0,
+      totalViewsAll: totalsViews.allTime || 0,
+      totalDownloads30d: totalsDownloads.last30 || 0,
+      totalDownloadsAll: totalsDownloads.allTime || 0,
+    },
+    availableYears,
+    dailyActivity,
+    topAlbums,
+    topCharacters,
+    topShares: shareStatsRows,
+    exif: {
+      cameras,
+      lenses,
+      focalLengths,
+      isoBuckets: isoRows.map(({ label, count }) => ({ label, count })),
+    },
+    monthlyPhotos,
+    topLikedPhotos: topLikedRows.map((r) => ({
+      id: r.id,
+      title: r.title || 'Без названия',
+      likesCount: r.likesCount,
+      thumbUrl: `/api/media/${r.id}/thumb`,
+    })),
+  };
+}
+
+export function getYearRecapData(year: number): YearRecapData {
+  const about = getAboutProfile();
+  const likePrefix = `${year}-%`;
+
+  const totalPhotos = (
+    db
+      .prepare(`
+        SELECT COUNT(*) AS c
+        FROM photos
+        WHERE deleted_at IS NULL AND COALESCE(taken_at, created_at) LIKE ?
+      `)
+      .get(likePrefix) as { c: number }
+  ).c;
+
+  const albumsCount = (
+    db
+      .prepare(`
+        SELECT COUNT(DISTINCT p.album_id) AS c
+        FROM photos p
+        WHERE p.deleted_at IS NULL AND p.album_id IS NOT NULL AND COALESCE(p.taken_at, p.created_at) LIKE ?
+      `)
+      .get(likePrefix) as { c: number }
+  ).c;
+
+  const eventsCount = (
+    db
+      .prepare(`
+        SELECT COUNT(*) AS c
+        FROM events
+        WHERE start_date LIKE ?
+      `)
+      .get(likePrefix) as { c: number }
+  ).c;
+
+  const charactersCount = (
+    db
+      .prepare(`
+        SELECT COUNT(DISTINCT d.cluster_id) AS c
+        FROM subject_detections d
+        INNER JOIN subject_clusters sc ON sc.id = d.cluster_id
+        INNER JOIN photos p ON p.id = d.photo_id
+        WHERE p.deleted_at IS NULL AND sc.is_hidden = 0 AND COALESCE(p.taken_at, p.created_at) LIKE ?
+      `)
+      .get(likePrefix) as { c: number }
+  ).c;
+
+  const totalLikes = (
+    db
+      .prepare(`
+        SELECT COUNT(*) AS c
+        FROM photo_likes l
+        INNER JOIN photos p ON p.id = l.photo_id
+        WHERE p.deleted_at IS NULL AND COALESCE(p.taken_at, p.created_at) LIKE ?
+      `)
+      .get(likePrefix) as { c: number }
+  ).c;
+
+  const viewMetricsSql = "('album_view', 'subject_view', 'share_view', 'photo_view')";
+  const dlMetricsSql =
+    "('download_original', 'download_zip_album', 'download_zip_subject', 'download_zip_share', 'download_zip_all')";
+
+  const statsRow = db
+    .prepare(`
+      SELECT
+        COALESCE(SUM(CASE WHEN metric IN ${viewMetricsSql} THEN count ELSE 0 END), 0) AS views,
+        COALESCE(SUM(CASE WHEN metric IN ${dlMetricsSql} THEN count ELSE 0 END), 0) AS downloads
+      FROM site_stats_daily
+      WHERE day LIKE ?
+    `)
+    .get(likePrefix) as { views: number; downloads: number };
+
+  const topCameraRow = db
+    .prepare(`
+      SELECT TRIM(camera) AS name, COUNT(*) AS c
+      FROM photos
+      WHERE deleted_at IS NULL AND camera IS NOT NULL AND TRIM(camera) != '' AND COALESCE(taken_at, created_at) LIKE ?
+      GROUP BY TRIM(camera)
+      ORDER BY c DESC
+      LIMIT 1
+    `)
+    .get(likePrefix) as { name: string; c: number } | undefined;
+
+  const topLensRow = db
+    .prepare(`
+      SELECT TRIM(lens) AS name, COUNT(*) AS c
+      FROM photos
+      WHERE deleted_at IS NULL AND lens IS NOT NULL AND TRIM(lens) != '' AND COALESCE(taken_at, created_at) LIKE ?
+      GROUP BY TRIM(lens)
+      ORDER BY c DESC
+      LIMIT 1
+    `)
+    .get(likePrefix) as { name: string; c: number } | undefined;
+
+  const topCharRows = db
+    .prepare(`
+      SELECT
+        sc.id,
+        sc.name,
+        COUNT(DISTINCT d.photo_id) AS photoCount,
+        (
+          SELECT d2.crop_filename FROM subject_detections d2
+          WHERE d2.id = COALESCE(sc.cover_detection_id, MIN(d.id))
+          LIMIT 1
+        ) AS cropFilename
+      FROM subject_detections d
+      INNER JOIN subject_clusters sc ON sc.id = d.cluster_id
+      INNER JOIN photos p ON p.id = d.photo_id
+      WHERE p.deleted_at IS NULL AND sc.is_hidden = 0 AND COALESCE(p.taken_at, p.created_at) LIKE ?
+      GROUP BY sc.id
+      ORDER BY (CASE WHEN TRIM(sc.name) != '' THEN 1 ELSE 0 END) DESC, photoCount DESC
+      LIMIT 5
+    `)
+    .all(likePrefix) as unknown as Array<{
+    id: string;
+    name: string;
+    photoCount: number;
+    cropFilename: string | null;
+  }>;
+
+  const heroRow = db
+    .prepare(`
+      SELECT
+        p.id,
+        p.title,
+        (SELECT COUNT(*) FROM photo_likes l WHERE l.photo_id = p.id) AS likesCount
+      FROM photos p
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE p.deleted_at IS NULL
+        AND p.is_private = 0
+        AND (a.id IS NULL OR a.is_private = 0)
+        AND COALESCE(p.taken_at, p.created_at) LIKE ?
+      ORDER BY likesCount DESC, p.is_favorite DESC, COALESCE(p.taken_at, p.created_at) DESC
+      LIMIT 1
+    `)
+    .get(likePrefix) as { id: string; title: string; likesCount: number } | undefined;
+
+  const monthRows = db
+    .prepare(`
+      SELECT substr(COALESCE(taken_at, created_at), 6, 2) AS m, COUNT(*) AS c
+      FROM photos
+      WHERE deleted_at IS NULL AND COALESCE(taken_at, created_at) LIKE ?
+      GROUP BY m
+    `)
+    .all(likePrefix) as unknown as Array<{ m: string; c: number }>;
+
+  const monthlyCounts = Array.from({ length: 12 }, () => 0);
+  for (const row of monthRows) {
+    const idx = Number(row.m) - 1;
+    if (idx >= 0 && idx < 12) monthlyCounts[idx] = row.c;
+  }
+
+  return {
+    year,
+    siteName: about.siteName || 'фыр',
+    displayName: about.displayName || 'Фыр Фыр',
+    totalPhotos,
+    albumsCount,
+    eventsCount,
+    charactersCount,
+    totalLikes,
+    totalViews: statsRow?.views || 0,
+    totalDownloads: statsRow?.downloads || 0,
+    topCamera: topCameraRow?.name || null,
+    topLens: topLensRow?.name || null,
+    topCharacters: topCharRows.map((r) => ({
+      id: r.id,
+      name: r.name?.trim() || 'Персонаж',
+      photoCount: r.photoCount,
+      cropFilename: r.cropFilename || null,
+    })),
+    heroPhotoId: heroRow?.id || null,
+    heroPhotoTitle: heroRow?.title || '',
+    heroPhotoLikes: heroRow?.likesCount || 0,
+    monthlyCounts,
+  };
+}
+
+// ---- Lightweight Home Payload (avoids fetching all 3,000+ photos on /) ----
+
+export function getHomePayload(opts: {
+  isOwner: boolean;
+  includePrivate: boolean;
+  visitorId?: string;
+}): import('../shared/types.js').HomePayload {
+  const allowPrivate = opts.isOwner && opts.includePrivate;
+  const visibilitySql = allowPrivate ? ACTIVE_PHOTO_FILTER : PUBLIC_PHOTO_FILTER;
+
+  const recentRows = db
+    .prepare(`
+      SELECT p.*, a.name AS album_name, a.is_private AS album_is_private
+      FROM photos p
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE ${visibilitySql}
+      ORDER BY COALESCE(p.taken_at, p.created_at) DESC, p.created_at DESC
+      LIMIT 32
+    `)
+    .all() as unknown as PhotoRow[];
+
+  const randomRows = db
+    .prepare(`
+      SELECT p.*, a.name AS album_name, a.is_private AS album_is_private
+      FROM photos p
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE ${visibilitySql}
+      ORDER BY RANDOM()
+      LIMIT 24
+    `)
+    .all() as unknown as PhotoRow[];
+
+  const cameras = db
+    .prepare(`
+      SELECT TRIM(p.camera) AS name, COUNT(*) AS count
+      FROM photos p
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE ${visibilitySql} AND p.camera IS NOT NULL AND TRIM(p.camera) != ''
+      GROUP BY TRIM(p.camera)
+      ORDER BY count DESC
+      LIMIT 6
+    `)
+    .all() as unknown as Array<{ name: string; count: number }>;
+
+  const lenses = db
+    .prepare(`
+      SELECT TRIM(p.lens) AS name, COUNT(*) AS count
+      FROM photos p
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE ${visibilitySql} AND p.lens IS NOT NULL AND TRIM(p.lens) != ''
+      GROUP BY TRIM(p.lens)
+      ORDER BY count DESC
+      LIMIT 8
+    `)
+    .all() as unknown as Array<{ name: string; count: number }>;
+
+  const photos = attachPhotoLikes(
+    recentRows.map((r) => mapPhoto(r, opts.isOwner)),
+    opts.visitorId
+  );
+  const randomPhotos = attachPhotoLikes(
+    randomRows.map((r) => mapPhoto(r, opts.isOwner)),
+    opts.visitorId
+  );
+
+  return {
+    photos,
+    randomPhotos,
+    albums: listAlbums(opts.isOwner, opts.includePrivate),
+    counts: getCounts(opts.isOwner, opts.includePrivate),
+    cameras,
+    lenses,
+  };
+}
+
+// ---- SQLite Hot Backups (VACUUM INTO) & Health / Graceful Shutdown ----
+
+export interface SqliteBackupResult {
+  filePath: string;
+  filename: string;
+  sizeBytes: number;
+  keptCount: number;
+}
+
+export function getBackupsDir(): string {
+  return path.join(config.dataDir, 'backups');
+}
+
+export function listSqliteBackups(): Array<{ filename: string; sizeBytes: number; mtimeIso: string }> {
+  const dir = getBackupsDir();
+  if (!fs.existsSync(dir)) return [];
+  try {
+    return fs
+      .readdirSync(dir)
+      .filter((f) => /^fyr-.*\.sqlite$/i.test(f))
+      .map((filename) => {
+        const st = fs.statSync(path.join(dir, filename));
+        return { filename, sizeBytes: st.size, mtimeIso: st.mtime.toISOString() };
+      })
+      .sort((a, b) => b.filename.localeCompare(a.filename));
+  } catch {
+    return [];
+  }
+}
+
+export function runSqliteBackup(keepLast = 10): SqliteBackupResult {
+  const dir = getBackupsDir();
+  fs.mkdirSync(dir, { recursive: true });
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
+  const filename = `fyr-${stamp}.sqlite`;
+  const filePath = path.join(dir, filename);
+  const escaped = filePath.replace(/'/g, "''");
+  db.exec(`VACUUM INTO '${escaped}'`);
+  const st = fs.statSync(filePath);
+
+  // Rotate older backups
+  const all = listSqliteBackups();
+  if (all.length > keepLast) {
+    for (const old of all.slice(keepLast)) {
+      try {
+        fs.unlinkSync(path.join(dir, old.filename));
+      } catch {
+        // ignore
+      }
+    }
+  }
+  const keptCount = Math.min(all.length, keepLast);
+  return { filePath, filename, sizeBytes: st.size, keptCount };
+}
+
+export function getDbHealth(): {
+  ok: boolean;
+  dbSizeBytes: number;
+  walSizeBytes: number;
+  backupsCount: number;
+  lastBackup: string | null;
+} {
+  try {
+    db.prepare('SELECT 1').get();
+    const dbSizeBytes = fs.existsSync(config.dbPath) ? fs.statSync(config.dbPath).size : 0;
+    const walPath = `${config.dbPath}-wal`;
+    const walSizeBytes = fs.existsSync(walPath) ? fs.statSync(walPath).size : 0;
+    const backups = listSqliteBackups();
+    return {
+      ok: true,
+      dbSizeBytes,
+      walSizeBytes,
+      backupsCount: backups.length,
+      lastBackup: backups[0]?.filename ?? null,
+    };
+  } catch {
+    return { ok: false, dbSizeBytes: 0, walSizeBytes: 0, backupsCount: 0, lastBackup: null };
+  }
+}
+
+export function closeDatabaseGracefully(): void {
+  try {
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  } catch {
+    // ignore
+  }
+  try {
+    db.close();
+  } catch {
+    // ignore
+  }
 }

@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { UploadCloud } from 'lucide-react';
 import { api, DuplicateUploadError } from './api';
 import { AppNav, type AboutSubTab, type GallerySection, type MainTab } from './components/AppNav';
 import { HomeView } from './components/HomeView';
 import { Icon } from './components/m3/Icon';
 import { SiteFooter } from './components/SiteFooter';
-import { SharedPage } from './components/share/SharedPage';
 import { FilterRow, matchesFilters, NO_FILTERS, OrderSwitch, type PhotoFilters, type PhotoOrder } from './components/PhotoToolbar';
 import { EarlierWalks, FloatingToolbar } from './components/PhotosExtras';
 import { useWalks } from './components/walks';
@@ -14,39 +13,26 @@ import { PhotoGrid } from './components/PhotoGrid';
 import { SelectionBar } from './components/SelectionBar';
 import { Gear } from './components/search/SearchHome';
 import { ShapeStyles } from './components/search/shapes';
-import { AboutEditorModal } from './components/AboutEditorModal';
 import { AlbumHeader, type AlbumPhotoOrder } from './components/AlbumHeader';
-import { AlbumsView } from './components/AlbumsView';
 import type { AlbumFormValues } from './components/albums/AlbumFormDialog';
-import { SharesView } from './components/SharesView';
-import { ShareModal, type ShareTarget } from './components/ShareModal';
-import { MapView } from './components/MapView';
-import { SearchView, type SearchTrigger } from './components/SearchView';
-import { Lightbox } from './components/Lightbox';
-import { AboutPage } from './components/AboutPage';
-import { TrashView } from './components/TrashView';
-import { FursuitProfileView } from './components/FursuitProfileView';
-import { EventsView, type EventSavePayload } from './components/EventsView';
-import { PhotosWithMeView } from './components/PhotosWithMeView';
-import { GuestPhotoSubmitModal } from './components/GuestPhotoSubmitModal';
+import type { ShareTarget } from './components/ShareModal';
+import type { SearchTrigger } from './components/SearchView';
+import type { EventSavePayload } from './components/EventsView';
 import {
-  UploadModal,
   extractDroppedFiles,
   isArchiveFile,
   isExternalOsFileDrag,
   isUploadableImageFile,
   readSavedConcurrency,
   type UploadStartPayload,
-} from './components/UploadModal';
+} from './utils/uploadFiles';
 import {
   UploadProgressWidget,
   type UploadItemState,
   type UploadJobState,
 } from './components/UploadProgressWidget';
-import { HiddenAuthModal } from './components/HiddenAuthModal';
 import { ToastStack, type ToastMessage } from './components/Toast';
 import { ZipDownloadButton } from './components/ZipDownloadButton';
-import { ShortcutsModal } from './components/ShortcutsModal';
 import { hasOpenModalDialog, isEditableTarget } from './utils/keyboard';
 import type {
   AboutProfile,
@@ -55,6 +41,7 @@ import type {
   BentoTile,
   EventItem,
   GalleryCounts,
+  HomePayload,
   Photo,
   PhotoWithMe,
   SharedCollection,
@@ -62,6 +49,44 @@ import type {
   SubjectCluster,
   BatchPhotoPatch,
 } from '../shared/types';
+
+// Lazy-loaded heavy views & modals to keep initial bundle small & Leaflet/search/editors off critical path
+const SharedPage = lazy(() => import('./components/share/SharedPage').then((m) => ({ default: m.SharedPage })));
+const AboutEditorModal = lazy(() =>
+  import('./components/AboutEditorModal').then((m) => ({ default: m.AboutEditorModal }))
+);
+const AlbumsView = lazy(() => import('./components/AlbumsView').then((m) => ({ default: m.AlbumsView })));
+const SharesView = lazy(() => import('./components/SharesView').then((m) => ({ default: m.SharesView })));
+const ShareModal = lazy(() => import('./components/ShareModal').then((m) => ({ default: m.ShareModal })));
+const MapView = lazy(() => import('./components/MapView').then((m) => ({ default: m.MapView })));
+const SearchView = lazy(() => import('./components/SearchView').then((m) => ({ default: m.SearchView })));
+const Lightbox = lazy(() => import('./components/Lightbox').then((m) => ({ default: m.Lightbox })));
+const AboutPage = lazy(() => import('./components/AboutPage').then((m) => ({ default: m.AboutPage })));
+const TrashView = lazy(() => import('./components/TrashView').then((m) => ({ default: m.TrashView })));
+const StatsView = lazy(() => import('./components/StatsView').then((m) => ({ default: m.StatsView })));
+const FursuitProfileView = lazy(() =>
+  import('./components/FursuitProfileView').then((m) => ({ default: m.FursuitProfileView }))
+);
+const EventsView = lazy(() => import('./components/EventsView').then((m) => ({ default: m.EventsView })));
+const PhotosWithMeView = lazy(() =>
+  import('./components/PhotosWithMeView').then((m) => ({ default: m.PhotosWithMeView }))
+);
+const GuestPhotoSubmitModal = lazy(() =>
+  import('./components/GuestPhotoSubmitModal').then((m) => ({ default: m.GuestPhotoSubmitModal }))
+);
+const UploadModal = lazy(() => import('./components/UploadModal').then((m) => ({ default: m.UploadModal })));
+const HiddenAuthModal = lazy(() =>
+  import('./components/HiddenAuthModal').then((m) => ({ default: m.HiddenAuthModal }))
+);
+const ShortcutsModal = lazy(() => import('./components/ShortcutsModal').then((m) => ({ default: m.ShortcutsModal })));
+
+function ViewFallback() {
+  return (
+    <div className="py-12 flex items-center justify-center">
+      <div className="h-8 w-8 rounded-full border-2 border-[var(--md-primary)] border-t-transparent animate-spin" />
+    </div>
+  );
+}
 
 const FALLBACK_ABOUT: AboutProfile = {
   siteName: 'фыр',
@@ -164,6 +189,9 @@ function parsePathname(pathname: string): ParsedRoute {
   }
   if (clean === '/trash') {
     return { ...base, section: 'trash' };
+  }
+  if (clean === '/stats') {
+    return { ...base, section: 'stats' };
   }
   if (clean.startsWith('/photo/')) {
     const id = decodeURIComponent(clean.slice('/photo/'.length));
@@ -560,7 +588,10 @@ export default function App() {
     if (
       authLoaded &&
       !auth.isOwner &&
-      (route.section === 'private' || route.section === 'shares' || route.section === 'trash')
+      (route.section === 'private' ||
+        route.section === 'shares' ||
+        route.section === 'trash' ||
+        route.section === 'stats')
     ) {
       navigate('/', true);
     }
@@ -598,6 +629,7 @@ export default function App() {
     else if (effectiveSection === 'private') document.title = `${about.siteName} — скрытое`;
     else if (effectiveSection === 'shares') document.title = `${about.siteName} — ссылки`;
     else if (effectiveSection === 'trash') document.title = `${about.siteName} — корзина`;
+    else if (effectiveSection === 'stats') document.title = `${about.siteName} — статистика`;
     else if (effectiveSection === 'all') document.title = `${about.siteName} — фото`;
     else document.title = about.siteName;
   }, [about.siteName, route.tab, route.aboutSubTab, effectiveSection]);
@@ -814,9 +846,35 @@ export default function App() {
   }, [hidePrivate]);
 
   const photosCacheRef = useRef<Map<string, Photo[]>>(new Map());
+  const [homeData, setHomeData] = useState<HomePayload | null>(null);
+  const [loadingHome, setLoadingHome] = useState(false);
+
+  const loadHome = useCallback(async () => {
+    setLoadingHome(true);
+    try {
+      const data = await api.getHome(hidePrivate);
+      setHomeData(data);
+      setAlbums(data.albums);
+      setCounts(data.counts);
+      setLoadingAlbums(false);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Ошибка загрузки главной', 'error');
+    } finally {
+      setLoadingHome(false);
+    }
+  }, [hidePrivate, pushToast]);
 
   const mutatePhotosLocal = useCallback((updater: (list: Photo[]) => Photo[], invalidateAllCaches = false) => {
     setPhotos((prev) => updater(prev));
+    setHomeData((prev) =>
+      prev
+        ? {
+            ...prev,
+            photos: updater(prev.photos),
+            randomPhotos: updater(prev.randomPhotos),
+          }
+        : prev
+    );
     if (invalidateAllCaches) {
       photosCacheRef.current.clear();
     } else {
@@ -933,13 +991,23 @@ export default function App() {
       route.tab === 'gallery' &&
       !route.shareColToken &&
       !route.shareToken &&
+      effectiveSection === 'home'
+    ) {
+      void loadHome();
+      return;
+    }
+    if (
+      route.tab === 'gallery' &&
+      !route.shareColToken &&
+      !route.shareToken &&
       effectiveSection !== 'shares' &&
       effectiveSection !== 'search' &&
+      effectiveSection !== 'stats' &&
       (effectiveSection !== 'albums' || route.albumId)
     ) {
       void loadPhotos();
     }
-  }, [route.tab, effectiveSection, route.albumId, route.shareColToken, route.shareToken, loadPhotos, auth.isOwner]);
+  }, [route.tab, effectiveSection, route.albumId, route.shareColToken, route.shareToken, loadHome, loadPhotos, auth.isOwner]);
 
   // Fetch shared album or multi-photo collection on /share/:token
   useEffect(() => {
@@ -1003,7 +1071,9 @@ export default function App() {
     if (route.photoId) {
       const inList =
         searchActivePhotos.find((p) => p.id === route.photoId) ||
-        photos.find((p) => p.id === route.photoId);
+        photos.find((p) => p.id === route.photoId) ||
+        homeData?.photos.find((p) => p.id === route.photoId) ||
+        homeData?.randomPhotos.find((p) => p.id === route.photoId);
       if (inList) {
         setDirectPhoto(inList);
         return;
@@ -1037,11 +1107,13 @@ export default function App() {
       return (
         searchActivePhotos.find((p) => p.id === route.photoId) ||
         photos.find((p) => p.id === route.photoId) ||
+        homeData?.photos.find((p) => p.id === route.photoId) ||
+        homeData?.randomPhotos.find((p) => p.id === route.photoId) ||
         directPhoto
       );
     }
     return null;
-  }, [route.photoId, route.shareToken, route.shareColToken, sharedColLightboxId, sharedCollection, searchActivePhotos, photos, directPhoto]);
+  }, [route.photoId, route.shareToken, route.shareColToken, sharedColLightboxId, sharedCollection, searchActivePhotos, photos, homeData, directPhoto]);
 
   const handleOpenPhoto = useCallback(
     (photo: Photo) => {
@@ -1111,8 +1183,11 @@ export default function App() {
   };
   const walks = useWalks(albums, photos);
 
+  const homeSourcePhotos = homeData?.photos ?? photos;
+  const homeRandomPhotos = homeData?.randomPhotos ?? shuffled;
+
   const galleryList = useMemo(() => {
-    if (effectiveSection === 'home') return homeOrder === 'random' ? shuffled : photos;
+    if (effectiveSection === 'home') return homeOrder === 'random' ? homeRandomPhotos : homeSourcePhotos;
     if (route.albumId) return albumOrder === 'random' ? shuffled : photos;
     if (!isPhotosPage) return photos;
     const base = photoOrder === 'random' ? shuffled : photos;
@@ -1120,7 +1195,7 @@ export default function App() {
     return base.filter(
       (p) => matchesFilters(p, filters) && (!filters.subjectId || Boolean(subjectPhotoIds?.has(p.id)))
     );
-  }, [effectiveSection, homeOrder, route.albumId, albumOrder, isPhotosPage, photoOrder, photos, shuffled, filters, hasFilters, subjectPhotoIds]);
+  }, [effectiveSection, homeOrder, homeRandomPhotos, homeSourcePhotos, route.albumId, albumOrder, isPhotosPage, photoOrder, photos, shuffled, filters, hasFilters, subjectPhotoIds]);
 
   const homeFeed = useMemo(() => galleryList.slice(0, 24), [galleryList]);
 
@@ -1440,6 +1515,7 @@ export default function App() {
       route.section === 'private' ||
       route.section === 'shares' ||
       route.section === 'trash' ||
+      route.section === 'stats' ||
       activeAlbum?.isPrivate ||
       route.photoId
     ) {
@@ -2494,6 +2570,7 @@ export default function App() {
       )}
 
       {route.shareColToken ? (
+        <Suspense fallback={<ViewFallback />}>
         <SharedPage
           token={route.shareColToken}
           tab={route.tab}
@@ -2523,9 +2600,12 @@ export default function App() {
         >
           {route.tab === 'about' && renderAboutContent(true)}
         </SharedPage>
+        </Suspense>
       ) : route.tab === 'about' ? (
         <div className="flex-1 flex flex-col pb-20 md:pb-0">
-          <main className="flex-1 w-full max-w-[1328px] mx-auto">{renderAboutContent(false)}</main>
+          <main className="flex-1 w-full max-w-[1328px] mx-auto">
+            <Suspense fallback={<ViewFallback />}>{renderAboutContent(false)}</Suspense>
+          </main>
           <SiteFooter />
         </div>
       ) : (
@@ -2540,16 +2620,18 @@ export default function App() {
                 <HomeView
                   about={about}
                   albums={albums}
-                  photos={photos}
+                  photos={homeSourcePhotos}
                   counts={counts}
                   hidePrivate={hidePrivate}
                   onNavigate={(p) => navigate(p)}
                 />
                 <ShapeStyles />
                 <Gear
-                  photos={photos}
+                  photos={homeSourcePhotos}
                   cameras={[]}
                   lenses={[]}
+                  cameraStats={homeData?.cameras}
+                  lensStats={homeData?.lenses}
                   onCamera={(camera) => openPhotosBy({ camera })}
                   onLens={(lens) => openPhotosBy({ lens })}
                 />
@@ -2577,7 +2659,7 @@ export default function App() {
                   <PhotoGrid
                     key={homeOrder}
                     photos={homeFeed}
-                    loading={loadingPhotos}
+                    loading={loadingHome && homeFeed.length === 0}
                     isOwner={auth.isOwner}
                     showExifOverlay={showExifOverlay}
                     groupMode="flat"
@@ -2610,68 +2692,82 @@ export default function App() {
                 </section>
               </div>
             ) : effectiveSection === 'trash' && auth.isOwner ? (
-              <TrashView
-                photos={photos}
-                loading={loadingPhotos}
-                onRestorePhoto={handleRestorePhoto}
-                onRestoreAll={handleRestoreAllTrash}
-                onDeletePermanent={handleDeletePhotoPermanent}
-                onEmptyTrash={handleEmptyTrash}
-              />
+              <Suspense fallback={<ViewFallback />}>
+                <TrashView
+                  photos={photos}
+                  loading={loadingPhotos}
+                  onRestorePhoto={handleRestorePhoto}
+                  onRestoreAll={handleRestoreAllTrash}
+                  onDeletePermanent={handleDeletePhotoPermanent}
+                  onEmptyTrash={handleEmptyTrash}
+                />
+              </Suspense>
+            ) : effectiveSection === 'stats' && auth.isOwner ? (
+              <Suspense fallback={<ViewFallback />}>
+                <StatsView onNavigate={(p) => navigate(p)} onToast={pushToast} />
+              </Suspense>
             ) : effectiveSection === 'shares' && auth.isOwner ? (
-              <SharesView
-                shares={shares}
-                loading={loadingShares}
-                onCopyLink={(token) => {
-                  const full = `${window.location.origin}/share/${token}`;
-                  void navigator.clipboard.writeText(full).then(() => pushToast('Ссылка скопирована'));
-                }}
-                onOpenLink={(token) => navigate(`/share/${token}`)}
-                onDeleteShare={handleDeleteShare}
-                onCreated={() => void loadCountsAndAlbums()}
-              />
+              <Suspense fallback={<ViewFallback />}>
+                <SharesView
+                  shares={shares}
+                  loading={loadingShares}
+                  onCopyLink={(token) => {
+                    const full = `${window.location.origin}/share/${token}`;
+                    void navigator.clipboard.writeText(full).then(() => pushToast('Ссылка скопирована'));
+                  }}
+                  onOpenLink={(token) => navigate(`/share/${token}`)}
+                  onDeleteShare={handleDeleteShare}
+                  onCreated={() => void loadCountsAndAlbums()}
+                />
+              </Suspense>
             ) : effectiveSection === 'search' ? (
-              <SearchView
-                albums={albums}
-                isOwner={auth.isOwner}
-                hidePrivate={hidePrivate}
-                showExifOverlay={showExifOverlay}
-                selectedIds={selectedIds}
-                selectionMode={selectionMode}
-                activeSubjectId={route.subjectId}
-                onSelectSubject={(id) =>
-                  navigate(
-                    id ? `/search/person/${encodeURIComponent(id)}` : '/search',
-                    id ? undefined : { restoreScroll: true }
-                  )
-                }
-                externalTrigger={searchTrigger}
-                onConsumeTrigger={() => setSearchTrigger(null)}
-                onActivePhotosChange={setSearchActivePhotos}
-                onOpenPhoto={handleOpenPhoto}
-                onToggleSelect={handleToggleSelect}
-                onToggleSelectGroup={handleToggleSelectGroup}
-                onToggleFavorite={handleToggleFavoriteVoid}
-                onToast={pushToast}
-              />
+              <Suspense fallback={<ViewFallback />}>
+                <SearchView
+                  albums={albums}
+                  isOwner={auth.isOwner}
+                  hidePrivate={hidePrivate}
+                  showExifOverlay={showExifOverlay}
+                  selectedIds={selectedIds}
+                  selectionMode={selectionMode}
+                  activeSubjectId={route.subjectId}
+                  onSelectSubject={(id) =>
+                    navigate(
+                      id ? `/search/person/${encodeURIComponent(id)}` : '/search',
+                      id ? undefined : { restoreScroll: true }
+                    )
+                  }
+                  externalTrigger={searchTrigger}
+                  onConsumeTrigger={() => setSearchTrigger(null)}
+                  onActivePhotosChange={setSearchActivePhotos}
+                  onOpenPhoto={handleOpenPhoto}
+                  onToggleSelect={handleToggleSelect}
+                  onToggleSelectGroup={handleToggleSelectGroup}
+                  onToggleFavorite={handleToggleFavoriteVoid}
+                  onToast={pushToast}
+                />
+              </Suspense>
             ) : effectiveSection === 'albums' && !route.albumId ? (
-              <AlbumsView
-                albums={albums}
-                loading={loadingAlbums}
-                isOwner={auth.isOwner}
-                hidePrivate={hidePrivate}
-                onOpenAlbum={(album) => navigate(`/albums/${album.id}`)}
-                onShareAlbum={handleShareAlbum}
-                onCreateAlbum={handleCreateAlbum}
-                onUpdateAlbum={handleUpdateAlbum}
-                onDeleteAlbum={handleDeleteAlbum}
-              />
+              <Suspense fallback={<ViewFallback />}>
+                <AlbumsView
+                  albums={albums}
+                  loading={loadingAlbums}
+                  isOwner={auth.isOwner}
+                  hidePrivate={hidePrivate}
+                  onOpenAlbum={(album) => navigate(`/albums/${album.id}`)}
+                  onShareAlbum={handleShareAlbum}
+                  onCreateAlbum={handleCreateAlbum}
+                  onUpdateAlbum={handleUpdateAlbum}
+                  onDeleteAlbum={handleDeleteAlbum}
+                />
+              </Suspense>
             ) : effectiveSection === 'map' && !route.albumId ? (
-              <MapView
-                photos={photos}
-                theme={theme}
-                onOpenPhoto={handleOpenPhoto}
-              />
+              <Suspense fallback={<ViewFallback />}>
+                <MapView
+                  photos={photos}
+                  theme={theme}
+                  onOpenPhoto={handleOpenPhoto}
+                />
+              </Suspense>
             ) : (
               <div className="space-y-5">
                 {isPhotosPage && (
@@ -2694,6 +2790,73 @@ export default function App() {
                         <FilterRow photos={photos} people={people} filters={filters} onChange={setFilters} />
                       </div>
                       <OrderSwitch value={photoOrder} onChange={setPhotoOrder} />
+                    </div>
+                  </div>
+                )}
+                {!route.albumId && effectiveSection === 'favorites' && (
+                  <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
+                    <div>
+                      <h1 className="font-brand text-[29px] md:text-[36px]">Избранное</h1>
+                      <p className="text-sm mt-0.5" style={{ color: 'var(--text-2)' }}>
+                        {galleryList.length > 0 ? `${galleryList.length} фото` : 'Отмеченные лучшие кадры'}
+                      </p>
+                    </div>
+                    {galleryList.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectionMode((v) => !v)}
+                        className="h-10 px-4 rounded-full text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
+                        style={
+                          selectionMode
+                            ? { background: 'var(--md-primary)', color: 'var(--md-on-primary)' }
+                            : { background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }
+                        }
+                      >
+                        <Icon name="check" size={18} />
+                        <span>{selectionMode ? 'Готово' : 'Выбрать'}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+                {!route.albumId && effectiveSection === 'private' && auth.isOwner && (
+                  <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
+                    <div>
+                      <h1 className="font-brand text-[29px] md:text-[36px]">Скрытые</h1>
+                      <p className="text-sm mt-0.5" style={{ color: 'var(--text-2)' }}>
+                        {hidePrivate
+                          ? 'Показ скрытых кадров временно отключён'
+                          : galleryList.length > 0
+                            ? `${galleryList.length} фото · видны только владельцу`
+                            : 'Скрытый архив владельца'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {hidePrivate && (
+                        <button
+                          type="button"
+                          onClick={() => setHidePrivate(false)}
+                          className="h-10 px-4 rounded-full text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
+                          style={{ background: 'var(--md-primary)', color: 'var(--md-on-primary)' }}
+                        >
+                          <Icon name="eye" size={18} />
+                          <span>Показать скрытые</span>
+                        </button>
+                      )}
+                      {galleryList.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectionMode((v) => !v)}
+                          className="h-10 px-4 rounded-full text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
+                          style={
+                            selectionMode
+                              ? { background: 'var(--md-primary)', color: 'var(--md-on-primary)' }
+                              : { background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }
+                          }
+                        >
+                          <Icon name="check" size={18} />
+                          <span>{selectionMode ? 'Готово' : 'Выбрать'}</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -2757,7 +2920,7 @@ export default function App() {
               </div>
             )}
           </main>
-          {!['map', 'private', 'shares', 'trash'].includes(effectiveSection) && <SiteFooter />}
+          {!['map', 'private', 'shares', 'trash', 'stats'].includes(effectiveSection) && <SiteFooter />}
         </div>
       )}
       </div>
@@ -2807,113 +2970,129 @@ export default function App() {
         />
       )}
 
-      <Lightbox
-        photos={route.shareColToken ? sharedCollection?.photos || [] : route.shareToken ? [] : activePhotoList}
-        currentPhoto={currentLightboxPhoto}
-        albums={albums}
-        theme={theme}
-        isOwner={auth.isOwner && !route.shareToken && !route.shareColToken}
-        allowDownload={route.shareColToken ? sharedCollection?.allowDownload !== false : true}
-        allowMetadata={route.shareColToken ? sharedCollection?.showMetadata !== false : true}
-        allowAlbumLink={!route.shareColToken && !route.shareToken}
-        onFindSimilar={
-          !route.shareColToken && !route.shareToken
-            ? (p) => {
-                setSearchTrigger({ kind: 'similar', photo: p, ts: Date.now() });
-                navigate('/search');
+      <Suspense fallback={null}>
+        {currentLightboxPhoto && (
+          <Lightbox
+            photos={route.shareColToken ? sharedCollection?.photos || [] : route.shareToken ? [] : activePhotoList}
+            currentPhoto={currentLightboxPhoto}
+            albums={albums}
+            theme={theme}
+            isOwner={auth.isOwner && !route.shareToken && !route.shareColToken}
+            allowDownload={route.shareColToken ? sharedCollection?.allowDownload !== false : true}
+            allowMetadata={route.shareColToken ? sharedCollection?.showMetadata !== false : true}
+            allowAlbumLink={!route.shareColToken && !route.shareToken}
+            onFindSimilar={
+              !route.shareColToken && !route.shareToken
+                ? (p) => {
+                    setSearchTrigger({ kind: 'similar', photo: p, ts: Date.now() });
+                    navigate('/search');
+                  }
+                : undefined
+            }
+            onOpenSubject={
+              !route.shareColToken && !route.shareToken
+                ? (clusterId) => {
+                    navigate(`/search/person/${encodeURIComponent(clusterId)}`);
+                  }
+                : undefined
+            }
+            onClose={() => {
+              if (route.shareColToken) {
+                setSharedColLightboxId(null);
+                if (sharedCollection?.kind === 'photo') navigate('/');
+              } else {
+                handleCloseLightbox();
               }
-            : undefined
-        }
-        onOpenSubject={
-          !route.shareColToken && !route.shareToken
-            ? (clusterId) => {
-                navigate(`/search/person/${encodeURIComponent(clusterId)}`);
-              }
-            : undefined
-        }
-        onClose={() => {
-          if (route.shareColToken) {
-            setSharedColLightboxId(null);
-            if (sharedCollection?.kind === 'photo') navigate('/');
-          } else {
-            handleCloseLightbox();
-          }
-        }}
-        onNavigate={(id) => {
-          if (route.shareColToken) setSharedColLightboxId(id);
-          else navigate(`/photo/${id}`, true);
-        }}
-        onSharePhoto={handleSharePhoto}
-        onRevokeShare={handleRevokeShare}
-        onCopyPhoto={handleCopyPhoto}
-        onCreateAlbum={handleCreateAlbum}
-        onUpdatePhoto={handleUpdatePhoto}
-        onSetAlbumCover={handleSetAlbumCover}
-        onDeletePhoto={handleDeletePhoto}
-      />
+            }}
+            onNavigate={(id) => {
+              if (route.shareColToken) setSharedColLightboxId(id);
+              else navigate(`/photo/${id}`, true);
+            }}
+            onSharePhoto={handleSharePhoto}
+            onRevokeShare={handleRevokeShare}
+            onCopyPhoto={handleCopyPhoto}
+            onCreateAlbum={handleCreateAlbum}
+            onUpdatePhoto={handleUpdatePhoto}
+            onSetAlbumCover={handleSetAlbumCover}
+            onDeletePhoto={handleDeletePhoto}
+          />
+        )}
 
-      <AboutEditorModal
-        open={aboutEditorOpen && auth.isOwner && aboutLoaded}
-        initialTab="profile"
-        profile={about}
-        onClose={() => setAboutEditorOpen(false)}
-        onSaveProfile={handleSaveAbout}
-        onUploadAvatar={handleUploadAvatar}
-        onDeleteAvatar={handleDeleteAvatar}
-        onUploadRefSheet={handleUploadRefSheet}
-        onDeleteRefSheet={handleDeleteRefSheet}
-      />
+        {aboutEditorOpen && auth.isOwner && aboutLoaded && (
+          <AboutEditorModal
+            open={true}
+            initialTab="profile"
+            profile={about}
+            onClose={() => setAboutEditorOpen(false)}
+            onSaveProfile={handleSaveAbout}
+            onUploadAvatar={handleUploadAvatar}
+            onDeleteAvatar={handleDeleteAvatar}
+            onUploadRefSheet={handleUploadRefSheet}
+            onDeleteRefSheet={handleDeleteRefSheet}
+          />
+        )}
 
-      <ShareModal
-        target={shareModalTarget}
-        onClose={() => setShareModalTarget(null)}
-        onCreated={() => {
-          void loadCountsAndAlbums();
-          if (route.section === 'shares') void loadShares();
-        }}
-        onCopySuccess={(msg) => pushToast(msg)}
-      />
+        {shareModalTarget && (
+          <ShareModal
+            target={shareModalTarget}
+            onClose={() => setShareModalTarget(null)}
+            onCreated={() => {
+              void loadCountsAndAlbums();
+              if (route.section === 'shares') void loadShares();
+            }}
+            onCopySuccess={(msg) => pushToast(msg)}
+          />
+        )}
 
-      <UploadModal
-        open={uploadOpen}
-        albums={albums}
-        theme={theme}
-        defaultAlbumId={route.albumId}
-        onClose={() => setUploadOpen(false)}
-        onCreateAlbum={handleCreateAlbum}
-        onStartUpload={handleStartUpload}
-      />
+        {uploadOpen && (
+          <UploadModal
+            open={true}
+            albums={albums}
+            theme={theme}
+            defaultAlbumId={route.albumId}
+            onClose={() => setUploadOpen(false)}
+            onCreateAlbum={handleCreateAlbum}
+            onStartUpload={handleStartUpload}
+          />
+        )}
 
-      <GuestPhotoSubmitModal
-        open={submitWithMeOpen}
-        events={events}
-        isOwner={auth.isOwner}
-        defaultEventId={selectedWithMeEventId}
-        initialFiles={submitWithMeInitialFiles}
-        onConsumeInitialFiles={() => setSubmitWithMeInitialFiles([])}
-        onClose={() => {
-          setSubmitWithMeOpen(false);
-          setSubmitWithMeInitialFiles([]);
-        }}
-        onSubmitted={handleWithMeSubmitted}
-      />
+        {submitWithMeOpen && (
+          <GuestPhotoSubmitModal
+            open={true}
+            events={events}
+            isOwner={auth.isOwner}
+            defaultEventId={selectedWithMeEventId}
+            initialFiles={submitWithMeInitialFiles}
+            onConsumeInitialFiles={() => setSubmitWithMeInitialFiles([])}
+            onClose={() => {
+              setSubmitWithMeOpen(false);
+              setSubmitWithMeInitialFiles([]);
+            }}
+            onSubmitted={handleWithMeSubmitted}
+          />
+        )}
+
+        {authModalOpen && (
+          <HiddenAuthModal
+            open={true}
+            auth={auth}
+            onClose={() => setAuthModalOpen(false)}
+            onAuthenticated={() => void handleAuthenticated()}
+          />
+        )}
+
+        {shortcutsOpen && (
+          <ShortcutsModal
+            open={true}
+            isOwner={auth.isOwner}
+            onClose={() => setShortcutsOpen(false)}
+          />
+        )}
+      </Suspense>
 
       <UploadProgressWidget
         job={uploadJob}
         onDismiss={() => setUploadJob(null)}
-      />
-
-      <HiddenAuthModal
-        open={authModalOpen}
-        auth={auth}
-        onClose={() => setAuthModalOpen(false)}
-        onAuthenticated={() => void handleAuthenticated()}
-      />
-
-      <ShortcutsModal
-        open={shortcutsOpen}
-        isOwner={auth.isOwner}
-        onClose={() => setShortcutsOpen(false)}
       />
 
       <ToastStack

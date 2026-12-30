@@ -290,12 +290,13 @@ export function TimelineScrubber({
       >
         {/* Full-height flush-right timeline track */}
         <div
-          className="pointer-events-none absolute right-0 top-0 bottom-0 transition-[width,background-color] duration-150 border-l"
+          className="pointer-events-none absolute right-0 top-0 bottom-0 transition-[width,background-color,opacity] duration-150"
           style={{
-            width: desktopEngaged ? '24px' : '20px',
-            backgroundColor: desktopEngaged ? 'var(--surface)' : 'var(--surface-2)',
-            borderColor: desktopEngaged ? 'var(--border-strong)' : 'var(--border)',
-            opacity: desktopEngaged ? 0.96 : 0.78,
+            width: desktopEngaged ? '22px' : '16px',
+            backgroundColor: desktopEngaged
+              ? 'var(--md-surface-container-high)'
+              : 'var(--md-surface-container)',
+            opacity: desktopEngaged ? 0.94 : 0.72,
           }}
         />
 
@@ -303,11 +304,11 @@ export function TimelineScrubber({
         {railMarkers.months.map((m) => (
           <span
             key={m.key}
-            className="pointer-events-none absolute right-1 -translate-y-1/2 h-[1px] rounded-full transition-all duration-150"
+            className="pointer-events-none absolute right-1 -translate-y-1/2 h-[2px] rounded-full transition-all duration-150"
             style={{
               top: `calc(4px + ${m.ratio} * (100% - 8px))`,
-              width: desktopEngaged ? '10px' : '7px',
-              backgroundColor: 'var(--muted)',
+              width: desktopEngaged ? '9px' : '6px',
+              backgroundColor: 'var(--md-outline)',
               opacity: desktopEngaged ? 0.55 : 0.35,
             }}
           />
@@ -324,24 +325,25 @@ export function TimelineScrubber({
             >
               {(desktopEngaged || isCurrentYear) && (
                 <span
-                  className="mr-1.5 px-1.5 py-0.5 rounded-md border text-[10px] font-mono tabular-nums transition-all duration-150 shadow-sm backdrop-blur-md"
+                  className="mr-2 px-2 py-0.5 rounded-full text-xs tabular-nums transition-all duration-150"
                   style={{
-                    color: isCurrentYear ? 'var(--accent)' : 'var(--text-2)',
-                    backgroundColor: 'var(--surface)',
-                    borderColor: isCurrentYear ? 'var(--accent-border)' : 'var(--border)',
+                    color: isCurrentYear ? 'var(--md-on-secondary-container)' : 'var(--text-2)',
+                    backgroundColor: isCurrentYear
+                      ? 'var(--md-secondary-container)'
+                      : 'var(--md-surface-container-highest)',
                     fontWeight: isCurrentYear ? 600 : 500,
-                    opacity: desktopEngaged ? 1 : 0.85,
+                    opacity: desktopEngaged ? 1 : 0.88,
                   }}
                 >
                   {y.year}
                 </span>
               )}
               <span
-                className="h-[1.5px] rounded-l-full shrink-0 transition-all duration-150"
+                className="h-[2px] rounded-l-full shrink-0 transition-all duration-150"
                 style={{
-                  width: desktopEngaged ? '24px' : '20px',
-                  backgroundColor: isCurrentYear ? 'var(--accent)' : 'var(--border-strong)',
-                  opacity: isCurrentYear ? 0.9 : 0.7,
+                  width: desktopEngaged ? '22px' : '16px',
+                  backgroundColor: isCurrentYear ? 'var(--md-primary)' : 'var(--md-outline-variant)',
+                  opacity: isCurrentYear ? 0.9 : 0.75,
                 }}
               />
             </div>
@@ -353,10 +355,9 @@ export function TimelineScrubber({
           className="pointer-events-none absolute right-0 -translate-y-1/2 rounded-l-full transition-[width,height] duration-100"
           style={{
             top: `calc(2px + ${progress} * (100% - 4px))`,
-            width: desktopEngaged ? '28px' : '22px',
+            width: desktopEngaged ? '26px' : '20px',
             height: draggingDesktop ? '4px' : '3px',
-            backgroundColor: 'var(--accent)',
-            boxShadow: '0 0 8px var(--accent)',
+            backgroundColor: 'var(--md-primary)',
           }}
         />
 
@@ -366,10 +367,10 @@ export function TimelineScrubber({
             className="pointer-events-none absolute right-0 -translate-y-1/2 rounded-l-full"
             style={{
               top: `calc(2px + ${hoverRatio} * (100% - 4px))`,
-              width: '24px',
+              width: '22px',
               height: '2px',
               backgroundColor: 'var(--text)',
-              opacity: 0.45,
+              opacity: 0.4,
             }}
           />
         )}
@@ -383,16 +384,20 @@ export function TimelineScrubber({
             }}
           >
             <div
-              className="px-3 py-1.5 rounded-full border shadow-xl backdrop-blur-xl whitespace-nowrap flex items-center gap-2"
+              className="px-3.5 py-2 rounded-full shadow-lg whitespace-nowrap flex items-center gap-2"
               style={{
-                backgroundColor: 'var(--surface)',
-                borderColor: draggingDesktop ? 'var(--accent)' : 'var(--border-strong)',
-                color: 'var(--text)',
+                backgroundColor: draggingDesktop
+                  ? 'var(--md-primary)'
+                  : 'var(--md-surface-container-highest)',
+                color: draggingDesktop ? 'var(--md-on-primary)' : 'var(--text)',
               }}
             >
-              <span className="text-xs font-semibold">{desktopTooltip.label}</span>
+              <span className="text-xs font-medium">{desktopTooltip.label}</span>
               {isDateGrouped && desktopTooltip.count > 0 && (
-                <span className="text-[10px] font-mono tabular-nums" style={{ color: 'var(--muted)' }}>
+                <span
+                  className="text-xs tabular-nums"
+                  style={{ opacity: draggingDesktop ? 0.85 : 0.7 }}
+                >
                   {desktopTooltip.count}
                 </span>
               )}
@@ -404,15 +409,14 @@ export function TimelineScrubber({
       {/* Mobile Touch Thumb Scrubber — always visible along right edge, comfortable thumb grip + date bubble */}
       <div
         ref={mobileRailRef}
-        className="md:hidden fixed right-0 top-[72px] bottom-[76px] w-10 z-30 pointer-events-none select-none"
+        className="md:hidden fixed right-0 top-[72px] bottom-[88px] w-10 z-30 pointer-events-none select-none"
       >
         {/* Subtle full-height edge track so scroll position is always clear */}
         <div
-          className="pointer-events-none absolute right-0 top-0 bottom-0 w-[5px] border-l transition-opacity duration-200"
+          className="pointer-events-none absolute right-0 top-0 bottom-0 w-[4px] rounded-l-full transition-opacity duration-200"
           style={{
-            backgroundColor: 'var(--surface-2)',
-            borderColor: 'var(--border)',
-            opacity: draggingMobile || mobileAwake ? 0.85 : 0.45,
+            backgroundColor: 'var(--md-surface-container-highest)',
+            opacity: draggingMobile || mobileAwake ? 0.85 : 0.35,
           }}
         />
 
@@ -450,35 +454,35 @@ export function TimelineScrubber({
             setDraggingMobile(false);
             wakeMobileHandle();
           }}
-          className="pointer-events-auto touch-none absolute right-0 -translate-y-1/2 w-7 h-11 rounded-l-2xl border border-r-0 shadow-lg backdrop-blur-xl flex items-center justify-center cursor-grab active:cursor-grabbing transition-[opacity,background-color,border-color,width] duration-150"
+          className="pointer-events-auto touch-none absolute right-0 -translate-y-1/2 h-12 rounded-l-full shadow-lg flex items-center justify-center cursor-grab active:cursor-grabbing transition-[opacity,background-color,width] duration-150"
           style={{
-            top: `clamp(22px, ${progress * 100}%, calc(100% - 22px))`,
-            width: draggingMobile ? '34px' : '28px',
+            top: `clamp(24px, ${progress * 100}%, calc(100% - 24px))`,
+            width: draggingMobile ? '36px' : '28px',
             // В самом верху ручка легла бы на кнопки шапки; она появляется с началом прокрутки
-            opacity: draggingMobile || mobileAwake ? 1 : progress < 0.005 ? 0 : 0.72,
+            opacity: draggingMobile || mobileAwake ? 1 : progress < 0.005 ? 0 : 0.78,
             pointerEvents: !draggingMobile && !mobileAwake && progress < 0.005 ? 'none' : undefined,
-            backgroundColor: draggingMobile ? 'var(--accent)' : 'var(--surface)',
-            borderColor: draggingMobile ? 'var(--accent)' : 'var(--border-strong)',
-            color: draggingMobile ? 'var(--accent-fg)' : 'var(--text-2)',
+            backgroundColor: draggingMobile
+              ? 'var(--md-primary)'
+              : 'var(--md-surface-container-highest)',
+            color: draggingMobile ? 'var(--md-on-primary)' : 'var(--text)',
           }}
         >
-          <GripVertical className="w-3.5 h-3.5" />
+          <GripVertical className="w-4 h-4" />
         </div>
 
         {/* Readable date bubble to the left of the thumb while scrubbing */}
         {draggingMobile && (
           <div
-            className="pointer-events-none absolute right-10 -translate-y-1/2 px-3.5 py-2 rounded-2xl border shadow-2xl backdrop-blur-xl whitespace-nowrap"
+            className="pointer-events-none absolute right-11 -translate-y-1/2 px-4 py-2 rounded-2xl shadow-xl whitespace-nowrap"
             style={{
               top: `clamp(24px, ${progress * 100}%, calc(100% - 24px))`,
-              backgroundColor: 'var(--surface)',
-              borderColor: 'var(--accent)',
-              color: 'var(--text)',
+              backgroundColor: 'var(--md-primary)',
+              color: 'var(--md-on-primary)',
             }}
           >
-            <div className="text-xs font-semibold leading-tight">{mobileTooltip.shortLabel}</div>
+            <div className="text-xs font-medium leading-tight">{mobileTooltip.shortLabel}</div>
             {isDateGrouped && mobileTooltip.count > 0 && (
-              <div className="text-[10px] font-mono mt-0.5" style={{ color: 'var(--muted)' }}>
+              <div className="text-[11px] tabular-nums opacity-85 mt-0.5">
                 {mobileTooltip.count} фото
               </div>
             )}

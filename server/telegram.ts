@@ -40,6 +40,7 @@ import {
   rejectWithMeBatchRows,
   resolveSubjectReport,
   revokeAlbumShareToken,
+  runSqliteBackup,
   saveStoredEventLlmSettings,
   updateAlbum,
   updateEvent,
@@ -447,6 +448,7 @@ async function registerBotCommands(): Promise<void> {
       { command: 'events', description: 'Ивенты («Где встретить»)' },
       { command: 'ai', description: 'AI-индекс, кластеры и модели' },
       { command: 'find', description: 'Умный поиск фото (/find запрос)' },
+      { command: 'backup', description: 'Создать бэкап базы данных SQLite' },
       { command: 'login', description: 'Одноразовая ссылка для входа' },
       { command: 'help', description: 'Справка по командам' },
     ],
@@ -2356,6 +2358,22 @@ async function handleOwnerTextMessage(chatId: number, text: string, rawMsg?: Tel
       case 'status':
         await showStatusView(chatId);
         return;
+      case 'backup': {
+        try {
+          const res = runSqliteBackup(10);
+          const mb = (res.sizeBytes / 1e6).toFixed(2);
+          await tgApi('sendMessage', {
+            chat_id: chatId,
+            text: `Бэкап SQLite создан:\n${res.filename}\nРазмер: ${mb} МБ\nХранится копий: ${res.keptCount}`,
+          });
+        } catch (err) {
+          await tgApi('sendMessage', {
+            chat_id: chatId,
+            text: `Не удалось создать бэкап: ${err instanceof Error ? err.message : String(err)}`,
+          });
+        }
+        return;
+      }
       case 'pending':
         await showPendingQueueView(chatId);
         return;

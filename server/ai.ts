@@ -56,6 +56,19 @@ const CUSTOM_MODEL_FILES: Record<CustomModelSlot, { filename: string; defaultEng
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WORKER_FILE = path.join(__dirname, 'ai-worker.js');
+const WORKER_IDLE_UNLOAD_MS = 15 * 60 * 1000; // Unload heavy ONNX sessions after 15 min idle
+const VECTOR_CACHE_TTL_MS = 90 * 1000;
+
+interface CachedEmbeddingsBucket {
+  ts: number;
+  rows: ReturnType<typeof getAccessibleEmbeddings>;
+  meanByDim: Map<number, Float32Array>;
+}
+
+interface CachedDetectionsBucket {
+  ts: number;
+  rows: ReturnType<typeof getAccessibleDetectionEmbeddings>;
+}
 
 interface PendingRpc {
   resolve: (value: unknown) => void;
@@ -80,6 +93,75 @@ class AiSearchService {
   private textVecCache = new Map<string, Float32Array>();
   private uploadHoldCount = 0;
   private needsPostBatchRecluster = false;
+  private lastWorkerActivityAt = 0;
+  private idleCheckTimer: ReturnType<typeof setInterval> | null = null;
+  private embeddingsCache = new Map<'all' | 'public', CachedEmbeddingsBucket>();
+  private detectionsCache = new Map<'all' | 'public', CachedDetectionsBucket>();
+
+  public invalidateVectorCache(): void {
+    this.embeddingsCache.clear();
+    this.detectionsCache.clear();
+  }
+
+  private getCachedEmbeddings(options: { isOwner: boolean; hidePrivate: boolean }): CachedEmbeddingsBucket {
+    const key: 'all' | 'public' = options.isOwner && !options.hidePrivate ? 'all' : 'public';
+    const now = Date.now();
+    const hit = this.embeddingsCache.get(key);
+    if (hit && now - hit.ts < VECTOR_CACHE_TTL_MS) {
+      return hit;
+    }
+    const rows = getAccessibleEmbeddings(options);
+    const bucket: CachedEmbeddingsBucket = { ts: now, rows, meanByDim: new Map() };
+    this.embeddingsCache.set(key, bucket);
+    return bucket;
+  }
+
+  private getCachedDetections(options: { isOwner: boolean; hidePrivate: boolean }): ReturnType<typeof getAccessibleDetectionEmbeddings> {
+    const key: 'all' | 'public' = options.isOwner && !options.hidePrivate ? 'all' : 'public';
+    const now = Date.now();
+    const hit = this.detectionsCache.get(key);
+    if (hit && now - hit.ts < VECTOR_CACHE_TTL_MS) {
+      return hit.rows;
+    }
+    const rows = getAccessibleDetectionEmbeddings(options);
+    this.detectionsCache.set(key, { ts: now, rows });
+    return rows;
+  }
+
+  private getMeanVectorForDim(bucket: CachedEmbeddingsBucket, dim: number): Float32Array | null {
+    const existing = bucket.meanByDim.get(dim);
+    if (existing) return existing;
+    const valid = bucket.rows.filter((r) => r.semanticVec && r.semanticVec.length === dim);
+    if (valid.length < 6) return null;
+    const meanImg = new Float32Array(dim);
+    const invN = 1 / valid.length;
+    for (const row of valid) {
+      const v = row.semanticVec!;
+      for (let i = 0; i < dim; i += 1) meanImg[i] += v[i] * invN;
+    }
+    bucket.meanByDim.set(dim, meanImg);
+    return meanImg;
+  }
+
+  private touchWorkerActivity(): void {
+    this.lastWorkerActivityAt = Date.now();
+    if (!this.idleCheckTimer) {
+      this.idleCheckTimer = setInterval(() => {
+        if (
+          this.worker &&
+          !this.isProcessingQueue &&
+          !this.isRefreshingReid &&
+          this.queue.length === 0 &&
+          this.pending.size === 0 &&
+          Date.now() - this.lastWorkerActivityAt >= WORKER_IDLE_UNLOAD_MS
+        ) {
+          console.log('[ai] Unloading idle AI worker to free RAM');
+          void this.reloadWorker();
+        }
+      }, 2 * 60 * 1000);
+      this.idleCheckTimer.unref();
+    }
+  }
 
   public beginUploadHold(): void {
     this.uploadHoldCount += 1;
@@ -169,12 +251,19 @@ class AiSearchService {
   }
 
   private callWorker<T>(action: string, payload?: Record<string, unknown>): Promise<T> {
+    this.touchWorkerActivity();
     const worker = this.ensureWorker();
     const reqId = this.nextReqId++;
     return new Promise<T>((resolve, reject) => {
       this.pending.set(reqId, {
-        resolve: (v) => resolve(v as T),
-        reject,
+        resolve: (v) => {
+          this.touchWorkerActivity();
+          resolve(v as T);
+        },
+        reject: (err) => {
+          this.touchWorkerActivity();
+          reject(err);
+        },
       });
       worker.postMessage({ reqId, action, payload });
     });
@@ -267,6 +356,7 @@ class AiSearchService {
 
   public async triggerFullReindex(): Promise<number> {
     const oldCrops = clearAllAiIndex();
+    this.invalidateVectorCache();
     this.unlinkCropsInBackground(oldCrops);
     this.queue = [];
     this.queuedSet.clear();
@@ -278,6 +368,7 @@ class AiSearchService {
 
   public async triggerSubjectsReindex(): Promise<number> {
     const { cropsToDelete } = clearSubjectsIndexOnly();
+    this.invalidateVectorCache();
     this.unlinkCropsInBackground(cropsToDelete);
     this.queue = [];
     this.queuedSet.clear();
@@ -335,6 +426,7 @@ class AiSearchService {
         }
         recomputeAllClusterCentroids();
         reclusterUnnamedSubjects();
+        this.invalidateVectorCache();
         this.lastError = null;
       } catch (err) {
         this.lastError = err instanceof Error ? err.message : String(err);
@@ -459,6 +551,7 @@ class AiSearchService {
           }
 
           indexedInBatch += 1;
+          this.invalidateVectorCache();
           this.lastError = null;
         } catch (err) {
           this.lastError = err instanceof Error ? err.message : String(err);
@@ -477,6 +570,7 @@ class AiSearchService {
         try {
           await this.rescueUnmatchedCuratedClusters();
           reclusterUnnamedSubjects();
+          this.invalidateVectorCache();
         } catch (err) {
           console.error('[ai] Post-batch recluster error:', err instanceof Error ? err.message : err);
         } finally {
@@ -527,7 +621,7 @@ class AiSearchService {
         .map((c) => c.id);
 
       if (matchedClusterIds.length > 0) {
-        const dets = getAccessibleDetectionEmbeddings({
+        const dets = this.getCachedDetections({
           isOwner: options.isOwner,
           hidePrivate: options.hidePrivate,
         });
@@ -556,10 +650,11 @@ class AiSearchService {
     // 2. Semantic vector search via SigLIP 2 SO400M + bilingual prompt ensemble + gallery hubness removal
     const semanticScores = new Map<string, number>();
     if (clean && mode !== 'text') {
-      const embeddings = getAccessibleEmbeddings({
+      const embBucket = this.getCachedEmbeddings({
         isOwner: options.isOwner,
         hidePrivate: options.hidePrivate,
       });
+      const embeddings = embBucket.rows;
       if (embeddings.length > 0) {
         try {
           const qVec = await this.getQuerySemanticVector(clean);
@@ -567,15 +662,8 @@ class AiSearchService {
 
           const validEmbeds = embeddings.filter((row) => row.semanticVec && row.semanticVec.length === dim);
           if (validEmbeds.length > 0) {
-            // Compute gallery mean image vector to eliminate hubness (generic winter/fursuit photos hijacking every query)
-            const meanImg = new Float32Array(dim);
-            if (validEmbeds.length >= 6) {
-              const invN = 1 / validEmbeds.length;
-              for (const row of validEmbeds) {
-                const v = row.semanticVec!;
-                for (let i = 0; i < dim; i += 1) meanImg[i] += v[i] * invN;
-              }
-            }
+            // Cached gallery mean image vector eliminates hubness in O(1)
+            const meanImg = this.getMeanVectorForDim(embBucket, dim);
 
             const tmpCentered = new Float32Array(dim);
             const scored: Array<{ photoId: string; raw: number; score: number }> = [];
@@ -583,7 +671,7 @@ class AiSearchService {
               const v = row.semanticVec!;
               const raw = dotProduct(qVec, v);
               let score = raw;
-              if (validEmbeds.length >= 6) {
+              if (meanImg) {
                 let normSq = 0;
                 for (let i = 0; i < dim; i += 1) {
                   const d = v[i] - meanImg[i];
@@ -694,7 +782,7 @@ class AiSearchService {
     const bestPerPhoto = new Map<string, { score: number; reason: 'subject' | 'visual' }>();
 
     // 1. Crop-to-crop dual-signal (MegaDescriptor + SSCD) Re-ID (finds the exact fursuit/person across angles & group shots!)
-    const dets = getAccessibleDetectionEmbeddings(options);
+    const dets = this.getCachedDetections(options);
     for (const det of dets) {
       const pProj = projectHeadEmbedding(det.embedding);
       let bestDetSim = -1;
@@ -716,7 +804,7 @@ class AiSearchService {
     }
 
     // 2. Whole-image Re-ID + SigLIP 2 SO400M visual match (with dynamic cutoff to prevent irrelevant tail)
-    const embeds = getAccessibleEmbeddings(options);
+    const embeds = this.getCachedEmbeddings(options).rows;
     const visualCandidates: Array<{ photoId: string; combined: number }> = [];
     for (const e of embeds) {
       const vSim = e.visualVec && e.visualVec.length === qVis.length ? dotProduct(qVis, e.visualVec) : 0;
@@ -765,7 +853,7 @@ class AiSearchService {
     const limit = options.limit ?? 40;
     const baseEmb = getPhotoEmbedding(photoId);
     const baseDets = listPhotoDetections(photoId, options.isOwner);
-    const allDets = getAccessibleDetectionEmbeddings(options);
+    const allDets = this.getCachedDetections(options);
     const baseDetIdSet = new Set(baseDets.map((d) => d.id));
     const baseDetVecs = allDets.filter((d) => baseDetIdSet.has(d.detectionId)).map((d) => d.embedding);
 
@@ -798,7 +886,7 @@ class AiSearchService {
 
     // Whole-scene visual/semantic similarity (with dynamic floor so unrelated photos don't leak into the tail)
     if (baseEmb) {
-      const allEmbeds = getAccessibleEmbeddings(options);
+      const allEmbeds = this.getCachedEmbeddings(options).rows;
       const visualCandidates: Array<{ photoId: string; combined: number }> = [];
       for (const e of allEmbeds) {
         if (e.photoId === photoId) continue;
@@ -845,7 +933,9 @@ class AiSearchService {
   }
 
   public recluster(threshold?: number): { clusters: number } {
-    return reclusterUnnamedSubjects(threshold);
+    const res = reclusterUnnamedSubjects(threshold);
+    this.invalidateVectorCache();
+    return res;
   }
 
   public getCustomModelsStatus(): CustomModelsStatus {

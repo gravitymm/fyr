@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Heart, ImageOff, Lock, ThumbsUp } from 'lucide-react';
+import { Heart, Lock, ThumbsUp } from 'lucide-react';
 import { hasOpenModalDialog, isEditableTarget } from '../utils/keyboard';
 import { TimelineScrubber, type TimelineStop } from './TimelineScrubber';
 import { DayPicker, MonthPanel } from './PhotosExtras';
@@ -908,20 +908,29 @@ export function PhotoGrid({
   if (photos.length === 0) {
     return (
       <div
-        className="rounded-2xl border border-dashed py-16 px-6 flex flex-col items-center justify-center text-center gap-2.5"
-        style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--surface)' }}
+        className="rounded-[28px] py-16 px-6 flex flex-col items-center justify-center text-center gap-3"
+        style={{ backgroundColor: 'var(--md-surface-container-low)' }}
       >
-        <div
-          className="w-11 h-11 rounded-2xl border flex items-center justify-center"
-          style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
-        >
-          <ImageOff className="w-5 h-5" style={{ color: 'var(--muted)' }} />
-        </div>
-        <div className="text-sm font-medium" style={{ color: 'var(--text)' }}>
+        <span className="block w-16 h-16">
+          <Shape
+            shape="cookie12"
+            hover="heart"
+            className="w-full h-full"
+            style={{
+              backgroundColor: 'var(--md-secondary-container)',
+              color: 'var(--md-on-secondary-container)',
+            }}
+          >
+            <span className="w-full h-full flex items-center justify-center">
+              <Icon name="image" size={26} />
+            </span>
+          </Shape>
+        </span>
+        <div className="font-brand text-[20px] leading-snug" style={{ color: 'var(--text)' }}>
           {emptyTitle}
         </div>
         {emptySubtitle && (
-          <div className="text-xs max-w-sm" style={{ color: 'var(--muted)' }}>
+          <div className="text-sm max-w-sm leading-relaxed" style={{ color: 'var(--text-2)' }}>
             {emptySubtitle}
           </div>
         )}

@@ -27,6 +27,7 @@ import {
   bulkSoftDeletePhotos,
   bulkUpdatePhotosField,
   cleanupEmptyClusters,
+  closeDatabaseGracefully,
   createAlbum,
   createCollectionShare,
   createEvent,
@@ -46,13 +47,16 @@ import {
   findExistingFileHashes,
   getAboutProfile,
   getCounts,
+  getDbHealth,
   getDetectionForAccess,
+  getHomePayload,
   getPhotoById,
   getPhotoByShareToken,
   getPhotoRowForAccess,
   getSearchFacets,
   getShareRow,
   getSharedCollection,
+  getSiteStats,
   getSubjectReportDetails,
   getWithMeBatchRows,
   getWithMeRowForAccess,
@@ -74,10 +78,12 @@ import {
   listSharePhotoFilesForZip,
   listShares,
   listSimilarSubjectClusters,
+  listSqliteBackups,
   listSubjectClusters,
   listWithMePhotos,
   mergeMultipleSubjectClusters,
   mergeSubjectClusters,
+  recordStatEvent,
   rejectSubjectSuggestion,
   rejectWithMeBatchRows,
   repairInfoZipEncodedTitles,
@@ -86,6 +92,7 @@ import {
   restorePhoto,
   revokeAlbumShareToken,
   revokePhotoShareToken,
+  runSqliteBackup,
   saveAboutProfile,
   softDeletePhoto,
   togglePhotoLike,
@@ -95,11 +102,12 @@ import {
   updatePhotos,
   updateSubjectCluster,
   updateWithMePhoto,
-  verifySharePassword,
+  verifySharePasswordAsync,
   type ZipPhotoRow,
 } from './db.js';
 import { aiSearch } from './ai.js';
 import { renderHtmlWithOg, renderOgPreviewImage } from './og.js';
+import { renderYearRecapPng } from './recap.js';
 import { sanitizeZipSegment, streamZipToResponse, type ZipFileEntry } from './zip.js';
 import {
   backfillMissingPhotoHashes,
@@ -143,6 +151,8 @@ import type { AboutProfile, AuthStatus, BatchPhotoPatch } from '../shared/types.
 
 const app = express();
 app.disable('x-powered-by');
+const trustProxyRaw = process.env.TRUST_PROXY;
+app.set('trust proxy', trustProxyRaw === 'false' || trustProxyRaw === '0' ? false : trustProxyRaw ? Number(trustProxyRaw) || 1 : 1);
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
@@ -152,6 +162,92 @@ app.use((_req, res, next) => {
 app.use(express.json({ limit: '2mb' }));
 app.use(cookieParser());
 app.use(attachAuth);
+
+// Basic CSRF Origin guard for authenticated state-changing browser requests
+app.use((req, res, next) => {
+  if (!req.isOwner || req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+    next();
+    return;
+  }
+  const origin = req.get('origin');
+  if (!origin) {
+    next();
+    return;
+  }
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const reqHost = (req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim().toLowerCase();
+    if (reqHost && originHost !== reqHost) {
+      res.status(403).json({ error: 'Запрос отклонён проверкой Origin' });
+      return;
+    }
+  } catch {
+    res.status(403).json({ error: 'Некорректный заголовок Origin' });
+    return;
+  }
+  next();
+});
+
+// Reusable in-memory sliding-window rate limiter for public write / CPU-heavy endpoints
+function createRateLimiter(opts: {
+  windowMs: number;
+  max: number;
+  message: string;
+  skipOwner?: boolean;
+}): express.RequestHandler {
+  const buckets = new Map<string, number[]>();
+  const cleanup = setInterval(() => {
+    const cutoff = Date.now() - opts.windowMs;
+    for (const [k, arr] of buckets) {
+      const fresh = arr.filter((t) => t > cutoff);
+      if (fresh.length === 0) buckets.delete(k);
+      else buckets.set(k, fresh);
+    }
+  }, Math.max(60_000, opts.windowMs));
+  cleanup.unref();
+
+  return (req, res, next) => {
+    if (opts.skipOwner !== false && req.isOwner) {
+      next();
+      return;
+    }
+    const key = getClientIp(req);
+    const now = Date.now();
+    const cutoff = now - opts.windowMs;
+    const recent = (buckets.get(key) || []).filter((t) => t > cutoff);
+    if (recent.length >= opts.max) {
+      const retryAfter = Math.max(1, Math.ceil((recent[0] + opts.windowMs - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfter));
+      res.status(429).json({ error: opts.message });
+      return;
+    }
+    recent.push(now);
+    buckets.set(key, recent);
+    next();
+  };
+}
+
+const withMeUploadRateLimit = createRateLimiter({
+  windowMs: 10 * 60_000,
+  max: 60,
+  message: 'Слишком много загрузок, попробуйте через пару минут',
+});
+const searchByImageRateLimit = createRateLimiter({
+  windowMs: 5 * 60_000,
+  max: 20,
+  message: 'Слишком много поисков по фото, подождите пару минут',
+});
+const createShareCollectionRateLimit = createRateLimiter({
+  windowMs: 10 * 60_000,
+  max: 20,
+  message: 'Слишком много созданных подборок, попробуйте позже',
+});
+const shareUnlockRateLimit = createRateLimiter({
+  windowMs: 15 * 60_000,
+  max: 12,
+  message: 'Слишком много попыток ввода пароля, попробуйте через 15 минут',
+  skipOwner: false,
+});
 
 // Progressive anti-spam cooldown & rate limit for auth login push requests
 const AUTH_WINDOW_MS = 15 * 60_000; // 15 minutes
@@ -394,6 +490,7 @@ const upload = multer({
       cb(null, `${Date.now()}-${Math.random().toString(36).slice(2, 10)}${ext}`);
     },
   }),
+  limits: { fileSize: 50 * 1024 * 1024, files: 50 },
   fileFilter: (_req, file, cb) => {
     const ok = /^image\/(jpeg|jpg|png|webp|avif)$/i.test(file.mimetype);
     if (!ok) {
@@ -768,9 +865,13 @@ app.get('/api/media/:variant/:id', (req, res) => {
 
   const isPrivate = Boolean(row.is_private) || Boolean(row.album_is_private);
   if (isPrivate) {
-    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.setHeader('Cache-Control', 'private, max-age=300, must-revalidate');
   } else {
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  }
+
+  if (variant === 'original' && !req.isOwner) {
+    recordStatEvent('download_original', row.id);
   }
 
   if (resolved.contentType) {
@@ -793,6 +894,13 @@ app.get('/api/counts', (req, res) => {
 
 function sendJsonCompressed(req: express.Request, res: express.Response, data: unknown) {
   const json = JSON.stringify(data);
+  const etag = `W/"${crypto.createHash('sha1').update(json).digest('base64url').slice(0, 18)}"`;
+  res.setHeader('ETag', etag);
+  res.setHeader('Cache-Control', req.isOwner ? 'private, no-cache' : 'public, max-age=0, must-revalidate');
+  if (req.headers['if-none-match'] === etag) {
+    res.status(304).end();
+    return;
+  }
   const acceptEncoding = String(req.headers['accept-encoding'] || '');
   if (json.length > 4096 && /\bgzip\b/i.test(acceptEncoding)) {
     zlib.gzip(Buffer.from(json, 'utf8'), { level: 4 }, (err, compressed) => {
@@ -809,6 +917,37 @@ function sendJsonCompressed(req: express.Request, res: express.Response, data: u
   res.type('application/json; charset=utf-8').send(json);
 }
 
+app.get('/api/health', (_req, res) => {
+  const dbHealth = getDbHealth();
+  const mem = process.memoryUsage();
+  res.status(dbHealth.ok ? 200 : 503).json({
+    ok: dbHealth.ok,
+    uptimeSec: Math.round(process.uptime()),
+    memoryMB: {
+      rss: Math.round(mem.rss / 1e6),
+      heapUsed: Math.round(mem.heapUsed / 1e6),
+    },
+    db: dbHealth,
+    ai: {
+      modelsReady: aiSearch.getStatus().modelsReady,
+      isIndexing: aiSearch.getStatus().isIndexing,
+    },
+  });
+});
+
+app.get('/api/home', (req, res) => {
+  const includePrivate = req.isOwner && req.query.hidePrivate !== '1';
+  sendJsonCompressed(
+    req,
+    res,
+    getHomePayload({
+      isOwner: req.isOwner,
+      includePrivate,
+      visitorId: getVisitorId(req) ?? undefined,
+    })
+  );
+});
+
 app.get('/api/photos', (req, res) => {
   const includePrivate = req.isOwner && req.query.hidePrivate !== '1';
   const section = typeof req.query.section === 'string' ? req.query.section : 'all';
@@ -816,6 +955,10 @@ app.get('/api/photos', (req, res) => {
   const search = typeof req.query.q === 'string' ? req.query.q : undefined;
   const sort =
     req.query.sort === 'oldest' ? 'oldest' : req.query.sort === 'popular' ? 'popular' : 'newest';
+
+  if (albumId && !req.isOwner) {
+    recordStatEvent('album_view', albumId);
+  }
 
   sendJsonCompressed(
     req,
@@ -849,6 +992,7 @@ app.get('/api/photos/zip', requireOwner, async (req, res) => {
   res.setTimeout(0);
   const stamp = new Date().toISOString().slice(0, 10);
   const archiveName = `fyr-all-photos-${stamp}${quality === 'web' ? '-web' : ''}`;
+  recordStatEvent('download_zip_all', quality);
   await streamZipToResponse(res, archiveName, entries);
 });
 
@@ -889,6 +1033,7 @@ app.post('/api/photos/zip', requireOwner, express.urlencoded({ extended: false, 
   res.setTimeout(0);
   const stamp = new Date().toISOString().slice(0, 10);
   const archiveName = `fyr-selected-${entries.length}-${stamp}${quality === 'web' ? '-web' : ''}`;
+  recordStatEvent('download_zip_all', `selected-${quality}`);
   await streamZipToResponse(res, archiveName, entries);
 });
 
@@ -897,6 +1042,9 @@ app.get('/api/photos/:id', (req, res) => {
   if (!photo) {
     res.status(404).json({ error: 'Фото не найдено' });
     return;
+  }
+  if (!req.isOwner) {
+    recordStatEvent('photo_view', photo.id);
   }
   res.json(photo);
 });
@@ -979,6 +1127,7 @@ function scheduleBackgroundFileCleanup(
 async function permanentlyDeletePhotoById(id: string): Promise<boolean> {
   const removed = bulkDeletePhotoRows([id]);
   if (removed.photos.length === 0) return false;
+  aiSearch.invalidateVectorCache();
   scheduleBackgroundFileCleanup(removed.photos, removed.cropFilenames);
   return true;
 }
@@ -1118,6 +1267,9 @@ app.get('/api/shares/:token', (req, res) => {
     res.status(410).json({ error: 'Срок действия ссылки истёк' });
     return;
   }
+  if (!req.isOwner) {
+    recordStatEvent('share_view', token);
+  }
   res.json({
     ...result.data,
     photos: attachPhotoLikes(result.data.photos, getVisitorId(req)),
@@ -1139,10 +1291,13 @@ app.get('/api/shares/:token/zip', async (req, res) => {
     res.status(404).json({ error: 'Файлы не найдены' });
     return;
   }
+  if (!req.isOwner) {
+    recordStatEvent('download_zip_share', token);
+  }
   await streamZipToResponse(res, `${bundle.title}${quality === 'web' ? '-web' : ''}`, entries);
 });
 
-app.post('/api/shares/:token/unlock', (req, res) => {
+app.post('/api/shares/:token/unlock', shareUnlockRateLimit, async (req, res) => {
   const token = String(req.params.token);
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   const share = getShareRow(token);
@@ -1154,7 +1309,7 @@ app.post('/api/shares/:token/unlock', (req, res) => {
     res.status(410).json({ error: 'Срок действия ссылки истёк' });
     return;
   }
-  if (share.password_hash && !verifySharePassword(password, share.password_hash)) {
+  if (share.password_hash && !(await verifySharePasswordAsync(password, share.password_hash))) {
     res.status(403).json({ error: 'Неверный пароль' });
     return;
   }
@@ -1167,7 +1322,7 @@ app.post('/api/shares/:token/unlock', (req, res) => {
   res.json(result.data);
 });
 
-app.post('/api/shares/collection', (req, res) => {
+app.post('/api/shares/collection', createShareCollectionRateLimit, (req, res) => {
   const rawIds: string[] = Array.isArray(req.body?.ids)
     ? req.body.ids.filter((x: unknown) => typeof x === 'string')
     : [];
@@ -1199,6 +1354,9 @@ app.get('/api/albums/:id/zip', async (req, res) => {
   if (entries.length === 0) {
     res.status(404).json({ error: 'Файлы альбома не найдены' });
     return;
+  }
+  if (!req.isOwner) {
+    recordStatEvent('download_zip_album', id);
   }
   await streamZipToResponse(res, `${bundle.albumName}${quality === 'web' ? '-web' : ''}`, entries);
 });
@@ -1514,7 +1672,7 @@ app.delete('/api/trash', requireOwner, async (_req, res) => {
 // ---- Albums API ----
 app.get('/api/albums', (req, res) => {
   const includePrivate = req.isOwner && req.query.hidePrivate !== '1';
-  res.json(listAlbums(req.isOwner, includePrivate));
+  sendJsonCompressed(req, res, listAlbums(req.isOwner, includePrivate));
 });
 
 app.post('/api/albums', requireOwner, (req, res) => {
@@ -1830,7 +1988,7 @@ app.get('/api/with-me', (req, res) => {
   res.json(listWithMePhotos({ isOwner: req.isOwner, status, eventId }));
 });
 
-app.post('/api/with-me/upload', upload.single('file'), async (req, res) => {
+app.post('/api/with-me/upload', withMeUploadRateLimit, upload.single('file'), async (req, res) => {
   try {
     if (!req.file) {
       res.status(400).json({ error: 'Выберите изображение' });
@@ -1975,7 +2133,7 @@ app.get('/api/search/query', async (req, res) => {
   }
 });
 
-app.post('/api/search/by-image', upload.single('image'), async (req, res) => {
+app.post('/api/search/by-image', searchByImageRateLimit, upload.single('image'), async (req, res) => {
   const filePath = req.file?.path;
   try {
     if (!filePath) {
@@ -2024,7 +2182,7 @@ app.get('/api/search/similar/:photoId', async (req, res) => {
 app.get('/api/subjects', (req, res) => {
   const hidePrivate = req.query.hidePrivate === '1' || req.query.hidePrivate === 'true';
   const includeHidden = req.isOwner && (req.query.includeHidden === '1' || req.query.includeHidden === 'true');
-  res.json(listSubjectClusters({ isOwner: req.isOwner, hidePrivate, includeHidden }));
+  sendJsonCompressed(req, res, listSubjectClusters({ isOwner: req.isOwner, hidePrivate, includeHidden }));
 });
 
 const suggestionRateMap = new Map<string, { count: number; resetAt: number }>();
@@ -2167,8 +2325,12 @@ app.post('/api/subjects/reports/:id/resolve', requireOwner, (req, res) => {
 });
 
 app.get('/api/subjects/:id/photos', (req, res) => {
+  const id = String(req.params.id);
   const hidePrivate = req.query.hidePrivate === '1' || req.query.hidePrivate === 'true';
-  const list = listPhotosByCluster(String(req.params.id), { isOwner: req.isOwner, hidePrivate });
+  const list = listPhotosByCluster(id, { isOwner: req.isOwner, hidePrivate });
+  if (!req.isOwner && list.length > 0) {
+    recordStatEvent('subject_view', id);
+  }
   res.json(attachPhotoLikes(list, getVisitorId(req)));
 });
 
@@ -2185,6 +2347,9 @@ app.get('/api/subjects/:id/zip', async (req, res) => {
   if (entries.length === 0) {
     res.status(404).json({ error: 'Файлы не найдены' });
     return;
+  }
+  if (!req.isOwner) {
+    recordStatEvent('download_zip_subject', id);
   }
   await streamZipToResponse(res, `${bundle.clusterName}${quality === 'web' ? '-web' : ''}`, entries);
 });
@@ -2242,6 +2407,7 @@ app.post('/api/subjects/merge', requireOwner, (req, res) => {
     res.status(400).json({ error: 'Выберите минимум 2 группы для объединения' });
     return;
   }
+  aiSearch.invalidateVectorCache();
   res.json({ ok: true, targetId: keptId });
 });
 
@@ -2253,6 +2419,7 @@ app.delete('/api/subjects/:id/photos/:photoId', requireOwner, (req, res) => {
     res.status(404).json({ error: 'Фото не найдено в этой группе' });
     return;
   }
+  aiSearch.invalidateVectorCache();
   res.json({ ok: true, ...result });
 });
 
@@ -2267,6 +2434,7 @@ app.delete('/api/subjects/:id/photos/:photoId/crop', requireOwner, (req, res) =>
   for (const fn of removed.cropFilenames) {
     void removeCropFiles(fn);
   }
+  aiSearch.invalidateVectorCache();
   res.json({ ok: true, deletedCount: removed.deletedCount });
 });
 
@@ -2280,6 +2448,7 @@ app.delete('/api/subjects/:id', requireOwner, (req, res) => {
   for (const fn of removed.cropFilenames) {
     void removeCropFiles(fn);
   }
+  aiSearch.invalidateVectorCache();
   res.json({ ok: true, deletedCount: removed.deletedCount });
 });
 
@@ -2291,6 +2460,7 @@ app.delete('/api/detections/:id', requireOwner, (req, res) => {
     return;
   }
   void removeCropFiles(removed.cropFilename);
+  aiSearch.invalidateVectorCache();
   res.json({ ok: true });
 });
 
@@ -2377,6 +2547,24 @@ app.delete('/api/search/models/:slot', requireOwner, async (req, res) => {
   res.json(status);
 });
 
+// ---- Owner-only Analytics (/stats) & Year-in-Review PNG ----
+app.get('/api/stats', requireOwner, (_req, res) => {
+  res.json(getSiteStats());
+});
+
+app.get('/api/stats/recap/:year.png', requireOwner, async (req, res) => {
+  const rawYear = Number(req.params.year);
+  const year = Number.isFinite(rawYear) && rawYear >= 2000 && rawYear <= 2100 ? rawYear : new Date().getFullYear();
+  try {
+    const png = await renderYearRecapPng(year);
+    res.setHeader('Cache-Control', 'private, no-cache');
+    res.setHeader('Content-Disposition', `inline; filename="fyr-recap-${year}.png"`);
+    res.type('image/png').send(png);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Не удалось сгенерировать карточку' });
+  }
+});
+
 // Dynamic 1200x630 OpenGraph collage previews for Telegram / Discord
 app.get('/api/og/preview/home', async (_req, res) => {
   try {
@@ -2421,6 +2609,10 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
 
 // Serve built client in production with dynamic OpenGraph tags for Telegram / Discord previews
 if (fs.existsSync(config.clientDistDir)) {
+  const assetsDir = path.join(config.clientDistDir, 'assets');
+  if (fs.existsSync(assetsDir)) {
+    app.use('/assets', express.static(assetsDir, { dotfiles: 'allow', maxAge: '1y', immutable: true }));
+  }
   app.use(express.static(config.clientDistDir, { dotfiles: 'allow', index: false }));
   app.get('/{*splat}', (req, res, next) => {
     if (req.path.startsWith('/api/') || req.path.startsWith('/auth/')) {
@@ -2482,13 +2674,46 @@ const server = app.listen(config.port, () => {
       console.log(`[ai] Queued ${queued} unindexed photo(s) for background indexing`);
     }
   }, 1500);
+
+  // Automatic daily SQLite hot backup via VACUUM INTO (keeps last 10)
+  const ensureDailyBackup = () => {
+    try {
+      const todayPrefix = `fyr-${new Date().toISOString().slice(0, 10)}`;
+      const existing = listSqliteBackups();
+      if (!existing.some((b) => b.filename.startsWith(todayPrefix))) {
+        const res = runSqliteBackup(10);
+        console.log(`[backup] Created daily SQLite backup: ${res.filename} (${(res.sizeBytes / 1e6).toFixed(2)} MB)`);
+      }
+    } catch (err) {
+      console.error('[backup] Daily SQLite backup failed:', err instanceof Error ? err.message : err);
+    }
+  };
+  setTimeout(ensureDailyBackup, 8000).unref();
+  const backupTimer = setInterval(ensureDailyBackup, 12 * 60 * 60 * 1000);
+  backupTimer.unref();
 });
 
-process.on('SIGINT', () => {
+let shuttingDown = false;
+function gracefulShutdown(signal: string): void {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[fyr] Received ${signal}, shutting down cleanly...`);
   stopTelegramBot();
-  server.close(() => process.exit(0));
-});
-process.on('SIGTERM', () => {
-  stopTelegramBot();
-  server.close(() => process.exit(0));
-});
+  const forceExit = setTimeout(() => {
+    closeDatabaseGracefully();
+    process.exit(0);
+  }, 6000);
+  forceExit.unref();
+  server.close(() => {
+    void aiSearch
+      .reloadWorker()
+      .catch(() => undefined)
+      .finally(() => {
+        closeDatabaseGracefully();
+        process.exit(0);
+      });
+  });
+}
+
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));

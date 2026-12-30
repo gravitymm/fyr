@@ -405,30 +405,30 @@ export function CustomTileBuilderModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+      className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-label="Конструктор плитки"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-4xl max-h-[88vh] rounded-3xl border shadow-2xl flex flex-col overflow-hidden"
-        style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+        className="fyr-rise w-full max-w-4xl max-h-[90vh] rounded-t-[28px] sm:rounded-[28px] shadow-2xl flex flex-col overflow-hidden pb-safe"
+        style={{ backgroundColor: 'var(--md-surface-container-high)' }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div
-          className="px-5 py-3.5 border-b flex items-center justify-between gap-3 shrink-0"
-          style={{ borderColor: 'var(--border)' }}
+          className="px-5 py-4 border-b flex items-center justify-between gap-3 shrink-0"
+          style={{ borderColor: 'var(--md-outline-variant)' }}
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <Layers className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
-            <h2 className="text-sm font-semibold truncate" style={{ color: 'var(--text)' }}>
+            <Layers className="w-5 h-5 shrink-0" style={{ color: 'var(--md-primary)' }} />
+            <h2 className="font-brand text-[19px] truncate" style={{ color: 'var(--text)' }}>
               Конструктор плитки
             </h2>
             <span
-              className="text-[11px] font-mono px-2 py-0.5 rounded-full"
-              style={{ backgroundColor: 'var(--surface-2)', color: 'var(--muted)' }}
+              className="text-xs tabular-nums px-2.5 py-0.5 rounded-full"
+              style={{ backgroundColor: 'var(--md-surface-container-highest)', color: 'var(--text-2)' }}
             >
               {tile.w}×{tile.h}
             </span>
@@ -437,8 +437,8 @@ export function CustomTileBuilderModal({
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
-              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+              className="h-10 px-5 rounded-full text-sm font-medium cursor-pointer"
+              style={{ backgroundColor: 'var(--md-primary)', color: 'var(--md-on-primary)' }}
             >
               Готово
             </button>
@@ -446,10 +446,10 @@ export function CustomTileBuilderModal({
               type="button"
               onClick={onClose}
               aria-label="Закрыть"
-              className="w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
-              style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-2)' }}
+              className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)]"
+              style={{ backgroundColor: 'var(--md-surface-container-highest)', color: 'var(--text)' }}
             >
-              <X className="w-4 h-4" />
+              <X className="w-5 h-5" />
             </button>
           </div>
         </div>
