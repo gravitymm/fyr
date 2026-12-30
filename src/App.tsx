@@ -616,13 +616,6 @@ export default function App() {
   // Global keyboard controls across the entire app (works on both RU and EN layouts via e.code)
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      // Secret owner login shortcut: Alt+Shift+L
-      if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyL') {
-        e.preventDefault();
-        if (!auth.isOwner) setAuthModalOpen(true);
-        return;
-      }
-
       // Ctrl+K / Cmd+K: jump straight to Search and focus search box
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyK') {
         if (route.shareColToken || route.shareToken) return;
