@@ -1821,6 +1821,46 @@ export function getEventById(id: string, isOwner = false): EventItem | null {
   return row ? mapEvent(row, isOwner) : null;
 }
 
+function isCameraEventRole(role: EventRole): boolean {
+  return role === 'camera' || role === 'both';
+}
+
+function formatEventAlbumName(startDate: string, title: string): string {
+  const cleanTitle = title.trim();
+  const m = startDate.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return cleanTitle || 'Ивент';
+  const shortDate = `${m[3]}.${m[2]}.${m[1].slice(2)}`;
+  const fullDate = `${m[3]}.${m[2]}.${m[1]}`;
+  if (cleanTitle.startsWith(shortDate) || cleanTitle.startsWith(fullDate)) {
+    return cleanTitle.slice(0, 96);
+  }
+  return `${shortDate} ${cleanTitle}`.trim().slice(0, 96);
+}
+
+function eventDateToCreatedAt(startDate: string): string {
+  const m = startDate.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) {
+    const dt = new Date(`${m[1]}-${m[2]}-${m[3]}T12:00:00.000Z`);
+    if (!Number.isNaN(dt.getTime())) return dt.toISOString();
+  }
+  return new Date().toISOString();
+}
+
+function ensureAlbumForCameraEvent(startDate: string, title: string, location: string): string {
+  const albumName = formatEventAlbumName(startDate, title);
+  const existing = db
+    .prepare('SELECT id FROM albums WHERE LOWER(TRIM(name)) = LOWER(?) LIMIT 1')
+    .get(albumName) as { id: string } | undefined;
+  if (existing) return existing.id;
+
+  const id = crypto.randomUUID().slice(0, 12);
+  const createdAt = eventDateToCreatedAt(startDate);
+  db.prepare(
+    'INSERT INTO albums (id, name, description, is_private, cover_photo_id, created_at) VALUES (?, ?, ?, 0, NULL, ?)'
+  ).run(id, albumName, location.trim(), createdAt);
+  return id;
+}
+
 export function createEvent(data: {
   title: string;
   location?: string;
@@ -1836,19 +1876,29 @@ export function createEvent(data: {
   const id = crypto.randomUUID().slice(0, 12);
   const lat = typeof data.lat === 'number' && Number.isFinite(data.lat) ? data.lat : null;
   const lng = typeof data.lng === 'number' && Number.isFinite(data.lng) ? data.lng : null;
+  const role = sanitizeEventRole(data.role);
+  const title = data.title.trim();
+  const location = (data.location || '').trim();
+  const startDate = data.startDate.trim();
+
+  let albumId = data.albumId && data.albumId.trim() ? data.albumId.trim() : null;
+  if (!albumId && isCameraEventRole(role)) {
+    albumId = ensureAlbumForCameraEvent(startDate, title, location);
+  }
+
   db.prepare(`
     INSERT INTO events (id, title, location, start_date, end_date, status_note, url, role, album_id, lat, lng, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
-    data.title.trim(),
-    (data.location || '').trim(),
-    data.startDate.trim(),
+    title,
+    location,
+    startDate,
     data.endDate && data.endDate.trim() ? data.endDate.trim() : null,
     (data.statusNote || '').trim(),
     (data.url || '').trim(),
-    sanitizeEventRole(data.role),
-    data.albumId && data.albumId.trim() ? data.albumId.trim() : null,
+    role,
+    albumId,
     lat,
     lng,
     new Date().toISOString()
@@ -1902,13 +1952,35 @@ export function updateEvent(
     updates.push('url = ?');
     params.push(patch.url.trim());
   }
+  const prevRole = sanitizeEventRole(existing.role);
+  const nextTitle = patch.title !== undefined ? patch.title.trim() || existing.title : existing.title;
+  const nextLocation = patch.location !== undefined ? patch.location.trim() : existing.location;
+  const nextStartDate = patch.startDate !== undefined && patch.startDate.trim() ? patch.startDate.trim() : existing.start_date;
+  const nextRole = patch.role !== undefined ? sanitizeEventRole(patch.role) : prevRole;
+  const becameCamera = !isCameraEventRole(prevRole) && isCameraEventRole(nextRole);
+
   if (patch.role !== undefined) {
     updates.push('role = ?');
-    params.push(sanitizeEventRole(patch.role));
+    params.push(nextRole);
   }
-  if (patch.albumId !== undefined) {
+
+  const explicitAlbumId =
+    patch.albumId !== undefined && patch.albumId && patch.albumId.trim() ? patch.albumId.trim() : null;
+  const clearedExistingAlbum = patch.albumId === null && Boolean(existing.album_id);
+
+  if (explicitAlbumId) {
     updates.push('album_id = ?');
-    params.push(patch.albumId && patch.albumId.trim() ? patch.albumId.trim() : null);
+    params.push(explicitAlbumId);
+  } else if (clearedExistingAlbum) {
+    updates.push('album_id = ?');
+    params.push(null);
+  } else if (becameCamera && !existing.album_id) {
+    const autoAlbumId = ensureAlbumForCameraEvent(nextStartDate, nextTitle, nextLocation);
+    updates.push('album_id = ?');
+    params.push(autoAlbumId);
+  } else if (patch.albumId !== undefined) {
+    updates.push('album_id = ?');
+    params.push(null);
   }
   if (patch.coverUrl !== undefined) {
     updates.push('cover_url = ?');

@@ -1477,6 +1477,7 @@ async function showEventDetailView(
     `Дата: ${dateStr} (${ev.isPast ? 'прошедший' : 'предстоящий'})`,
     ev.location ? `Место: ${ev.location}${ev.lat !== null && ev.lng !== null ? ' (на карте)' : ''}` : 'Место: не указано',
     `Роль: ${EVENT_ROLE_LABELS[ev.role || '']}`,
+    ev.albumName ? `Альбом: ${ev.albumName}` : '',
     ev.statusNote ? `Заметка: ${ev.statusNote}` : '',
     ev.url ? `Ссылка: ${ev.url}` : '',
     ev.coverUrl ? 'Обложка: установлена' : '',
@@ -1501,6 +1502,13 @@ async function showEventDetailView(
       { text: 'Обложка', callback_data: `ev_ed:cv:${ev.id}` },
     ],
   ];
+
+  if (ev.albumId) {
+    kb.push([
+      { text: 'Открыть альбом', callback_data: `alb_v:${ev.albumId}` },
+      { text: 'Загружать TG сюда', callback_data: `alb_set_up:${ev.albumId}` },
+    ]);
+  }
 
   if (recentAutoEventPhoto && recentAutoEventPhoto.eventId === ev.id) {
     kb.push([{ text: 'Нет, это фото в галерею', callback_data: `ev_to_gal:${ev.id}` }]);
@@ -3523,9 +3531,17 @@ async function handleCallbackQuery(cq: NonNullable<TelegramUpdate['callback_quer
         : rawRole === 'suit' || rawRole === 'camera' || rawRole === 'both' || rawRole === 'guest'
           ? rawRole
           : '';
-    updateEvent(ev.id, { role: nextRole });
-    await answerCb(cq.id, `Роль: ${EVENT_ROLE_LABELS[nextRole]}`);
-    await showEventDetailView(chatId, ev.id, editCtx);
+    const prevAlbumId = ev.albumId;
+    const updated = updateEvent(ev.id, { role: nextRole });
+    const albumCreatedNote =
+      !prevAlbumId && updated?.albumName ? ` · Альбом «${updated.albumName}»` : '';
+    await answerCb(cq.id, `Роль: ${EVENT_ROLE_LABELS[nextRole]}${albumCreatedNote}`);
+    await showEventDetailView(
+      chatId,
+      ev.id,
+      editCtx,
+      !prevAlbumId && updated?.albumName ? `Создан и привязан альбом «${updated.albumName}».` : undefined
+    );
     return;
   }
 

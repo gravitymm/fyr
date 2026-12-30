@@ -2144,8 +2144,12 @@ export default function App() {
     if (coverFile) {
       await api.uploadEventCover(created.id, coverFile);
     }
-    await loadEvents();
-    pushToast(`Ивент «${payload.title}» добавлен`);
+    await Promise.all([loadEvents(), loadCountsAndAlbums(true)]);
+    pushToast(
+      created.albumName && !payload.albumId
+        ? `Ивент «${payload.title}» и альбом «${created.albumName}» добавлены`
+        : `Ивент «${payload.title}» добавлен`
+    );
   }
 
   async function handleUpdateEvent(
@@ -2153,14 +2157,18 @@ export default function App() {
     payload: EventSavePayload,
     coverAction?: { upload?: File | null; remove?: boolean }
   ) {
-    await api.updateEvent(id, payload);
+    const updated = await api.updateEvent(id, payload);
     if (coverAction?.upload) {
       await api.uploadEventCover(id, coverAction.upload);
     } else if (coverAction?.remove) {
       await api.deleteEventCover(id);
     }
-    await loadEvents();
-    pushToast('Ивент обновлён');
+    await Promise.all([loadEvents(), loadCountsAndAlbums(true)]);
+    pushToast(
+      updated.albumName && !payload.albumId && (payload.role === 'camera' || payload.role === 'both')
+        ? `Ивент обновлён · альбом «${updated.albumName}»`
+        : 'Ивент обновлён'
+    );
   }
 
   async function handleDeleteEvent(ev: EventItem) {
