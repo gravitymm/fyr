@@ -4745,9 +4745,172 @@ function countPhotoSessions(timestamps: string[]): number {
   return sessions;
 }
 
+const STATS_RU_WEEKDAYS_SHORT = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'] as const;
+const STATS_RU_MONTHS_GEN_SHORT = [
+  'янв',
+  'фев',
+  'мар',
+  'апр',
+  'мая',
+  'июн',
+  'июл',
+  'авг',
+  'сен',
+  'окт',
+  'ноя',
+  'дек',
+] as const;
+const STATS_RU_MONTHS_NOM_SHORT = [
+  'Янв',
+  'Фев',
+  'Мар',
+  'Апр',
+  'Май',
+  'Июн',
+  'Июл',
+  'Авг',
+  'Сен',
+  'Окт',
+  'Ноя',
+  'Дек',
+] as const;
+const STATS_RU_MONTHS_NOM_FULL = [
+  'Январь',
+  'Февраль',
+  'Март',
+  'Апрель',
+  'Май',
+  'Июнь',
+  'Июль',
+  'Август',
+  'Сентябрь',
+  'Октябрь',
+  'Ноябрь',
+  'Декабрь',
+] as const;
+
+function formatStatsRuWeekday(ymd: string): string {
+  const [yStr, mStr, dStr] = ymd.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const d = Number(dStr);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) return ymd;
+  const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return STATS_RU_WEEKDAYS_SHORT[wd] || ymd;
+}
+
+function formatStatsRuDayMonth(ymd: string): string {
+  const [, mStr, dStr] = ymd.split('-');
+  const m = Number(mStr);
+  const d = Number(dStr);
+  if (!Number.isFinite(m) || m < 1 || m > 12 || !Number.isFinite(d)) return ymd;
+  return `${d} ${STATS_RU_MONTHS_GEN_SHORT[m - 1]}`;
+}
+
+function formatStatsRuMonthShort(ym: string): string {
+  const [yStr, mStr] = ym.split('-');
+  const m = Number(mStr);
+  if (!yStr || !Number.isFinite(m) || m < 1 || m > 12) return ym;
+  return `${STATS_RU_MONTHS_NOM_SHORT[m - 1]} ${yStr.slice(-2)}`;
+}
+
+function formatStatsRuMonthFull(ym: string): string {
+  const [yStr, mStr] = ym.split('-');
+  const m = Number(mStr);
+  if (!yStr || !Number.isFinite(m) || m < 1 || m > 12) return ym;
+  return `${STATS_RU_MONTHS_NOM_FULL[m - 1]} ${yStr}`;
+}
+
+interface MetricBucketAccumulator {
+  photo_view: number;
+  album_view: number;
+  subject_view: number;
+  share_view: number;
+  download_original: number;
+  download_zip_album: number;
+  download_zip_subject: number;
+  download_zip_share: number;
+  download_zip_all: number;
+}
+
+function createEmptyMetricBucket(): MetricBucketAccumulator {
+  return {
+    photo_view: 0,
+    album_view: 0,
+    subject_view: 0,
+    share_view: 0,
+    download_original: 0,
+    download_zip_album: 0,
+    download_zip_subject: 0,
+    download_zip_share: 0,
+    download_zip_all: 0,
+  };
+}
+
+function addMetricToBucket(bucket: MetricBucketAccumulator, metric: string, count: number): void {
+  if (metric in bucket) {
+    bucket[metric as keyof MetricBucketAccumulator] += count;
+  }
+}
+
+function bucketToBreakdowns(b: MetricBucketAccumulator) {
+  const viewsByKind = {
+    photos: b.photo_view,
+    albums: b.album_view,
+    characters: b.subject_view,
+    shares: b.share_view,
+  };
+  const downloadsByKind = {
+    originals: b.download_original,
+    albumZips: b.download_zip_album,
+    characterZips: b.download_zip_subject,
+    shareZips: b.download_zip_share,
+    allZips: b.download_zip_all,
+  };
+  const views = viewsByKind.photos + viewsByKind.albums + viewsByKind.characters + viewsByKind.shares;
+  const downloads =
+    downloadsByKind.originals +
+    downloadsByKind.albumZips +
+    downloadsByKind.characterZips +
+    downloadsByKind.shareZips +
+    downloadsByKind.allZips;
+  return { views, viewsByKind, downloads, downloadsByKind };
+}
+
 export function getSiteStats(): import('../shared/types.js').SiteStatsResponse {
+  type StatsPeriodKey = import('../shared/types.js').StatsPeriodKey;
+  type StatsPeriodSlice = import('../shared/types.js').StatsPeriodSlice;
+  type StatsTimelinePoint = import('../shared/types.js').StatsTimelinePoint;
+  type StatsAlbumLeaderItem = import('../shared/types.js').StatsAlbumLeaderItem;
+  type StatsCharacterLeaderItem = import('../shared/types.js').StatsCharacterLeaderItem;
+  type StatsPhotoLeaderItem = import('../shared/types.js').StatsPhotoLeaderItem;
+  type StatsShareLeaderItem = import('../shared/types.js').StatsShareLeaderItem;
+
   const now = new Date();
-  const since30 = new Date(now.getTime() - 29 * 86400 * 1000).toISOString().slice(0, 10);
+  // Match recordStatEvent()'s `new Date().toISOString().slice(0, 10)` (UTC YYYY-MM-DD) 100%
+  const todayUtcMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const utcDay = (daysAgo: number): string =>
+    new Date(todayUtcMs - daysAgo * 86_400_000).toISOString().slice(0, 10);
+
+  const today = utcDay(0);
+  const yesterday = utcDay(1);
+  const since7 = utcDay(6);
+  const prevWeekEnd = utcDay(7);
+  const prevWeekStart = utcDay(13);
+  const since30 = utcDay(29);
+  const prevMonthEnd = utcDay(30);
+  const prevMonthStart = utcDay(59);
+
+  const curUtcYear = now.getUTCFullYear();
+  const curUtcMonth0 = now.getUTCMonth();
+  const months18: string[] = [];
+  for (let i = 17; i >= 0; i -= 1) {
+    const dt = new Date(Date.UTC(curUtcYear, curUtcMonth0 - i, 1));
+    months18.push(`${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`);
+  }
+  const firstMonthYm = months18[0];
+  const currentMonthYm = months18[months18.length - 1];
+  const firstMonthDay = `${firstMonthYm}-01`;
 
   const photoSummary = db
     .prepare(`
@@ -4762,19 +4925,24 @@ export function getSiteStats(): import('../shared/types.js').SiteStatsResponse {
     `)
     .get() as { total: number; pub: number | null; priv: number | null; fav: number | null };
 
-  const totalLikes = (
-    db
-      .prepare(`
-        SELECT COUNT(*) AS c
-        FROM photo_likes l
-        INNER JOIN photos p ON p.id = l.photo_id
-        WHERE p.deleted_at IS NULL
-      `)
-      .get() as { c: number }
-  ).c;
+  const totalPhotosAll = Number(photoSummary.total) || 0;
 
-  const totalAlbums = (db.prepare('SELECT COUNT(*) AS c FROM albums').get() as { c: number }).c;
-  const totalEvents = (db.prepare('SELECT COUNT(*) AS c FROM events').get() as { c: number }).c;
+  const totalLikes =
+    Number(
+      (
+        db
+          .prepare(`
+            SELECT COUNT(*) AS c
+            FROM photo_likes l
+            INNER JOIN photos p ON p.id = l.photo_id
+            WHERE p.deleted_at IS NULL
+          `)
+          .get() as { c: number }
+      ).c
+    ) || 0;
+
+  const totalAlbums = Number((db.prepare('SELECT COUNT(*) AS c FROM albums').get() as { c: number }).c) || 0;
+  const totalEvents = Number((db.prepare('SELECT COUNT(*) AS c FROM events').get() as { c: number }).c) || 0;
 
   const charSummary = db
     .prepare(`
@@ -4794,46 +4962,305 @@ export function getSiteStats(): import('../shared/types.js').SiteStatsResponse {
   const dlMetricsSql =
     "('download_original', 'download_zip_album', 'download_zip_subject', 'download_zip_share', 'download_zip_all')";
 
-  const totalsViews = db
+  // 1) Batched 60-day daily metrics (covers day, week, month + previous equal windows + daily timelines)
+  const dailyMetricRows = db
     .prepare(`
-      SELECT
-        COALESCE(SUM(count), 0) AS allTime,
-        COALESCE(SUM(CASE WHEN day >= ? THEN count ELSE 0 END), 0) AS last30
+      SELECT day, metric, SUM(count) AS cnt
       FROM site_stats_daily
-      WHERE metric IN ${viewMetricsSql}
+      WHERE day >= ? AND day <= ?
+      GROUP BY day, metric
     `)
-    .get(since30) as { allTime: number; last30: number };
+    .all(prevMonthStart, today) as unknown as Array<{ day: string; metric: string; cnt: number }>;
 
-  const totalsDownloads = db
+  const dayBucketMap = new Map<string, MetricBucketAccumulator>();
+  const bucketDay = createEmptyMetricBucket();
+  const bucketPrevDay = createEmptyMetricBucket();
+  const bucketWeek = createEmptyMetricBucket();
+  const bucketPrevWeek = createEmptyMetricBucket();
+  const bucketMonth = createEmptyMetricBucket();
+  const bucketPrevMonth = createEmptyMetricBucket();
+
+  for (const r of dailyMetricRows) {
+    const cnt = Number(r.cnt) || 0;
+    if (cnt <= 0) continue;
+    let dbucket = dayBucketMap.get(r.day);
+    if (!dbucket) {
+      dbucket = createEmptyMetricBucket();
+      dayBucketMap.set(r.day, dbucket);
+    }
+    addMetricToBucket(dbucket, r.metric, cnt);
+
+    if (r.day === today) addMetricToBucket(bucketDay, r.metric, cnt);
+    if (r.day === yesterday) addMetricToBucket(bucketPrevDay, r.metric, cnt);
+    if (r.day >= since7 && r.day <= today) addMetricToBucket(bucketWeek, r.metric, cnt);
+    if (r.day >= prevWeekStart && r.day <= prevWeekEnd) addMetricToBucket(bucketPrevWeek, r.metric, cnt);
+    if (r.day >= since30 && r.day <= today) addMetricToBucket(bucketMonth, r.metric, cnt);
+    if (r.day >= prevMonthStart && r.day <= prevMonthEnd) addMetricToBucket(bucketPrevMonth, r.metric, cnt);
+  }
+
+  // 2) Batched all-time metric totals
+  const allMetricRows = db
     .prepare(`
-      SELECT
-        COALESCE(SUM(count), 0) AS allTime,
-        COALESCE(SUM(CASE WHEN day >= ? THEN count ELSE 0 END), 0) AS last30
+      SELECT metric, SUM(count) AS cnt
       FROM site_stats_daily
-      WHERE metric IN ${dlMetricsSql}
+      GROUP BY metric
     `)
-    .get(since30) as { allTime: number; last30: number };
+    .all() as unknown as Array<{ metric: string; cnt: number }>;
 
-  // Build dense 30-day timeline
-  const dailyRows = db
+  const bucketAll = createEmptyMetricBucket();
+  for (const r of allMetricRows) {
+    addMetricToBucket(bucketAll, r.metric, Number(r.cnt) || 0);
+  }
+
+  const bdDay = bucketToBreakdowns(bucketDay);
+  const bdPrevDay = bucketToBreakdowns(bucketPrevDay);
+  const bdWeek = bucketToBreakdowns(bucketWeek);
+  const bdPrevWeek = bucketToBreakdowns(bucketPrevWeek);
+  const bdMonth = bucketToBreakdowns(bucketMonth);
+  const bdPrevMonth = bucketToBreakdowns(bucketPrevMonth);
+  const bdAll = bucketToBreakdowns(bucketAll);
+
+  // Build legacy dense 30-day timeline
+  const dailyActivity: Array<{ day: string; views: number; downloads: number }> = [];
+  for (let i = 29; i >= 0; i -= 1) {
+    const d = utcDay(i);
+    const dbucket = dayBucketMap.get(d);
+    const bd = dbucket ? bucketToBreakdowns(dbucket) : { views: 0, downloads: 0 };
+    dailyActivity.push({ day: d, views: bd.views, downloads: bd.downloads });
+  }
+
+  // 3) Batched 60-day daily likes + 30-day uploaded & taken photo counts
+  const dailyLikesRows = db
+    .prepare(`
+      SELECT substr(l.created_at, 1, 10) AS day, COUNT(*) AS cnt
+      FROM photo_likes l
+      INNER JOIN photos p ON p.id = l.photo_id
+      WHERE p.deleted_at IS NULL
+        AND substr(l.created_at, 1, 10) >= ?
+        AND substr(l.created_at, 1, 10) <= ?
+      GROUP BY day
+    `)
+    .all(prevMonthStart, today) as unknown as Array<{ day: string; cnt: number }>;
+  const likesByDay = new Map<string, number>();
+  for (const r of dailyLikesRows) {
+    likesByDay.set(r.day, Number(r.cnt) || 0);
+  }
+
+  const dailyUploadedRows = db
+    .prepare(`
+      SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS cnt
+      FROM photos
+      WHERE deleted_at IS NULL
+        AND substr(created_at, 1, 10) >= ?
+        AND substr(created_at, 1, 10) <= ?
+      GROUP BY day
+    `)
+    .all(since30, today) as unknown as Array<{ day: string; cnt: number }>;
+  const uploadedByDay = new Map<string, number>();
+  for (const r of dailyUploadedRows) {
+    uploadedByDay.set(r.day, Number(r.cnt) || 0);
+  }
+
+  const dailyTakenRows = db
+    .prepare(`
+      SELECT substr(COALESCE(taken_at, created_at), 1, 10) AS day, COUNT(*) AS cnt
+      FROM photos
+      WHERE deleted_at IS NULL
+        AND substr(COALESCE(taken_at, created_at), 1, 10) >= ?
+        AND substr(COALESCE(taken_at, created_at), 1, 10) <= ?
+      GROUP BY day
+    `)
+    .all(since30, today) as unknown as Array<{ day: string; cnt: number }>;
+  const takenByDay = new Map<string, number>();
+  for (const r of dailyTakenRows) {
+    takenByDay.set(r.day, Number(r.cnt) || 0);
+  }
+
+  const sumMapDays = (map: Map<string, number>, fromDaysAgo: number, toDaysAgo: number): number => {
+    let acc = 0;
+    for (let i = fromDaysAgo; i >= toDaysAgo; i -= 1) {
+      acc += map.get(utcDay(i)) || 0;
+    }
+    return acc;
+  };
+
+  const computeWindowPulse = (daysCount: number) => {
+    let activeDays = 0;
+    let peakDay: { day: string; views: number; downloads: number } | null = null;
+    for (let i = daysCount - 1; i >= 0; i -= 1) {
+      const d = utcDay(i);
+      const dbucket = dayBucketMap.get(d);
+      const views = dbucket ? bucketToBreakdowns(dbucket).views : 0;
+      const downloads = dbucket ? bucketToBreakdowns(dbucket).downloads : 0;
+      const uploads = uploadedByDay.get(d) || 0;
+      if (views > 0 || downloads > 0 || uploads > 0) {
+        activeDays += 1;
+      }
+      const traffic = views + downloads;
+      if (traffic > 0) {
+        if (
+          !peakDay ||
+          traffic > peakDay.views + peakDay.downloads ||
+          (traffic === peakDay.views + peakDay.downloads && (views > peakDay.views || d > peakDay.day))
+        ) {
+          peakDay = { day: d, views, downloads };
+        }
+      }
+    }
+    return { activeDays, peakDay };
+  };
+
+  const pulseDay = computeWindowPulse(1);
+  const pulseWeek = computeWindowPulse(7);
+  const pulseMonth = computeWindowPulse(30);
+
+  const allActiveDays =
+    Number(
+      (
+        db
+          .prepare(`
+            SELECT COUNT(*) AS c FROM (
+              SELECT day AS d
+              FROM site_stats_daily
+              WHERE count > 0
+                AND (metric IN ${viewMetricsSql} OR metric IN ${dlMetricsSql})
+              GROUP BY day
+              HAVING SUM(count) > 0
+              UNION
+              SELECT substr(created_at, 1, 10) AS d
+              FROM photos
+              WHERE deleted_at IS NULL AND created_at IS NOT NULL AND length(created_at) >= 10
+            )
+          `)
+          .get() as { c: number }
+      ).c
+    ) || 0;
+
+  const allPeakRow = db
     .prepare(`
       SELECT
         day,
         SUM(CASE WHEN metric IN ${viewMetricsSql} THEN count ELSE 0 END) AS views,
         SUM(CASE WHEN metric IN ${dlMetricsSql} THEN count ELSE 0 END) AS downloads
       FROM site_stats_daily
-      WHERE day >= ?
       GROUP BY day
-      ORDER BY day ASC
+      HAVING (views + downloads) > 0
+      ORDER BY (views + downloads) DESC, views DESC, day DESC
+      LIMIT 1
     `)
-    .all(since30) as unknown as Array<{ day: string; views: number; downloads: number }>;
-  const dailyMap = new Map(dailyRows.map((r) => [r.day, r]));
-  const dailyActivity: Array<{ day: string; views: number; downloads: number }> = [];
-  for (let i = 29; i >= 0; i -= 1) {
-    const d = new Date(now.getTime() - i * 86400 * 1000).toISOString().slice(0, 10);
-    const row = dailyMap.get(d);
-    dailyActivity.push({ day: d, views: row?.views || 0, downloads: row?.downloads || 0 });
+    .get() as { day: string; views: number; downloads: number } | undefined;
+
+  const allPeakDay = allPeakRow
+    ? {
+        day: allPeakRow.day,
+        views: Number(allPeakRow.views) || 0,
+        downloads: Number(allPeakRow.downloads) || 0,
+      }
+    : null;
+
+  // 4) 18-month monthly aggregates for `periods.all.timeline`
+  const monthlyStatsRows = db
+    .prepare(`
+      SELECT
+        substr(day, 1, 7) AS ym,
+        SUM(CASE WHEN metric IN ${viewMetricsSql} THEN count ELSE 0 END) AS views,
+        SUM(CASE WHEN metric IN ${dlMetricsSql} THEN count ELSE 0 END) AS downloads
+      FROM site_stats_daily
+      WHERE day >= ? AND day <= ?
+      GROUP BY ym
+    `)
+    .all(firstMonthDay, today) as unknown as Array<{ ym: string; views: number; downloads: number }>;
+  const monthlyTrafficMap = new Map<string, { views: number; downloads: number }>();
+  for (const r of monthlyStatsRows) {
+    monthlyTrafficMap.set(r.ym, {
+      views: Number(r.views) || 0,
+      downloads: Number(r.downloads) || 0,
+    });
   }
+
+  const monthlyLikesRows = db
+    .prepare(`
+      SELECT substr(l.created_at, 1, 7) AS ym, COUNT(*) AS cnt
+      FROM photo_likes l
+      INNER JOIN photos p ON p.id = l.photo_id
+      WHERE p.deleted_at IS NULL
+        AND substr(l.created_at, 1, 7) >= ?
+        AND substr(l.created_at, 1, 7) <= ?
+      GROUP BY ym
+    `)
+    .all(firstMonthYm, currentMonthYm) as unknown as Array<{ ym: string; cnt: number }>;
+  const monthlyLikesMap = new Map<string, number>();
+  for (const r of monthlyLikesRows) {
+    monthlyLikesMap.set(r.ym, Number(r.cnt) || 0);
+  }
+
+  const monthlyPhotos18Rows = db
+    .prepare(`
+      SELECT substr(COALESCE(taken_at, created_at), 1, 7) AS ym, COUNT(*) AS cnt
+      FROM photos
+      WHERE deleted_at IS NULL
+        AND substr(COALESCE(taken_at, created_at), 1, 7) >= ?
+        AND substr(COALESCE(taken_at, created_at), 1, 7) <= ?
+      GROUP BY ym
+    `)
+    .all(firstMonthYm, currentMonthYm) as unknown as Array<{ ym: string; cnt: number }>;
+  const monthlyPhotos18Map = new Map<string, number>();
+  for (const r of monthlyPhotos18Rows) {
+    monthlyPhotos18Map.set(r.ym, Number(r.cnt) || 0);
+  }
+
+  const buildDailyPoint = (daysAgo: number, mode: 'day' | 'week' | 'month'): StatsTimelinePoint => {
+    const d = utcDay(daysAgo);
+    const dbucket = dayBucketMap.get(d);
+    const bd = dbucket ? bucketToBreakdowns(dbucket) : { views: 0, downloads: 0 };
+    const wd = formatStatsRuWeekday(d);
+    const dm = formatStatsRuDayMonth(d);
+    let label = dm;
+    let sublabel = wd;
+    if (mode === 'day') {
+      label = daysAgo === 0 ? 'Сегодня' : daysAgo === 1 ? 'Вчера' : wd;
+      sublabel = dm;
+    } else if (mode === 'week') {
+      label = wd;
+      sublabel = dm;
+    }
+    return {
+      key: d,
+      label,
+      sublabel,
+      views: bd.views,
+      downloads: bd.downloads,
+      likes: likesByDay.get(d) || 0,
+      photos: uploadedByDay.get(d) || 0,
+      isCurrent: daysAgo === 0,
+    };
+  };
+
+  const dayTimeline: StatsTimelinePoint[] = [];
+  const weekTimeline: StatsTimelinePoint[] = [];
+  for (let i = 6; i >= 0; i -= 1) {
+    dayTimeline.push(buildDailyPoint(i, 'day'));
+    weekTimeline.push(buildDailyPoint(i, 'week'));
+  }
+
+  const monthTimeline: StatsTimelinePoint[] = [];
+  for (let i = 29; i >= 0; i -= 1) {
+    monthTimeline.push(buildDailyPoint(i, 'month'));
+  }
+
+  const allTimeline: StatsTimelinePoint[] = months18.map((ym, idx) => {
+    const tr = monthlyTrafficMap.get(ym);
+    return {
+      key: ym,
+      label: formatStatsRuMonthShort(ym),
+      sublabel: formatStatsRuMonthFull(ym),
+      views: tr?.views || 0,
+      downloads: tr?.downloads || 0,
+      likes: monthlyLikesMap.get(ym) || 0,
+      photos: monthlyPhotos18Map.get(ym) || 0,
+      isCurrent: idx === months18.length - 1,
+    };
+  });
 
   // Available years from photos
   const yearRows = db
@@ -4847,102 +5274,422 @@ export function getSiteStats(): import('../shared/types.js').SiteStatsResponse {
   const availableYears = yearRows
     .map((r) => Number(r.y))
     .filter((y) => Number.isFinite(y) && y >= 2000 && y <= 2100);
-  const currentYear = now.getFullYear();
+  const currentYear = now.getUTCFullYear();
   if (!availableYears.includes(currentYear)) {
     availableYears.unshift(currentYear);
   }
 
-  // Top albums by views + downloads (fallback to photo count if no stats yet)
-  const albumStatsRows = db
+  // 5) Single batched target stats pass across day / week / month / all for albums, characters, and shares
+  type WindowQuad = { day: number; week: number; month: number; all: number };
+  const emptyQuad = (): WindowQuad => ({ day: 0, week: 0, month: 0, all: 0 });
+  type TargetTraffic = { views: WindowQuad; downloads: WindowQuad };
+
+  const albumTraffic = new Map<string, TargetTraffic>();
+  const charTraffic = new Map<string, TargetTraffic>();
+  const shareTraffic = new Map<string, TargetTraffic>();
+
+  const ensureTraffic = (map: Map<string, TargetTraffic>, id: string): TargetTraffic => {
+    let entry = map.get(id);
+    if (!entry) {
+      entry = { views: emptyQuad(), downloads: emptyQuad() };
+      map.set(id, entry);
+    }
+    return entry;
+  };
+
+  const targetMetricRows = db
+    .prepare(`
+      SELECT
+        metric,
+        target_id,
+        SUM(CASE WHEN day = ? THEN count ELSE 0 END) AS cDay,
+        SUM(CASE WHEN day >= ? AND day <= ? THEN count ELSE 0 END) AS cWeek,
+        SUM(CASE WHEN day >= ? AND day <= ? THEN count ELSE 0 END) AS cMonth,
+        SUM(count) AS cAll
+      FROM site_stats_daily
+      WHERE target_id != ''
+        AND metric IN (
+          'album_view', 'download_zip_album',
+          'subject_view', 'download_zip_subject',
+          'share_view', 'download_zip_share'
+        )
+      GROUP BY metric, target_id
+    `)
+    .all(today, since7, today, since30, today) as unknown as Array<{
+    metric: string;
+    target_id: string;
+    cDay: number;
+    cWeek: number;
+    cMonth: number;
+    cAll: number;
+  }>;
+
+  for (const r of targetMetricRows) {
+    const q: WindowQuad = {
+      day: Number(r.cDay) || 0,
+      week: Number(r.cWeek) || 0,
+      month: Number(r.cMonth) || 0,
+      all: Number(r.cAll) || 0,
+    };
+    if (r.metric === 'album_view') {
+      ensureTraffic(albumTraffic, r.target_id).views = q;
+    } else if (r.metric === 'download_zip_album') {
+      ensureTraffic(albumTraffic, r.target_id).downloads = q;
+    } else if (r.metric === 'subject_view') {
+      ensureTraffic(charTraffic, r.target_id).views = q;
+    } else if (r.metric === 'download_zip_subject') {
+      ensureTraffic(charTraffic, r.target_id).downloads = q;
+    } else if (r.metric === 'share_view') {
+      ensureTraffic(shareTraffic, r.target_id).views = q;
+    } else if (r.metric === 'download_zip_share') {
+      ensureTraffic(shareTraffic, r.target_id).downloads = q;
+    }
+  }
+
+  // Albums base metadata (single query, fixed /api/media/thumb/:id URLs)
+  const albumMetaRows = db
     .prepare(`
       SELECT
         a.id,
         a.name,
         (SELECT COUNT(*) FROM photos p WHERE p.album_id = a.id AND p.deleted_at IS NULL) AS photoCount,
-        COALESCE(a.cover_photo_id, (
-          SELECT p.id FROM photos p WHERE p.album_id = a.id AND p.deleted_at IS NULL
-          ORDER BY COALESCE(p.taken_at, p.created_at) DESC LIMIT 1
-        )) AS coverPhotoId,
-        COALESCE((SELECT SUM(count) FROM site_stats_daily s WHERE s.metric = 'album_view' AND s.target_id = a.id), 0) AS views,
-        COALESCE((SELECT SUM(count) FROM site_stats_daily s WHERE s.metric = 'download_zip_album' AND s.target_id = a.id), 0) AS downloads
+        COALESCE(
+          (SELECT p.id FROM photos p WHERE p.id = a.cover_photo_id AND p.deleted_at IS NULL LIMIT 1),
+          (
+            SELECT p.id FROM photos p WHERE p.album_id = a.id AND p.deleted_at IS NULL
+            ORDER BY COALESCE(p.taken_at, p.created_at) DESC LIMIT 1
+          )
+        ) AS coverPhotoId
       FROM albums a
-      ORDER BY (views + downloads * 3) DESC, photoCount DESC
-      LIMIT 10
     `)
     .all() as unknown as Array<{
     id: string;
     name: string;
     photoCount: number;
     coverPhotoId: string | null;
-    views: number;
-    downloads: number;
   }>;
 
-  const topAlbums = albumStatsRows.map((r) => ({
-    id: r.id,
-    name: r.name,
-    photoCount: r.photoCount,
-    views: r.views,
-    downloads: r.downloads,
-    coverUrl: r.coverPhotoId ? `/api/media/${r.coverPhotoId}/thumb` : null,
-  }));
+  const rankAlbumsForPeriod = (period: StatsPeriodKey, limit: number): StatsAlbumLeaderItem[] => {
+    const requireActivity = period !== 'all';
+    const items: StatsAlbumLeaderItem[] = [];
+    for (const a of albumMetaRows) {
+      const tr = albumTraffic.get(a.id);
+      const views = tr ? tr.views[period] : 0;
+      const downloads = tr ? tr.downloads[period] : 0;
+      if (requireActivity && views + downloads <= 0) continue;
+      items.push({
+        id: a.id,
+        name: a.name,
+        photoCount: Number(a.photoCount) || 0,
+        views,
+        downloads,
+        coverUrl: a.coverPhotoId ? `/api/media/thumb/${encodeURIComponent(a.coverPhotoId)}` : null,
+      });
+    }
+    items.sort((x, y) => {
+      const scoreDiff = y.views + y.downloads * 3 - (x.views + x.downloads * 3);
+      if (scoreDiff !== 0) return scoreDiff;
+      return y.photoCount - x.photoCount;
+    });
+    return items.slice(0, limit);
+  };
 
-  // Top characters by views + downloads (fallback to photo count)
-  const charStatsRows = db
+  const topAlbumsLegacy = rankAlbumsForPeriod('all', 10);
+
+  // Characters base metadata (single query, visible clusters only)
+  const charMetaRows = db
     .prepare(`
       SELECT
         sc.id,
         sc.name,
         COUNT(DISTINCT d.photo_id) AS photoCount,
-        COALESCE(sc.cover_detection_id, MIN(d.id)) AS coverDetId,
-        COALESCE((SELECT SUM(count) FROM site_stats_daily s WHERE s.metric = 'subject_view' AND s.target_id = sc.id), 0) AS views,
-        COALESCE((SELECT SUM(count) FROM site_stats_daily s WHERE s.metric = 'download_zip_subject' AND s.target_id = sc.id), 0) AS downloads
+        COALESCE(
+          (
+            SELECT d2.id
+            FROM subject_detections d2
+            INNER JOIN photos p2 ON p2.id = d2.photo_id
+            WHERE d2.id = sc.cover_detection_id AND p2.deleted_at IS NULL
+            LIMIT 1
+          ),
+          MIN(d.id)
+        ) AS coverDetId
       FROM subject_clusters sc
       INNER JOIN subject_detections d ON d.cluster_id = sc.id
       INNER JOIN photos p ON p.id = d.photo_id AND p.deleted_at IS NULL
       WHERE sc.is_hidden = 0
       GROUP BY sc.id
-      ORDER BY (views + downloads * 3) DESC, photoCount DESC
-      LIMIT 12
     `)
     .all() as unknown as Array<{
     id: string;
     name: string;
     photoCount: number;
     coverDetId: string | null;
-    views: number;
-    downloads: number;
   }>;
 
-  const topCharacters = charStatsRows.map((r) => ({
-    id: r.id,
-    name: r.name || 'Без имени',
-    photoCount: r.photoCount,
-    views: r.views,
-    downloads: r.downloads,
-    coverCropUrl: r.coverDetId ? `/api/media/crops/${r.coverDetId}` : '',
-  }));
+  const rankCharactersForPeriod = (period: StatsPeriodKey, limit: number): StatsCharacterLeaderItem[] => {
+    const requireActivity = period !== 'all';
+    const items: StatsCharacterLeaderItem[] = [];
+    for (const c of charMetaRows) {
+      const tr = charTraffic.get(c.id);
+      const views = tr ? tr.views[period] : 0;
+      const downloads = tr ? tr.downloads[period] : 0;
+      if (requireActivity && views + downloads <= 0) continue;
+      items.push({
+        id: c.id,
+        name: c.name?.trim() || 'Без имени',
+        photoCount: Number(c.photoCount) || 0,
+        views,
+        downloads,
+        coverCropUrl: c.coverDetId ? `/api/media/crops/${encodeURIComponent(c.coverDetId)}` : '',
+      });
+    }
+    items.sort((x, y) => {
+      const scoreDiff = y.views + y.downloads * 3 - (x.views + x.downloads * 3);
+      if (scoreDiff !== 0) return scoreDiff;
+      return y.photoCount - x.photoCount;
+    });
+    return items.slice(0, limit);
+  };
 
-  // Top shares
-  const shareStatsRows = db
+  const topCharactersAll12 = rankCharactersForPeriod('all', 12);
+
+  // Shares base metadata (single query)
+  const shareMetaRows = db
     .prepare(`
-      SELECT
-        sh.token,
-        sh.title,
-        sh.kind,
-        COALESCE((SELECT SUM(count) FROM site_stats_daily s WHERE s.metric = 'share_view' AND s.target_id = sh.token), 0) AS views,
-        COALESCE((SELECT SUM(count) FROM site_stats_daily s WHERE s.metric = 'download_zip_share' AND s.target_id = sh.token), 0) AS downloads
-      FROM shares sh
-      ORDER BY (views + downloads * 3) DESC, sh.created_at DESC
-      LIMIT 8
+      SELECT token, title, kind, created_at
+      FROM shares
     `)
     .all() as unknown as Array<{
     token: string;
     title: string;
     kind: string;
-    views: number;
-    downloads: number;
+    created_at: string;
   }>;
+
+  const rankSharesForPeriod = (period: StatsPeriodKey, limit: number): StatsShareLeaderItem[] => {
+    const requireActivity = period !== 'all';
+    const items: Array<StatsShareLeaderItem & { createdAt: string }> = [];
+    for (const sh of shareMetaRows) {
+      const tr = shareTraffic.get(sh.token);
+      const views = tr ? tr.views[period] : 0;
+      const downloads = tr ? tr.downloads[period] : 0;
+      if (requireActivity && views + downloads <= 0) continue;
+      items.push({
+        token: sh.token,
+        title: sh.title,
+        kind: sh.kind,
+        views,
+        downloads,
+        createdAt: sh.created_at || '',
+      });
+    }
+    items.sort((x, y) => {
+      const scoreDiff = y.views + y.downloads * 3 - (x.views + x.downloads * 3);
+      if (scoreDiff !== 0) return scoreDiff;
+      return y.createdAt.localeCompare(x.createdAt);
+    });
+    return items.slice(0, limit).map(({ token, title, kind, views, downloads }) => ({
+      token,
+      title,
+      kind,
+      views,
+      downloads,
+    }));
+  };
+
+  const topSharesLegacy = rankSharesForPeriod('all', 8);
+
+  // 6) Batched top photos across day / week / month / all (combining photo_view, download_original, and photo_likes)
+  interface PhotoCandidateEntry {
+    id: string;
+    title: string;
+    createdAt: string;
+    isFavorite: number;
+    views: WindowQuad;
+    downloads: WindowQuad;
+    likes: WindowQuad;
+  }
+
+  const photoCandMap = new Map<string, PhotoCandidateEntry>();
+  const ensurePhotoCand = (
+    id: string,
+    title: string,
+    createdAt: string,
+    isFavorite = 0
+  ): PhotoCandidateEntry => {
+    let entry = photoCandMap.get(id);
+    if (!entry) {
+      entry = {
+        id,
+        title: title?.trim() || 'Без названия',
+        createdAt: createdAt || '',
+        isFavorite,
+        views: emptyQuad(),
+        downloads: emptyQuad(),
+        likes: emptyQuad(),
+      };
+      photoCandMap.set(id, entry);
+    }
+    return entry;
+  };
+
+  const photoStatRows = db
+    .prepare(`
+      SELECT
+        p.id,
+        p.title,
+        p.created_at,
+        p.is_favorite,
+        SUM(CASE WHEN s.metric = 'photo_view' AND s.day = ? THEN s.count ELSE 0 END) AS vDay,
+        SUM(CASE WHEN s.metric = 'download_original' AND s.day = ? THEN s.count ELSE 0 END) AS dDay,
+        SUM(CASE WHEN s.metric = 'photo_view' AND s.day >= ? AND s.day <= ? THEN s.count ELSE 0 END) AS vWeek,
+        SUM(CASE WHEN s.metric = 'download_original' AND s.day >= ? AND s.day <= ? THEN s.count ELSE 0 END) AS dWeek,
+        SUM(CASE WHEN s.metric = 'photo_view' AND s.day >= ? AND s.day <= ? THEN s.count ELSE 0 END) AS vMonth,
+        SUM(CASE WHEN s.metric = 'download_original' AND s.day >= ? AND s.day <= ? THEN s.count ELSE 0 END) AS dMonth,
+        SUM(CASE WHEN s.metric = 'photo_view' THEN s.count ELSE 0 END) AS vAll,
+        SUM(CASE WHEN s.metric = 'download_original' THEN s.count ELSE 0 END) AS dAll
+      FROM site_stats_daily s
+      INNER JOIN photos p ON p.id = s.target_id
+      WHERE s.metric IN ('photo_view', 'download_original')
+        AND s.target_id != ''
+        AND p.deleted_at IS NULL
+      GROUP BY p.id
+    `)
+    .all(today, today, since7, today, since7, today, since30, today, since30, today) as unknown as Array<{
+    id: string;
+    title: string;
+    created_at: string;
+    is_favorite: number;
+    vDay: number;
+    dDay: number;
+    vWeek: number;
+    dWeek: number;
+    vMonth: number;
+    dMonth: number;
+    vAll: number;
+    dAll: number;
+  }>;
+
+  for (const r of photoStatRows) {
+    const entry = ensurePhotoCand(r.id, r.title, r.created_at, Number(r.is_favorite) || 0);
+    entry.views = {
+      day: Number(r.vDay) || 0,
+      week: Number(r.vWeek) || 0,
+      month: Number(r.vMonth) || 0,
+      all: Number(r.vAll) || 0,
+    };
+    entry.downloads = {
+      day: Number(r.dDay) || 0,
+      week: Number(r.dWeek) || 0,
+      month: Number(r.dMonth) || 0,
+      all: Number(r.dAll) || 0,
+    };
+  }
+
+  const photoLikeStatRows = db
+    .prepare(`
+      SELECT
+        p.id,
+        p.title,
+        p.created_at,
+        p.is_favorite,
+        SUM(CASE WHEN substr(l.created_at, 1, 10) = ? THEN 1 ELSE 0 END) AS lDay,
+        SUM(CASE WHEN substr(l.created_at, 1, 10) >= ? AND substr(l.created_at, 1, 10) <= ? THEN 1 ELSE 0 END) AS lWeek,
+        SUM(CASE WHEN substr(l.created_at, 1, 10) >= ? AND substr(l.created_at, 1, 10) <= ? THEN 1 ELSE 0 END) AS lMonth,
+        COUNT(*) AS lAll
+      FROM photo_likes l
+      INNER JOIN photos p ON p.id = l.photo_id
+      WHERE p.deleted_at IS NULL
+      GROUP BY p.id
+    `)
+    .all(today, since7, today, since30, today) as unknown as Array<{
+    id: string;
+    title: string;
+    created_at: string;
+    is_favorite: number;
+    lDay: number;
+    lWeek: number;
+    lMonth: number;
+    lAll: number;
+  }>;
+
+  for (const r of photoLikeStatRows) {
+    const entry = ensurePhotoCand(r.id, r.title, r.created_at, Number(r.is_favorite) || 0);
+    entry.likes = {
+      day: Number(r.lDay) || 0,
+      week: Number(r.lWeek) || 0,
+      month: Number(r.lMonth) || 0,
+      all: Number(r.lAll) || 0,
+    };
+  }
+
+  if (photoCandMap.size < 8) {
+    const fallbackPhotoRows = db
+      .prepare(`
+        SELECT id, title, created_at, is_favorite
+        FROM photos
+        WHERE deleted_at IS NULL
+        ORDER BY is_favorite DESC, created_at DESC
+        LIMIT 16
+      `)
+      .all() as unknown as Array<{ id: string; title: string; created_at: string; is_favorite: number }>;
+    for (const r of fallbackPhotoRows) {
+      ensurePhotoCand(r.id, r.title, r.created_at, Number(r.is_favorite) || 0);
+    }
+  }
+
+  const rankPhotosForPeriod = (period: StatsPeriodKey, limit: number): StatsPhotoLeaderItem[] => {
+    const requireActivity = period !== 'all';
+    const scored: Array<{
+      item: StatsPhotoLeaderItem;
+      score: number;
+      isFavorite: number;
+      createdAt: string;
+    }> = [];
+    for (const entry of photoCandMap.values()) {
+      const views = entry.views[period];
+      const downloads = entry.downloads[period];
+      const likes = entry.likes[period];
+      if (requireActivity && views + downloads + likes <= 0) continue;
+      const score = views + downloads * 3 + likes * 2;
+      scored.push({
+        item: {
+          id: entry.id,
+          title: entry.title,
+          thumbUrl: `/api/media/thumb/${encodeURIComponent(entry.id)}`,
+          views,
+          downloads,
+          likes,
+        },
+        score,
+        isFavorite: entry.isFavorite,
+        createdAt: entry.createdAt,
+      });
+    }
+    scored.sort((x, y) => {
+      if (y.score !== x.score) return y.score - x.score;
+      if (y.item.likes !== x.item.likes) return y.item.likes - x.item.likes;
+      if (y.item.views !== x.item.views) return y.item.views - x.item.views;
+      if (y.isFavorite !== x.isFavorite) return y.isFavorite - x.isFavorite;
+      return y.createdAt.localeCompare(x.createdAt);
+    });
+    return scored.slice(0, limit).map((s) => s.item);
+  };
+
+  // Legacy topLikedPhotos (fixed /api/media/thumb/:id URLs)
+  const topLikedPhotos = [...photoLikeStatRows]
+    .sort((a, b) => {
+      const diff = (Number(b.lAll) || 0) - (Number(a.lAll) || 0);
+      if (diff !== 0) return diff;
+      return (b.created_at || '').localeCompare(a.created_at || '');
+    })
+    .slice(0, 10)
+    .map((r) => ({
+      id: r.id,
+      title: r.title?.trim() || 'Без названия',
+      likesCount: Number(r.lAll) || 0,
+      thumbUrl: `/api/media/thumb/${encodeURIComponent(r.id)}`,
+    }));
 
   // EXIF breakdowns
   const cameras = db
@@ -5016,40 +5763,111 @@ export function getSiteStats(): import('../shared/types.js').SiteStatsResponse {
       .all() as unknown as Array<{ month: string; count: number }>
   ).reverse();
 
-  const topLikedRows = db
-    .prepare(`
-      SELECT p.id, p.title, COUNT(l.visitor_id) AS likesCount
-      FROM photo_likes l
-      INNER JOIN photos p ON p.id = l.photo_id
-      WHERE p.deleted_at IS NULL
-      GROUP BY p.id
-      ORDER BY likesCount DESC, p.created_at DESC
-      LIMIT 10
-    `)
-    .all() as unknown as Array<{ id: string; title: string; likesCount: number }>;
+  const periods: Record<StatsPeriodKey, StatsPeriodSlice> = {
+    day: {
+      period: 'day',
+      views: bdDay.views,
+      prevViews: bdPrevDay.views,
+      viewsByKind: bdDay.viewsByKind,
+      downloads: bdDay.downloads,
+      prevDownloads: bdPrevDay.downloads,
+      downloadsByKind: bdDay.downloadsByKind,
+      likes: likesByDay.get(today) || 0,
+      prevLikes: likesByDay.get(yesterday) || 0,
+      uploadedPhotos: uploadedByDay.get(today) || 0,
+      takenPhotos: takenByDay.get(today) || 0,
+      activeDays: pulseDay.activeDays,
+      peakDay: pulseDay.peakDay,
+      timeline: dayTimeline,
+      topAlbums: rankAlbumsForPeriod('day', 8),
+      topCharacters: rankCharactersForPeriod('day', 10),
+      topPhotos: rankPhotosForPeriod('day', 8),
+      topShares: rankSharesForPeriod('day', 6),
+    },
+    week: {
+      period: 'week',
+      views: bdWeek.views,
+      prevViews: bdPrevWeek.views,
+      viewsByKind: bdWeek.viewsByKind,
+      downloads: bdWeek.downloads,
+      prevDownloads: bdPrevWeek.downloads,
+      downloadsByKind: bdWeek.downloadsByKind,
+      likes: sumMapDays(likesByDay, 6, 0),
+      prevLikes: sumMapDays(likesByDay, 13, 7),
+      uploadedPhotos: sumMapDays(uploadedByDay, 6, 0),
+      takenPhotos: sumMapDays(takenByDay, 6, 0),
+      activeDays: pulseWeek.activeDays,
+      peakDay: pulseWeek.peakDay,
+      timeline: weekTimeline,
+      topAlbums: rankAlbumsForPeriod('week', 8),
+      topCharacters: rankCharactersForPeriod('week', 10),
+      topPhotos: rankPhotosForPeriod('week', 8),
+      topShares: rankSharesForPeriod('week', 6),
+    },
+    month: {
+      period: 'month',
+      views: bdMonth.views,
+      prevViews: bdPrevMonth.views,
+      viewsByKind: bdMonth.viewsByKind,
+      downloads: bdMonth.downloads,
+      prevDownloads: bdPrevMonth.downloads,
+      downloadsByKind: bdMonth.downloadsByKind,
+      likes: sumMapDays(likesByDay, 29, 0),
+      prevLikes: sumMapDays(likesByDay, 59, 30),
+      uploadedPhotos: sumMapDays(uploadedByDay, 29, 0),
+      takenPhotos: sumMapDays(takenByDay, 29, 0),
+      activeDays: pulseMonth.activeDays,
+      peakDay: pulseMonth.peakDay,
+      timeline: monthTimeline,
+      topAlbums: rankAlbumsForPeriod('month', 8),
+      topCharacters: rankCharactersForPeriod('month', 10),
+      topPhotos: rankPhotosForPeriod('month', 8),
+      topShares: rankSharesForPeriod('month', 6),
+    },
+    all: {
+      period: 'all',
+      views: bdAll.views,
+      prevViews: null,
+      viewsByKind: bdAll.viewsByKind,
+      downloads: bdAll.downloads,
+      prevDownloads: null,
+      downloadsByKind: bdAll.downloadsByKind,
+      likes: totalLikes,
+      prevLikes: null,
+      uploadedPhotos: totalPhotosAll,
+      takenPhotos: totalPhotosAll,
+      activeDays: allActiveDays,
+      peakDay: allPeakDay,
+      timeline: allTimeline,
+      topAlbums: topAlbumsLegacy.slice(0, 8),
+      topCharacters: topCharactersAll12,
+      topPhotos: rankPhotosForPeriod('all', 8),
+      topShares: topSharesLegacy.slice(0, 6),
+    },
+  };
 
   return {
     generatedAt: now.toISOString(),
     summary: {
-      totalPhotos: photoSummary.total || 0,
-      publicPhotos: photoSummary.pub || 0,
-      privatePhotos: photoSummary.priv || 0,
-      favoritePhotos: photoSummary.fav || 0,
+      totalPhotos: totalPhotosAll,
+      publicPhotos: Number(photoSummary.pub) || 0,
+      privatePhotos: Number(photoSummary.priv) || 0,
+      favoritePhotos: Number(photoSummary.fav) || 0,
       totalLikes,
       totalAlbums,
-      totalCharacters: charSummary.total || 0,
-      namedCharacters: charSummary.named || 0,
+      totalCharacters: Number(charSummary.total) || 0,
+      namedCharacters: Number(charSummary.named) || 0,
       totalEvents,
-      totalViews30d: totalsViews.last30 || 0,
-      totalViewsAll: totalsViews.allTime || 0,
-      totalDownloads30d: totalsDownloads.last30 || 0,
-      totalDownloadsAll: totalsDownloads.allTime || 0,
+      totalViews30d: bdMonth.views,
+      totalViewsAll: bdAll.views,
+      totalDownloads30d: bdMonth.downloads,
+      totalDownloadsAll: bdAll.downloads,
     },
     availableYears,
     dailyActivity,
-    topAlbums,
-    topCharacters,
-    topShares: shareStatsRows,
+    topAlbums: topAlbumsLegacy,
+    topCharacters: topCharactersAll12,
+    topShares: topSharesLegacy,
     exif: {
       cameras,
       lenses,
@@ -5057,12 +5875,8 @@ export function getSiteStats(): import('../shared/types.js').SiteStatsResponse {
       isoBuckets: isoRows.map(({ label, count }) => ({ label, count })),
     },
     monthlyPhotos,
-    topLikedPhotos: topLikedRows.map((r) => ({
-      id: r.id,
-      title: r.title || 'Без названия',
-      likesCount: r.likesCount,
-      thumbUrl: `/api/media/${r.id}/thumb`,
-    })),
+    topLikedPhotos,
+    periods,
   };
 }
 

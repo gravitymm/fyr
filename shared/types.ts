@@ -406,6 +406,90 @@ export interface EventLlmStatus {
   maskedKey: string | null;
 }
 
+export type StatsPeriodKey = 'day' | 'week' | 'month' | 'all';
+
+export interface StatsTimelinePoint {
+  key: string;
+  label: string;
+  sublabel?: string;
+  views: number;
+  downloads: number;
+  likes: number;
+  photos: number;
+  isCurrent?: boolean;
+}
+
+export interface StatsAlbumLeaderItem {
+  id: string;
+  name: string;
+  photoCount: number;
+  views: number;
+  downloads: number;
+  coverUrl: string | null;
+}
+
+export interface StatsCharacterLeaderItem {
+  id: string;
+  name: string;
+  photoCount: number;
+  views: number;
+  downloads: number;
+  coverCropUrl: string;
+}
+
+export interface StatsPhotoLeaderItem {
+  id: string;
+  title: string;
+  thumbUrl: string;
+  views: number;
+  downloads: number;
+  likes: number;
+}
+
+export interface StatsShareLeaderItem {
+  token: string;
+  title: string;
+  kind: string;
+  views: number;
+  downloads: number;
+}
+
+export interface StatsPeriodSlice {
+  period: StatsPeriodKey;
+  views: number;
+  prevViews: number | null;
+  viewsByKind: {
+    photos: number;
+    albums: number;
+    characters: number;
+    shares: number;
+  };
+  downloads: number;
+  prevDownloads: number | null;
+  downloadsByKind: {
+    originals: number;
+    albumZips: number;
+    characterZips: number;
+    shareZips: number;
+    allZips: number;
+  };
+  likes: number;
+  prevLikes: number | null;
+  uploadedPhotos: number;
+  takenPhotos: number;
+  activeDays: number;
+  peakDay: {
+    day: string;
+    views: number;
+    downloads: number;
+  } | null;
+  timeline: StatsTimelinePoint[];
+  topAlbums: StatsAlbumLeaderItem[];
+  topCharacters: StatsCharacterLeaderItem[];
+  topPhotos: StatsPhotoLeaderItem[];
+  topShares: StatsShareLeaderItem[];
+}
+
 export interface SiteStatsResponse {
   generatedAt: string;
   summary: {
@@ -425,29 +509,9 @@ export interface SiteStatsResponse {
   };
   availableYears: number[];
   dailyActivity: Array<{ day: string; views: number; downloads: number }>;
-  topAlbums: Array<{
-    id: string;
-    name: string;
-    photoCount: number;
-    views: number;
-    downloads: number;
-    coverUrl: string | null;
-  }>;
-  topCharacters: Array<{
-    id: string;
-    name: string;
-    photoCount: number;
-    views: number;
-    downloads: number;
-    coverCropUrl: string;
-  }>;
-  topShares: Array<{
-    token: string;
-    title: string;
-    kind: string;
-    views: number;
-    downloads: number;
-  }>;
+  topAlbums: StatsAlbumLeaderItem[];
+  topCharacters: StatsCharacterLeaderItem[];
+  topShares: StatsShareLeaderItem[];
   exif: {
     cameras: Array<{ name: string; count: number }>;
     lenses: Array<{ name: string; count: number }>;
@@ -461,6 +525,7 @@ export interface SiteStatsResponse {
     likesCount: number;
     thumbUrl: string;
   }>;
+  periods: Record<StatsPeriodKey, StatsPeriodSlice>;
 }
 
 export interface HomePayload {

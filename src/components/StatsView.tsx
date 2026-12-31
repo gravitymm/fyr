@@ -1,65 +1,133 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 import { api } from '../api';
 import { RecapStudio } from './RecapStudio';
-import type { SiteStatsResponse } from '../../shared/types';
+import type { SiteStatsResponse, StatsPeriodKey } from '../../shared/types';
 import { Icon } from './m3/Icon';
+import { Shape } from './m3/shapes';
+import { ArchivePortrait } from './stats/ArchivePortrait';
+import { PeriodLeaderboards } from './stats/PeriodLeaderboards';
+import { TimelineBento } from './stats/TimelineBento';
+import { calcDelta, fmtNum, formatDayShort, PERIOD_ITEMS, plural, type DeltaInfo } from './stats/format';
 
 interface StatsViewProps {
   onNavigate: (path: string) => void;
   onToast: (msg: string, tone?: 'neutral' | 'error') => void;
 }
 
-function fmtNum(n: number): string {
-  return new Intl.NumberFormat('ru-RU').format(Math.max(0, Math.round(n)));
+function RefreshSvg({ spinning }: { spinning: boolean }) {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={spinning ? 'animate-spin' : ''}
+    >
+      <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+      <path d="M21 3v6h-6" />
+    </svg>
+  );
 }
 
-function formatMonthLabel(ym: string): string {
-  const [y, m] = ym.split('-');
-  const idx = Number(m) - 1;
-  const names = ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн', 'Июл', 'Авг', 'Сен', 'Окт', 'Ноя', 'Дек'];
-  if (!Number.isFinite(idx) || idx < 0 || idx > 11) return ym;
-  return `${names[idx]} ${String(y).slice(-2)}`;
+function DeltaPill({ delta, onAccent = false }: { delta: DeltaInfo; onAccent?: boolean }) {
+  const style: CSSProperties = onAccent
+    ? {
+        background: 'color-mix(in srgb, var(--md-on-primary-container) 14%, transparent)',
+        color: 'var(--md-on-primary-container)',
+      }
+    : delta.direction === 'up'
+      ? {
+          background: 'var(--md-secondary-container)',
+          color: 'var(--md-on-secondary-container)',
+        }
+      : delta.direction === 'down'
+        ? {
+            background: 'var(--danger-soft)',
+            color: 'var(--danger)',
+          }
+        : {
+            background: 'var(--md-surface-container-highest)',
+            color: 'var(--text-2)',
+          };
+
+  return (
+    <span
+      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium tabular-nums max-w-full"
+      style={style}
+    >
+      {delta.direction === 'up' && <Icon name="up" size={14} />}
+      {delta.direction === 'down' && <Icon name="down" size={14} />}
+      <span className="truncate">{delta.label}</span>
+    </span>
+  );
 }
+
+const statsRootStyle = {
+  '--md-surface-container-low': 'color-mix(in srgb, var(--md-surface-container) 82%, var(--md-surface))',
+} as CSSProperties;
 
 export function StatsView({ onNavigate, onToast }: StatsViewProps) {
   const [stats, setStats] = useState<SiteStatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [period, setPeriod] = useState<StatsPeriodKey>('month');
+
+  const fetchStats = useCallback(
+    async (isRefresh = false) => {
+      if (isRefresh) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
+      setError(null);
+      try {
+        const data = await api.getStats();
+        setStats(data);
+        if (isRefresh) {
+          onToast('Статистика обновлена');
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Не удалось загрузить статистику';
+        if (isRefresh) {
+          onToast(msg, 'error');
+        } else {
+          setError(msg);
+        }
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [onToast]
+  );
 
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    api
-      .getStats()
-      .then((data) => {
-        if (!cancelled) setStats(data);
-      })
-      .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Не удалось загрузить статистику');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    void fetchStats(false);
+  }, [fetchStats]);
 
   if (loading) {
     return (
-      <div className="space-y-6 pb-8">
-        <div className="h-10 w-64 rounded-2xl animate-pulse" style={{ background: 'var(--md-surface-container-high)' }} />
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="space-y-5 pb-10" style={statsRootStyle}>
+        <div className="h-44 rounded-[28px] animate-pulse" style={{ background: 'var(--md-surface-container-high)' }} />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {Array.from({ length: 4 }).map((_, i) => (
             <div
               key={i}
-              className="h-32 rounded-[28px] animate-pulse"
+              className="h-40 rounded-[28px] animate-pulse"
               style={{ background: 'var(--md-surface-container-high)' }}
             />
           ))}
         </div>
-        <div className="h-64 rounded-[28px] animate-pulse" style={{ background: 'var(--md-surface-container-high)' }} />
+        <div className="grid grid-cols-1 lg:grid-cols-[1.65fr_1fr] gap-4">
+          <div className="h-72 rounded-[28px] animate-pulse" style={{ background: 'var(--md-surface-container-high)' }} />
+          <div className="h-72 rounded-[28px] animate-pulse" style={{ background: 'var(--md-surface-container-high)' }} />
+        </div>
       </div>
     );
   }
@@ -67,483 +135,371 @@ export function StatsView({ onNavigate, onToast }: StatsViewProps) {
   if (error || !stats) {
     return (
       <div
-        className="rounded-[28px] p-10 text-center space-y-3"
-        style={{ background: 'var(--md-surface-container-low)' }}
+        className="rounded-[28px] p-10 text-center space-y-4"
+        style={{ ...statsRootStyle, background: 'var(--md-surface-container)' }}
       >
         <div className="font-brand text-[20px]">Не удалось загрузить статистику</div>
         <div className="text-sm" style={{ color: 'var(--text-2)' }}>
           {error || 'Проверьте соединение с сервером'}
         </div>
+        <button
+          type="button"
+          onClick={() => void fetchStats(false)}
+          className="h-10 px-5 rounded-full text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
+          style={{ background: 'var(--md-primary)', color: 'var(--md-on-primary)' }}
+        >
+          <RefreshSvg spinning={false} />
+          <span>Повторить</span>
+        </button>
       </div>
     );
   }
 
-  const { summary, dailyActivity, topAlbums, topCharacters, topShares, exif, monthlyPhotos, topLikedPhotos } = stats;
-  const maxDaily = Math.max(1, ...dailyActivity.map((d) => d.views + d.downloads));
-  const maxMonthly = Math.max(1, ...monthlyPhotos.map((m) => m.count));
-  const maxCamera = Math.max(1, ...exif.cameras.map((c) => c.count));
-  const maxLens = Math.max(1, ...exif.lenses.map((l) => l.count));
-  const maxFocal = Math.max(1, ...exif.focalLengths.map((f) => f.count));
-  const maxIso = Math.max(1, ...exif.isoBuckets.map((b) => b.count));
+  const { summary } = stats;
+  const slice = stats.periods[period];
+  const allSlice = stats.periods.all;
+  const periodMeta = PERIOD_ITEMS.find((p) => p.id === period) ?? PERIOD_ITEMS[2];
+
+  const viewsDelta = calcDelta(slice.views, slice.prevViews, period);
+  const downloadsDelta = calcDelta(slice.downloads, slice.prevDownloads, period);
+  const likesDelta = calcDelta(slice.likes, slice.prevLikes, period);
+
+  const periodDaysDivisor =
+    period === 'day'
+      ? 1
+      : period === 'week'
+        ? 7
+        : period === 'month'
+          ? 30
+          : Math.max(1, slice.activeDays);
+  const avgViewsPerDay = Math.round(slice.views / periodDaysDivisor);
+
+  const heroShade = 'color-mix(in srgb, var(--md-on-primary-container) 11%, transparent)';
 
   return (
-    <div className="space-y-6 pb-10">
-      {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4 pt-1">
-        <div>
-          <h1 className="font-brand text-[29px] md:text-[36px]">Статистика архива</h1>
-          <p className="text-sm mt-1" style={{ color: 'var(--text-2)' }}>
-            Видна только владельцу · локальные агрегаты без куки и трекеров
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => onNavigate('/photos')}
-          className="h-10 px-4 rounded-full text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
-          style={{ background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }}
-        >
-          <Icon name="image" size={18} />
-          <span>К галерее</span>
-        </button>
-      </div>
+    <div className="space-y-5 md:space-y-6 pb-12" style={statsRootStyle}>
+      {/* 1. Expressive Hero Banner + Instant Period Switcher */}
+      <section
+        className="relative isolate overflow-hidden rounded-[28px] p-5 sm:p-6 md:p-7 space-y-5"
+        style={{
+          background: 'var(--md-primary-container)',
+          color: 'var(--md-on-primary-container)',
+        }}
+      >
+        {/* Decorative M3 Parametric Shapes */}
+        <Shape
+          shape="verySunny"
+          idle="spin"
+          className="pointer-events-none select-none absolute -right-16 -top-20 w-64 h-64 md:w-80 md:h-80 opacity-90"
+          style={{ background: heroShade }}
+        />
+        <Shape
+          shape="cookie12"
+          className="pointer-events-none select-none hidden md:block absolute right-40 -bottom-24 w-48 h-48 opacity-65"
+          style={{ background: heroShade }}
+        />
 
-      {/* Top KPI Bento Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
-        <div
-          className="rounded-[28px] p-5 flex flex-col justify-between gap-3"
-          style={{ background: 'var(--md-primary-container)', color: 'var(--md-on-primary-container)' }}
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium opacity-85">Фотографии</span>
-            <Icon name="image" size={20} />
-          </div>
-          <div>
-            <div className="font-brand text-[32px] md:text-[38px] leading-none tabular-nums">
-              {fmtNum(summary.totalPhotos)}
-            </div>
-            <div className="text-xs mt-1.5 opacity-80">
-              {fmtNum(summary.publicPhotos)} публичных · {fmtNum(summary.privatePhotos)} скрытых
-            </div>
-          </div>
-        </div>
-
-        <div
-          className="rounded-[28px] p-5 flex flex-col justify-between gap-3"
-          style={{ background: 'var(--md-surface-container-low)' }}
-        >
-          <div className="flex items-center justify-between" style={{ color: 'var(--text-2)' }}>
-            <span className="text-sm font-medium">Просмотры (30 дн.)</span>
-            <Icon name="eye" size={20} />
-          </div>
-          <div>
-            <div className="font-brand text-[32px] md:text-[38px] leading-none tabular-nums">
-              {fmtNum(summary.totalViews30d)}
-            </div>
-            <div className="text-xs mt-1.5" style={{ color: 'var(--text-2)' }}>
-              Всего за всё время: {fmtNum(summary.totalViewsAll)}
-            </div>
-          </div>
-        </div>
-
-        <div
-          className="rounded-[28px] p-5 flex flex-col justify-between gap-3"
-          style={{ background: 'var(--md-surface-container-low)' }}
-        >
-          <div className="flex items-center justify-between" style={{ color: 'var(--text-2)' }}>
-            <span className="text-sm font-medium">Скачивания (30 дн.)</span>
-            <Icon name="download" size={20} />
-          </div>
-          <div>
-            <div className="font-brand text-[32px] md:text-[38px] leading-none tabular-nums">
-              {fmtNum(summary.totalDownloads30d)}
-            </div>
-            <div className="text-xs mt-1.5" style={{ color: 'var(--text-2)' }}>
-              Всего оригиналов и ZIP: {fmtNum(summary.totalDownloadsAll)}
-            </div>
-          </div>
-        </div>
-
-        <div
-          className="rounded-[28px] p-5 flex flex-col justify-between gap-3"
-          style={{ background: 'var(--md-surface-container-low)' }}
-        >
-          <div className="flex items-center justify-between" style={{ color: 'var(--text-2)' }}>
-            <span className="text-sm font-medium">Персонажи и лайки</span>
-            <Icon name="heart" size={20} />
-          </div>
-          <div>
-            <div className="font-brand text-[32px] md:text-[38px] leading-none tabular-nums">
-              {fmtNum(summary.totalCharacters)}
-            </div>
-            <div className="text-xs mt-1.5" style={{ color: 'var(--text-2)' }}>
-              {fmtNum(summary.namedCharacters)} подписано · {fmtNum(summary.totalLikes)} лайков
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Year-in-Review Studio (Wide B & D + Owner Character Card Generator) */}
-      <RecapStudio availableYears={stats.availableYears} onToast={onToast} />
-
-      {/* 30-Day Activity & Monthly Uploads */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <section
-          className="rounded-[28px] p-5 md:p-6 space-y-4"
-          style={{ background: 'var(--md-surface-container-low)' }}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-brand text-[18px]">Активность гостей (30 дней)</h2>
-            <div className="flex items-center gap-3 text-xs" style={{ color: 'var(--text-2)' }}>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full" style={{ background: 'var(--md-primary)' }} />
-                Просмотры
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full" style={{ background: 'var(--md-tertiary)' }} />
-                Скачивания
+        <div className="relative z-10 flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-2.5 min-w-0 max-w-2xl">
+            <div className="inline-flex flex-wrap items-center gap-2">
+              <span
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium tabular-nums"
+                style={{
+                  background: 'color-mix(in srgb, var(--md-on-primary-container) 14%, transparent)',
+                }}
+              >
+                <Icon name="barChart" size={15} />
+                <span>
+                  {fmtNum(summary.totalPhotos)} фото · {fmtNum(summary.totalAlbums)}{' '}
+                  {plural(summary.totalAlbums, 'альбом', 'альбома', 'альбомов')} ·{' '}
+                  {fmtNum(summary.totalCharacters)}{' '}
+                  {plural(summary.totalCharacters, 'герой', 'героя', 'героев')}
+                </span>
               </span>
             </div>
+
+            <h1 className="font-brand text-[28px] sm:text-[34px] md:text-[38px] leading-[1.12]">
+              Статистика архива
+            </h1>
+
+            <p className="text-xs sm:text-sm opacity-85">
+              Видна только владельцу · локальные агрегаты без куки и трекеров · {periodMeta.hint}
+            </p>
           </div>
-          <div className="h-36 flex items-end gap-1">
-            {dailyActivity.map((d) => {
-              const total = d.views + d.downloads;
-              const pct = total > 0 ? Math.max(8, Math.round((total / maxDaily) * 100)) : 3;
-              const dlPct = total > 0 ? Math.round((d.downloads / total) * 100) : 0;
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void fetchStats(true)}
+              disabled={refreshing}
+              aria-label="Обновить статистику"
+              className="h-10 px-4 rounded-full text-sm font-medium inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+              style={{
+                background: 'color-mix(in srgb, var(--md-on-primary-container) 14%, transparent)',
+                color: 'var(--md-on-primary-container)',
+              }}
+            >
+              <RefreshSvg spinning={refreshing} />
+              <span className="hidden sm:inline">Обновить</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('/photos')}
+              className="h-10 px-4 rounded-full text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
+              style={{
+                background: 'var(--md-primary)',
+                color: 'var(--md-on-primary)',
+              }}
+            >
+              <Icon name="image" size={18} />
+              <span>К галерее</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Connected M3 Period Selector */}
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div
+            className="flex gap-1 w-full sm:w-auto sm:min-w-[420px] p-1 rounded-[24px]"
+            style={{
+              background: 'color-mix(in srgb, var(--md-surface) 78%, transparent)',
+            }}
+            role="group"
+            aria-label="Период статистики"
+          >
+            {PERIOD_ITEMS.map((item) => {
+              const active = item.id === period;
               return (
-                <div
-                  key={d.day}
-                  title={`${d.day}: ${d.views} просм., ${d.downloads} скач.`}
-                  className="flex-1 h-full flex flex-col justify-end"
+                <button
+                  key={item.id}
+                  type="button"
+                  data-testid={`period-tab-${item.id}`}
+                  aria-pressed={active}
+                  onClick={() => setPeriod(item.id)}
+                  className={`fx-seg h-10 px-2.5 sm:px-4 text-xs sm:text-sm font-medium cursor-pointer whitespace-nowrap inline-flex items-center justify-center ${
+                    active ? 'fyr-seg-on' : ''
+                  }`}
+                  style={
+                    active
+                      ? undefined
+                      : {
+                          background: 'transparent',
+                          color: 'var(--text)',
+                        }
+                  }
                 >
-                  <div
-                    className="w-full rounded-t-md overflow-hidden flex flex-col justify-end transition-all"
-                    style={{
-                      height: `${pct}%`,
-                      background: total > 0 ? 'var(--md-primary)' : 'var(--md-surface-container-highest)',
-                    }}
-                  >
-                    {dlPct > 0 && (
-                      <div style={{ height: `${dlPct}%`, background: 'var(--md-tertiary)' }} />
-                    )}
-                  </div>
-                </div>
+                  {item.label}
+                </button>
               );
             })}
           </div>
-          <div className="flex justify-between text-xs tabular-nums" style={{ color: 'var(--text-2)' }}>
-            <span>{dailyActivity[0]?.day}</span>
-            <span>{dailyActivity[Math.floor(dailyActivity.length / 2)]?.day}</span>
-            <span>{dailyActivity[dailyActivity.length - 1]?.day}</span>
-          </div>
-        </section>
 
-        <section
-          className="rounded-[28px] p-5 md:p-6 space-y-4"
-          style={{ background: 'var(--md-surface-container-low)' }}
+          <span className="text-xs opacity-80 tabular-nums hidden md:inline">
+            Обновлено: {new Date(stats.generatedAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}
+          </span>
+        </div>
+      </section>
+
+      {/* 2. 4 Expressive Bento KPI Cards */}
+      <div
+        key={`kpi-${period}`}
+        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4"
+      >
+        {/* KPI 1: Просмотры (Accented Primary Container) */}
+        <article
+          data-testid="kpi-views"
+          className="group rounded-[28px] p-5 flex flex-col justify-between gap-4"
+          style={{
+            background: 'var(--md-primary-container)',
+            color: 'var(--md-on-primary-container)',
+          }}
         >
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-brand text-[18px]">Съёмки по месяцам</h2>
-            <span className="text-xs" style={{ color: 'var(--text-2)' }}>
-              Последние {monthlyPhotos.length} мес.
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-1.5 min-w-0">
+              <div className="text-sm font-medium opacity-85">Просмотры</div>
+              <DeltaPill delta={viewsDelta} onAccent />
+            </div>
+            <span className="w-11 h-11 shrink-0">
+              <Shape
+                shape="cookie9"
+                hover="verySunny"
+                className="w-full h-full"
+                style={{ background: 'var(--md-primary)', color: 'var(--md-on-primary)' }}
+              >
+                <span className="w-full h-full flex items-center justify-center">
+                  <Icon name="eye" size={20} />
+                </span>
+              </Shape>
             </span>
           </div>
-          {monthlyPhotos.length === 0 ? (
-            <div className="h-36 flex items-center justify-center text-sm" style={{ color: 'var(--text-2)' }}>
-              Нет данных о датах съёмки
+
+          <div>
+            <div className="font-brand text-[34px] md:text-[38px] leading-none tabular-nums">
+              {fmtNum(slice.views)}
+            </div>
+            <div className="text-xs mt-2 opacity-80 tabular-nums leading-relaxed">
+              Фото {fmtNum(slice.viewsByKind.photos)} · Альбомы {fmtNum(slice.viewsByKind.albums)} · Герои{' '}
+              {fmtNum(slice.viewsByKind.characters)} · Ссылки {fmtNum(slice.viewsByKind.shares)}
+            </div>
+          </div>
+        </article>
+
+        {/* KPI 2: Скачивания */}
+        <article
+          data-testid="kpi-downloads"
+          className="group rounded-[28px] p-5 flex flex-col justify-between gap-4"
+          style={{ background: 'var(--md-surface-container)' }}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-1.5 min-w-0">
+              <div className="text-sm font-medium" style={{ color: 'var(--text-2)' }}>
+                Скачивания
+              </div>
+              <DeltaPill delta={downloadsDelta} />
+            </div>
+            <span className="w-11 h-11 shrink-0">
+              <Shape
+                shape="sunny"
+                hover="cookie12"
+                className="w-full h-full"
+                style={{
+                  background: 'var(--md-secondary-container)',
+                  color: 'var(--md-on-secondary-container)',
+                }}
+              >
+                <span className="w-full h-full flex items-center justify-center">
+                  <Icon name="download" size={20} />
+                </span>
+              </Shape>
+            </span>
+          </div>
+
+          <div>
+            <div className="font-brand text-[34px] md:text-[38px] leading-none tabular-nums">
+              {fmtNum(slice.downloads)}
+            </div>
+            <div className="text-xs mt-2 tabular-nums leading-relaxed" style={{ color: 'var(--text-2)' }}>
+              Оригиналы {fmtNum(slice.downloadsByKind.originals)} · ZIP-архивы{' '}
+              {fmtNum(slice.downloadsByKind.allZips)}
+            </div>
+          </div>
+        </article>
+
+        {/* KPI 3: Лайки и пополнение */}
+        <article
+          data-testid="kpi-likes"
+          className="group rounded-[28px] p-5 flex flex-col justify-between gap-4"
+          style={{ background: 'var(--md-surface-container)' }}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-1.5 min-w-0">
+              <div className="text-sm font-medium" style={{ color: 'var(--text-2)' }}>
+                Лайки и пополнение
+              </div>
+              <DeltaPill delta={likesDelta} />
+            </div>
+            <span className="w-11 h-11 shrink-0">
+              <Shape
+                shape="flower"
+                hover="cookie9"
+                className="w-full h-full"
+                style={{
+                  background: 'var(--md-secondary-container)',
+                  color: 'var(--md-on-secondary-container)',
+                }}
+              >
+                <span className="w-full h-full flex items-center justify-center">
+                  <Icon name="heart" size={20} />
+                </span>
+              </Shape>
+            </span>
+          </div>
+
+          <div>
+            <div className="font-brand text-[34px] md:text-[38px] leading-none tabular-nums">
+              {fmtNum(slice.likes)}
+            </div>
+            <div className="text-xs mt-2 tabular-nums leading-relaxed" style={{ color: 'var(--text-2)' }}>
+              +{fmtNum(slice.uploadedPhotos)} загружено · {fmtNum(slice.takenPhotos)} снято · всего{' '}
+              {fmtNum(summary.totalLikes)} лайков
+            </div>
+          </div>
+        </article>
+
+        {/* KPI 4: Пульс периода */}
+        <article
+          data-testid="kpi-pulse"
+          className="group rounded-[28px] p-5 flex flex-col justify-between gap-4"
+          style={{ background: 'var(--md-surface-container)' }}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-1.5 min-w-0">
+              <div className="text-sm font-medium" style={{ color: 'var(--text-2)' }}>
+                {period === 'all' ? 'Масштаб архива' : 'Пульс периода'}
+              </div>
+              <span
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium tabular-nums"
+                style={{ background: 'var(--md-surface-container-highest)', color: 'var(--text-2)' }}
+              >
+                {period === 'all'
+                  ? `${fmtNum(slice.activeDays)} ${plural(slice.activeDays, 'активный день', 'активных дня', 'активных дней')}`
+                  : `В среднем ${fmtNum(avgViewsPerDay)} просм./день`}
+              </span>
+            </div>
+            <span className="w-11 h-11 shrink-0">
+              <Shape
+                shape="cookie12"
+                hover="sunny"
+                className="w-full h-full"
+                style={{
+                  background: 'var(--md-tertiary)',
+                  color: 'var(--md-surface)',
+                }}
+              >
+                <span className="w-full h-full flex items-center justify-center">
+                  <Icon name={period === 'all' ? 'image' : 'calendar'} size={20} />
+                </span>
+              </Shape>
+            </span>
+          </div>
+
+          {period === 'all' ? (
+            <div>
+              <div className="font-brand text-[34px] md:text-[38px] leading-none tabular-nums">
+                {fmtNum(summary.totalPhotos)}
+              </div>
+              <div className="text-xs mt-2 tabular-nums leading-relaxed" style={{ color: 'var(--text-2)' }}>
+                {fmtNum(summary.publicPhotos)} публичных · {fmtNum(summary.privatePhotos)} скрытых
+                {slice.peakDay ? ` · пик ${formatDayShort(slice.peakDay.day)}` : ''}
+              </div>
             </div>
           ) : (
-            <div className="h-36 flex items-end gap-1.5">
-              {monthlyPhotos.map((m) => {
-                const pct = Math.max(8, Math.round((m.count / maxMonthly) * 100));
-                return (
-                  <div
-                    key={m.month}
-                    title={`${formatMonthLabel(m.month)}: ${m.count} фото`}
-                    className="flex-1 h-full flex flex-col justify-end items-center gap-1"
-                  >
-                    <div
-                      className="w-full rounded-t-lg transition-all"
-                      style={{ height: `${pct}%`, background: 'var(--md-secondary-container)' }}
-                    />
-                  </div>
-                );
-              })}
+            <div>
+              <div className="font-brand text-[26px] md:text-[30px] leading-tight tabular-nums">
+                {slice.peakDay ? formatDayShort(slice.peakDay.day) : 'Нет пика'}
+              </div>
+              <div className="text-xs mt-2 tabular-nums leading-relaxed" style={{ color: 'var(--text-2)' }}>
+                {slice.peakDay
+                  ? `Пик: ${fmtNum(slice.peakDay.views)} просм., ${fmtNum(slice.peakDay.downloads)} скач. · `
+                  : ''}
+                {fmtNum(slice.activeDays)} {plural(slice.activeDays, 'активный день', 'активных дня', 'активных дней')}
+              </div>
             </div>
           )}
-          {monthlyPhotos.length > 0 && (
-            <div className="flex justify-between text-xs tabular-nums" style={{ color: 'var(--text-2)' }}>
-              <span>{formatMonthLabel(monthlyPhotos[0].month)}</span>
-              <span>{formatMonthLabel(monthlyPhotos[monthlyPhotos.length - 1].month)}</span>
-            </div>
-          )}
-        </section>
+        </article>
       </div>
 
-      {/* Top Albums & Top Characters */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <section
-          className="rounded-[28px] p-5 md:p-6 space-y-3"
-          style={{ background: 'var(--md-surface-container-low)' }}
-        >
-          <div className="flex items-center justify-between">
-            <h2 className="font-brand text-[18px]">Популярные альбомы</h2>
-            <span className="text-xs" style={{ color: 'var(--text-2)' }}>
-              Всего {summary.totalAlbums}
-            </span>
-          </div>
-          <div className="space-y-2">
-            {topAlbums.map((a) => (
-              <button
-                key={a.id}
-                type="button"
-                onClick={() => onNavigate(`/albums/${encodeURIComponent(a.id)}`)}
-                className="w-full flex items-center gap-3 p-2.5 rounded-2xl text-left cursor-pointer hover:bg-[var(--surface-hover)] transition-colors"
-                style={{ background: 'var(--md-surface-container)' }}
-              >
-                <div
-                  className="w-11 h-11 rounded-xl overflow-hidden shrink-0"
-                  style={{ background: 'var(--md-surface-container-highest)' }}
-                >
-                  {a.coverUrl && <img src={a.coverUrl} alt="" loading="lazy" className="w-full h-full object-cover" />}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium truncate">{a.name}</div>
-                  <div className="text-xs tabular-nums" style={{ color: 'var(--text-2)' }}>
-                    {a.photoCount} фото
-                  </div>
-                </div>
-                <div className="text-right text-xs tabular-nums shrink-0" style={{ color: 'var(--text-2)' }}>
-                  <div>{fmtNum(a.views)} просм.</div>
-                  {a.downloads > 0 && <div>{fmtNum(a.downloads)} ZIP</div>}
-                </div>
-              </button>
-            ))}
-            {topAlbums.length === 0 && (
-              <div className="text-sm py-4 text-center" style={{ color: 'var(--text-2)' }}>
-                Альбомов пока нет
-              </div>
-            )}
-          </div>
-        </section>
+      {/* 3. Interactive Timeline Chart + Attention Structure Bento */}
+      <TimelineBento slice={slice} />
 
-        <section
-          className="rounded-[28px] p-5 md:p-6 space-y-3"
-          style={{ background: 'var(--md-surface-container-low)' }}
-        >
-          <div className="flex items-center justify-between">
-            <h2 className="font-brand text-[18px]">Топ персонажей</h2>
-            <span className="text-xs" style={{ color: 'var(--text-2)' }}>
-              {summary.namedCharacters} с именем
-            </span>
-          </div>
-          <div className="space-y-2">
-            {topCharacters.slice(0, 10).map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => onNavigate(`/search/person/${encodeURIComponent(c.id)}`)}
-                className="w-full flex items-center gap-3 p-2.5 rounded-2xl text-left cursor-pointer hover:bg-[var(--surface-hover)] transition-colors"
-                style={{ background: 'var(--md-surface-container)' }}
-              >
-                <div
-                  className="w-11 h-11 rounded-full overflow-hidden shrink-0"
-                  style={{ background: 'var(--md-surface-container-highest)' }}
-                >
-                  {c.coverCropUrl && (
-                    <img src={c.coverCropUrl} alt="" loading="lazy" className="w-full h-full object-cover" />
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium truncate">{c.name}</div>
-                  <div className="text-xs tabular-nums" style={{ color: 'var(--text-2)' }}>
-                    {c.photoCount} фото
-                  </div>
-                </div>
-                <div className="text-right text-xs tabular-nums shrink-0" style={{ color: 'var(--text-2)' }}>
-                  <div>{fmtNum(c.views)} просм.</div>
-                  {c.downloads > 0 && <div>{fmtNum(c.downloads)} ZIP</div>}
-                </div>
-              </button>
-            ))}
-            {topCharacters.length === 0 && (
-              <div className="text-sm py-4 text-center" style={{ color: 'var(--text-2)' }}>
-                Персонажей пока нет
-              </div>
-            )}
-          </div>
-        </section>
-      </div>
+      {/* 4. Period Leaderboards */}
+      <PeriodLeaderboards slice={slice} allSlice={allSlice} stats={stats} onNavigate={onNavigate} />
 
-      {/* EXIF Gear Analytics */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <section
-          className="rounded-[28px] p-5 md:p-6 space-y-3"
-          style={{ background: 'var(--md-surface-container-low)' }}
-        >
-          <h2 className="font-brand text-[18px]">Камеры и объективы</h2>
-          <div className="space-y-2.5">
-            {exif.cameras.map((c) => (
-              <div key={c.name} className="space-y-1">
-                <div className="flex justify-between text-xs gap-2">
-                  <span className="truncate font-medium">{c.name}</span>
-                  <span className="tabular-nums shrink-0" style={{ color: 'var(--text-2)' }}>
-                    {fmtNum(c.count)}
-                  </span>
-                </div>
-                <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--md-surface-container-highest)' }}>
-                  <div
-                    className="h-full rounded-full"
-                    style={{ width: `${Math.max(4, (c.count / maxCamera) * 100)}%`, background: 'var(--md-primary)' }}
-                  />
-                </div>
-              </div>
-            ))}
-            {exif.lenses.length > 0 && (
-              <div className="pt-2 space-y-2.5 border-t" style={{ borderColor: 'var(--md-outline-variant)' }}>
-                {exif.lenses.slice(0, 6).map((l) => (
-                  <div key={l.name} className="space-y-1">
-                    <div className="flex justify-between text-xs gap-2">
-                      <span className="truncate">{l.name}</span>
-                      <span className="tabular-nums shrink-0" style={{ color: 'var(--text-2)' }}>
-                        {fmtNum(l.count)}
-                      </span>
-                    </div>
-                    <div
-                      className="h-2 rounded-full overflow-hidden"
-                      style={{ background: 'var(--md-surface-container-highest)' }}
-                    >
-                      <div
-                        className="h-full rounded-full"
-                        style={{
-                          width: `${Math.max(4, (l.count / maxLens) * 100)}%`,
-                          background: 'var(--md-secondary)',
-                        }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
+      {/* 5. Year-in-Review Studio (intact) */}
+      <RecapStudio availableYears={stats.availableYears} onToast={onToast} />
 
-        <section
-          className="rounded-[28px] p-5 md:p-6 space-y-3"
-          style={{ background: 'var(--md-surface-container-low)' }}
-        >
-          <h2 className="font-brand text-[18px]">Фокусные и ISO</h2>
-          <div className="space-y-2.5">
-            {exif.focalLengths.slice(0, 6).map((f) => (
-              <div key={f.label} className="space-y-1">
-                <div className="flex justify-between text-xs gap-2">
-                  <span className="font-medium">{f.label}</span>
-                  <span className="tabular-nums" style={{ color: 'var(--text-2)' }}>
-                    {fmtNum(f.count)}
-                  </span>
-                </div>
-                <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--md-surface-container-highest)' }}>
-                  <div
-                    className="h-full rounded-full"
-                    style={{ width: `${Math.max(4, (f.count / maxFocal) * 100)}%`, background: 'var(--md-primary)' }}
-                  />
-                </div>
-              </div>
-            ))}
-            {exif.isoBuckets.length > 0 && (
-              <div className="pt-2 space-y-2.5 border-t" style={{ borderColor: 'var(--md-outline-variant)' }}>
-                {exif.isoBuckets.map((b) => (
-                  <div key={b.label} className="space-y-1">
-                    <div className="flex justify-between text-xs gap-2">
-                      <span>{b.label}</span>
-                      <span className="tabular-nums" style={{ color: 'var(--text-2)' }}>
-                        {fmtNum(b.count)}
-                      </span>
-                    </div>
-                    <div
-                      className="h-2 rounded-full overflow-hidden"
-                      style={{ background: 'var(--md-surface-container-highest)' }}
-                    >
-                      <div
-                        className="h-full rounded-full"
-                        style={{
-                          width: `${Math.max(4, (b.count / maxIso) * 100)}%`,
-                          background: 'var(--md-tertiary)',
-                        }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-      </div>
-
-      {/* Top Liked Photos & Top Shares */}
-      {topLikedPhotos.length > 0 && (
-        <section
-          className="rounded-[28px] p-5 md:p-6 space-y-3"
-          style={{ background: 'var(--md-surface-container-low)' }}
-        >
-          <h2 className="font-brand text-[18px]">Самые залайканные кадры</h2>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
-            {topLikedPhotos.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => onNavigate(`/photo/${encodeURIComponent(p.id)}`)}
-                className="group relative aspect-square rounded-2xl overflow-hidden cursor-pointer"
-                style={{ background: 'var(--md-surface-container-highest)' }}
-              >
-                <img
-                  src={p.thumbUrl}
-                  alt={p.title}
-                  loading="lazy"
-                  className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                />
-                <span
-                  className="absolute right-2 bottom-2 px-2.5 py-1 rounded-full text-xs font-medium inline-flex items-center gap-1 tabular-nums"
-                  style={{ background: 'rgba(15,21,18,0.78)', color: '#fff' }}
-                >
-                  <Icon name="likeFill" size={14} />
-                  {p.likesCount}
-                </span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {topShares.length > 0 && (
-        <section
-          className="rounded-[28px] p-5 md:p-6 space-y-3"
-          style={{ background: 'var(--md-surface-container-low)' }}
-        >
-          <h2 className="font-brand text-[18px]">Активные ссылки</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-            {topShares.map((s) => (
-              <button
-                key={s.token}
-                type="button"
-                onClick={() => onNavigate(`/share/${encodeURIComponent(s.token)}`)}
-                className="flex items-center justify-between gap-3 p-3 rounded-2xl text-left cursor-pointer hover:bg-[var(--surface-hover)]"
-                style={{ background: 'var(--md-surface-container)' }}
-              >
-                <div className="min-w-0">
-                  <div className="text-sm font-medium truncate">{s.title || s.token}</div>
-                  <div className="text-xs" style={{ color: 'var(--text-2)' }}>
-                    /share/{s.token}
-                  </div>
-                </div>
-                <div className="text-right text-xs tabular-nums shrink-0" style={{ color: 'var(--text-2)' }}>
-                  <div>{fmtNum(s.views)} просм.</div>
-                  {s.downloads > 0 && <div>{fmtNum(s.downloads)} ZIP</div>}
-                </div>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
+      {/* 6. Archive Portrait & EXIF Gear */}
+      <ArchivePortrait stats={stats} slice={slice} onNavigate={onNavigate} />
     </div>
   );
 }
