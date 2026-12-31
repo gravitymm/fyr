@@ -58,6 +58,7 @@ import {
   getSharedCollection,
   getSiteStats,
   getSubjectReportDetails,
+  getYearRecapData,
   getWithMeBatchRows,
   getWithMeRowForAccess,
   isShareExpired,
@@ -2547,9 +2548,40 @@ app.delete('/api/search/models/:slot', requireOwner, async (req, res) => {
   res.json(status);
 });
 
-// ---- Owner-only Analytics (/stats) & Year-in-Review PNG ----
+// ---- Owner-only Analytics (/stats) & Year-in-Review PNG/JSON ----
 app.get('/api/stats', requireOwner, (_req, res) => {
   res.json(getSiteStats());
+});
+
+app.get('/api/stats/recap/:year.json', requireOwner, (req, res) => {
+  const rawYear = Number(req.params.year);
+  const year = Number.isFinite(rawYear) && rawYear >= 2000 && rawYear <= 2100 ? rawYear : new Date().getFullYear();
+  const data = getYearRecapData(year);
+  res.setHeader('Cache-Control', 'private, no-cache');
+  res.json({
+    year: data.year,
+    siteName: data.siteName,
+    displayName: data.displayName,
+    totalPhotos: data.totalPhotos,
+    albumsCount: data.albumsCount,
+    eventsCount: data.eventsCount,
+    charactersCount: data.charactersCount,
+    totalLikes: data.totalLikes,
+    totalViews: data.totalViews,
+    totalDownloads: data.totalDownloads,
+    topCamera: data.topCamera,
+    topLens: data.topLens,
+    topCharacters: data.topCharacters.map((c) => ({
+      id: c.id,
+      name: c.name,
+      photoCount: c.photoCount,
+      coverCropUrl: c.coverDetId ? `/api/media/crops/${encodeURIComponent(c.coverDetId)}` : null,
+    })),
+    heroPhotoUrl: data.heroPhotoId ? `/api/media/medium/${encodeURIComponent(data.heroPhotoId)}` : null,
+    heroPhotoTitle: data.heroPhotoTitle,
+    heroPhotoLikes: data.heroPhotoLikes,
+    monthlyCounts: data.monthlyCounts,
+  });
 });
 
 app.get('/api/stats/recap/:year.png', requireOwner, async (req, res) => {
@@ -2561,6 +2593,7 @@ app.get('/api/stats/recap/:year.png', requireOwner, async (req, res) => {
     res.setHeader('Content-Disposition', `inline; filename="fyr-recap-${year}.png"`);
     res.type('image/png').send(png);
   } catch (err) {
+    console.error('[recap] PNG generation failed:', err);
     res.status(500).json({ error: err instanceof Error ? err.message : 'Не удалось сгенерировать карточку' });
   }
 });

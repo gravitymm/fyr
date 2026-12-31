@@ -471,3 +471,28 @@ export interface HomePayload {
   cameras: Array<{ name: string; count: number }>;
   lenses: Array<{ name: string; count: number }>;
 }
+
+export interface YearRecapPayload {
+  year: number;
+  siteName: string;
+  displayName: string;
+  totalPhotos: number;
+  albumsCount: number;
+  eventsCount: number;
+  charactersCount: number;
+  totalLikes: number;
+  totalViews: number;
+  totalDownloads: number;
+  topCamera: string | null;
+  topLens: string | null;
+  topCharacters: Array<{
+    id: string;
+    name: string;
+    photoCount: number;
+    coverCropUrl: string | null;
+  }>;
+  heroPhotoUrl: string | null;
+  heroPhotoTitle: string;
+  heroPhotoLikes: number;
+  monthlyCounts: number[];
+}

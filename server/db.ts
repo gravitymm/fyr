@@ -4685,6 +4685,7 @@ export interface YearRecapData {
     id: string;
     name: string;
     photoCount: number;
+    coverDetId: string | null;
     cropFilename: string | null;
   }>;
   heroPhotoId: string | null;
@@ -5113,11 +5114,7 @@ export function getYearRecapData(year: number): YearRecapData {
         sc.id,
         sc.name,
         COUNT(DISTINCT d.photo_id) AS photoCount,
-        (
-          SELECT d2.crop_filename FROM subject_detections d2
-          WHERE d2.id = COALESCE(sc.cover_detection_id, MIN(d.id))
-          LIMIT 1
-        ) AS cropFilename
+        COALESCE(sc.cover_detection_id, MIN(d.id)) AS coverDetId
       FROM subject_detections d
       INNER JOIN subject_clusters sc ON sc.id = d.cluster_id
       INNER JOIN photos p ON p.id = d.photo_id
@@ -5130,8 +5127,22 @@ export function getYearRecapData(year: number): YearRecapData {
     id: string;
     name: string;
     photoCount: number;
-    cropFilename: string | null;
+    coverDetId: string | null;
   }>;
+
+  const cropLookupStmt = db.prepare('SELECT crop_filename FROM subject_detections WHERE id = ? LIMIT 1');
+  const resolvedTopChars = topCharRows.map((r) => {
+    const det = r.coverDetId
+      ? (cropLookupStmt.get(r.coverDetId) as { crop_filename: string } | undefined)
+      : undefined;
+    return {
+      id: r.id,
+      name: r.name?.trim() || 'Персонаж',
+      photoCount: r.photoCount,
+      coverDetId: r.coverDetId || null,
+      cropFilename: det?.crop_filename || null,
+    };
+  });
 
   const heroRow = db
     .prepare(`
@@ -5178,12 +5189,7 @@ export function getYearRecapData(year: number): YearRecapData {
     totalDownloads: statsRow?.downloads || 0,
     topCamera: topCameraRow?.name || null,
     topLens: topLensRow?.name || null,
-    topCharacters: topCharRows.map((r) => ({
-      id: r.id,
-      name: r.name?.trim() || 'Персонаж',
-      photoCount: r.photoCount,
-      cropFilename: r.cropFilename || null,
-    })),
+    topCharacters: resolvedTopChars,
     heroPhotoId: heroRow?.id || null,
     heroPhotoTitle: heroRow?.title || '',
     heroPhotoLikes: heroRow?.likesCount || 0,

@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
+import { renderYearRecapCanvasBlob } from '../utils/recapCanvas';
 import type { SiteStatsResponse } from '../../shared/types';
 import { Icon } from './m3/Icon';
 import { Shape } from './m3/shapes';
@@ -27,6 +28,73 @@ export function StatsView({ onNavigate, onToast }: StatsViewProps) {
   const [error, setError] = useState<string | null>(null);
   const [selectedYear, setSelectedYear] = useState<number>(new Date().getFullYear());
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [recapBusy, setRecapBusy] = useState(false);
+  const [recapError, setRecapError] = useState<string | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
+
+  const buildRecapBlob = useCallback(async (year: number): Promise<Blob> => {
+    const data = await api.getYearRecap(year);
+    return await renderYearRecapCanvasBlob(data);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!previewOpen) return;
+    let cancelled = false;
+    setRecapBusy(true);
+    setRecapError(null);
+    buildRecapBlob(selectedYear)
+      .then((blob) => {
+        if (cancelled) return;
+        const nextUrl = URL.createObjectURL(blob);
+        if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = nextUrl;
+        setPreviewUrl(nextUrl);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setRecapError(err instanceof Error ? err.message : 'Не удалось сгенерировать карточку');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setRecapBusy(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [previewOpen, selectedYear, buildRecapBlob]);
+
+  const handleDownloadRecap = async () => {
+    setRecapBusy(true);
+    setRecapError(null);
+    try {
+      const blob = await buildRecapBlob(selectedYear);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `fyr-recap-${selectedYear}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      onToast(`Карточка «Итоги ${selectedYear}» скачана`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Не удалось сгенерировать карточку';
+      setRecapError(msg);
+      onToast(msg, 'error');
+    } finally {
+      setRecapBusy(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -91,8 +159,6 @@ export function StatsView({ onNavigate, onToast }: StatsViewProps) {
   const maxLens = Math.max(1, ...exif.lenses.map((l) => l.count));
   const maxFocal = Math.max(1, ...exif.focalLengths.map((f) => f.count));
   const maxIso = Math.max(1, ...exif.isoBuckets.map((b) => b.count));
-
-  const recapUrl = `/api/stats/recap/${selectedYear}.png`;
 
   return (
     <div className="space-y-6 pb-10">
@@ -238,36 +304,50 @@ export function StatsView({ onNavigate, onToast }: StatsViewProps) {
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
+            disabled={recapBusy}
             onClick={() => setPreviewOpen((v) => !v)}
-            className="h-11 px-4 rounded-full text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
+            className="h-11 px-4 rounded-full text-sm font-medium inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
             style={{ background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }}
           >
             <Icon name="eye" size={18} />
             <span>{previewOpen ? 'Скрыть превью' : 'Предпросмотр'}</span>
           </button>
-          <a
-            href={recapUrl}
-            download={`fyr-recap-${selectedYear}.png`}
-            onClick={() => onToast(`Генерируется карточка итогов за ${selectedYear}…`)}
-            className="h-11 px-5 rounded-full text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
+          <button
+            type="button"
+            disabled={recapBusy}
+            onClick={() => void handleDownloadRecap()}
+            className="h-11 px-5 rounded-full text-sm font-medium inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
             style={{ background: 'var(--md-primary)', color: 'var(--md-on-primary)' }}
           >
             <Icon name="download" size={18} />
-            <span>Скачать PNG</span>
-          </a>
+            <span>{recapBusy ? 'Генерация…' : 'Скачать PNG'}</span>
+          </button>
         </div>
       </section>
 
       {previewOpen && (
         <div
-          className="rounded-[28px] p-4 md:p-6 flex justify-center"
+          className="rounded-[28px] p-4 md:p-6 flex flex-col items-center justify-center gap-3"
           style={{ background: 'var(--md-surface-container-low)' }}
         >
-          <img
-            src={recapUrl}
-            alt={`Итоги ${selectedYear}`}
-            className="w-full max-w-[360px] rounded-[24px] shadow-2xl"
-          />
+          {recapError ? (
+            <div className="text-sm py-8 text-center" style={{ color: 'var(--danger)' }}>
+              {recapError}
+            </div>
+          ) : recapBusy && !previewUrl ? (
+            <div className="py-12 flex flex-col items-center gap-3">
+              <div className="h-8 w-8 rounded-full border-2 border-[var(--md-primary)] border-t-transparent animate-spin" />
+              <div className="text-sm" style={{ color: 'var(--text-2)' }}>
+                Собираю карточку за {selectedYear}…
+              </div>
+            </div>
+          ) : previewUrl ? (
+            <img
+              src={previewUrl}
+              alt={`Итоги ${selectedYear}`}
+              className="w-full max-w-[360px] rounded-[24px] shadow-2xl"
+            />
+          ) : null}
         </div>
       )}
 

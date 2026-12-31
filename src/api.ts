@@ -22,6 +22,7 @@ import type {
   BatchPhotoPatch,
   SiteStatsResponse,
   HomePayload,
+  YearRecapPayload,
 } from '../shared/types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -743,6 +744,8 @@ export const api = {
   deleteWithMePhoto: (id: string) => request<{ ok: boolean }>(`/api/with-me/${id}`, { method: 'DELETE' }),
 
   getStats: () => request<SiteStatsResponse>('/api/stats'),
+
+  getYearRecap: (year: number) => request<YearRecapPayload>(`/api/stats/recap/${year}.json`),
 
   getHome: (hidePrivate: boolean) =>
     request<HomePayload>(`/api/home${hidePrivate ? '?hidePrivate=1' : ''}`),

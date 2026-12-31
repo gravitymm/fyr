@@ -8,8 +8,15 @@ const W = 1080;
 const H = 1920;
 const MONTHS_SHORT = ['Я', 'Ф', 'М', 'А', 'М', 'И', 'И', 'А', 'С', 'О', 'Н', 'Д'];
 
-function escapeXml(str: string): string {
+function sanitizeXmlText(str: string): string {
+  // Strip XML-illegal control chars & lone UTF-16 surrogates so librsvg never throws xmlParseError
   return String(str || '')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
+}
+
+function escapeXml(str: string): string {
+  return sanitizeXmlText(str)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -18,9 +25,9 @@ function escapeXml(str: string): string {
 }
 
 function truncateText(str: string, max: number): string {
-  const s = (str || '').trim();
-  if (s.length <= max) return s;
-  return `${s.slice(0, Math.max(1, max - 1))}…`;
+  const chars = Array.from(sanitizeXmlText(str).trim());
+  if (chars.length <= max) return chars.join('');
+  return `${chars.slice(0, Math.max(1, max - 1)).join('')}…`;
 }
 
 function formatNumber(n: number): string {
