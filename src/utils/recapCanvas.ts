@@ -383,16 +383,6 @@ export async function renderWideBackdropRecap(
   ctx.fillText(String(data.year), pad, pad + 184);
   ctx.restore();
 
-  // Clean subtitle (short camera + lens, no gigapixels)
-  const camShort = formatCameraShort(data.topCamera);
-  const lensShort = formatLensShort(data.topLens);
-  const subtitleText =
-    [camShort, lensShort].filter(Boolean).join(' · ') ||
-    `${fmtNum(data.shootingDays)} ${pluralRu(data.shootingDays, 'день', 'дня', 'дней')} с камерой`;
-  ctx.fillStyle = '#eaf4f0';
-  ctx.font = `500 24px ${BODY_FONT}`;
-  ctx.fillText(truncateToWidth(ctx, subtitleText, 920), pad + 4, pad + 226);
-
   // Top-right: ONLY clean link pill (no stamp)
   drawLinkPill(ctx, W - pad, pad, host, 44, 18);
 
