@@ -46,6 +46,7 @@ import {
   ensurePhotoShareToken,
   findExistingFileHashes,
   getAboutProfile,
+  getCharacterRecapYears,
   getCharacterYearRecap,
   getCounts,
   getDbHealth,
@@ -54,6 +55,7 @@ import {
   getPhotoById,
   getPhotoByShareToken,
   getPhotoRowForAccess,
+  getPublicRecapYears,
   getSearchFacets,
   getShareRow,
   getSharedCollection,
@@ -2362,6 +2364,50 @@ app.get('/api/subjects/:id/detections', (req, res) => {
   res.json(listClusterDetections(String(req.params.id), { isOwner: req.isOwner, hidePrivate }));
 });
 
+// Public Character Year-in-Review endpoints (no requireOwner; private/hidden strictly gated by req.isOwner)
+app.get('/api/recap/years', (req, res) => {
+  let includePrivate = false;
+  if (req.isOwner) {
+    if (req.query.includePrivate === '1' || req.query.includePrivate === 'true') {
+      includePrivate = true;
+    } else if (req.query.hidePrivate === '0' || req.query.hidePrivate === 'false') {
+      includePrivate = true;
+    }
+  }
+  const years = getPublicRecapYears({ includePrivate });
+  res.setHeader('Cache-Control', 'private, no-cache');
+  res.json({ years });
+});
+
+app.get('/api/subjects/:id/recap', (req, res) => {
+  const clusterId = String(req.params.id || '');
+  const hidePrivateParam = req.query.hidePrivate === '1' || req.query.hidePrivate === 'true';
+  const includePrivate = req.isOwner ? !hidePrivateParam : false;
+  const includeHidden = req.isOwner;
+
+  const rawYearStr = typeof req.query.year === 'string' ? req.query.year.trim() : '';
+  const parsedYear = rawYearStr ? Math.trunc(Number(rawYearStr)) : NaN;
+  let year: number;
+  if (rawYearStr && Number.isFinite(parsedYear) && parsedYear >= 2000 && parsedYear <= 2100) {
+    year = parsedYear;
+  } else {
+    const years = getCharacterRecapYears(clusterId, { includePrivate, includeHidden });
+    year = years[0] ?? new Date().getFullYear();
+  }
+
+  const payload = getCharacterYearRecap(year, clusterId, {
+    includePrivate,
+    includeHidden,
+    allowEmpty: true,
+  });
+  if (!payload) {
+    res.status(404).json({ error: 'Персонаж не найден' });
+    return;
+  }
+  res.setHeader('Cache-Control', 'private, no-cache');
+  res.json(payload);
+});
+
 app.get('/api/photos/:id/subjects', (req, res) => {
   res.json(listPhotoDetections(String(req.params.id), req.isOwner));
 });
@@ -2626,7 +2672,7 @@ app.get('/api/stats/recap/:year/character/:clusterId.json', requireOwner, (req, 
   const year = Number.isFinite(rawYear) && rawYear >= 2000 && rawYear <= 2100 ? rawYear : new Date().getFullYear();
   const clusterId = String(req.params.clusterId || '');
   const includePrivate = req.query.includePrivate === '1' || req.query.includePrivate === 'true';
-  const payload = getCharacterYearRecap(year, clusterId, { includePrivate });
+  const payload = getCharacterYearRecap(year, clusterId, { includePrivate, includeHidden: true });
   if (!payload) {
     res.status(404).json({ error: 'Персонаж за выбранный год не найден' });
     return;

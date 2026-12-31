@@ -4,7 +4,7 @@ import type { Album, Photo, PlaceCard, SubjectCluster } from '../../../shared/ty
 import { useWalks } from '../walks';
 import { portraitUrl } from '../portrait';
 import { cameraLabel, lensLabel } from './gearNames';
-import { Upload } from './icons';
+import { Sparkles, Upload } from './icons';
 import { CountUp, Reveal } from './motion';
 import { Badge, SpinPortrait, type ShapeName } from './shapes';
 import { filled, hero, panel, pill, plural, tonal, toMedium } from './ui';
@@ -90,6 +90,7 @@ export function PeoplePanel({
   empty,
   onToggleAll,
   onOpen,
+  onOpenRecap,
 }: {
   people: SubjectCluster[];
   loading: boolean;
@@ -97,21 +98,35 @@ export function PeoplePanel({
   empty: ReactNode;
   onToggleAll: () => void;
   onOpen: (s: SubjectCluster) => void;
+  onOpenRecap?: () => void;
 }) {
   return (
     <section className="lg:rounded-[28px] lg:p-6 flex flex-col lg:bg-[var(--md-surface-container)]">
-      <div className="flex items-center justify-between gap-3 mb-3 lg:mb-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3 lg:mb-2">
         <h2 className="font-brand text-[23px] md:text-[26px]">Кто в кадре</h2>
         {people.length > 0 && (
-          <button
-            type="button"
-            onClick={onToggleAll}
-            aria-expanded={open}
-            className={`${pill} hover:bg-[var(--accent-soft)]`}
-            style={{ color: 'var(--md-primary)' }}
-          >
-            {open ? 'Свернуть' : 'Все персонажи'}
-          </button>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {onOpenRecap && (
+              <button
+                type="button"
+                onClick={onOpenRecap}
+                className={`fs-press ${pill} !h-9 !px-3.5`}
+                style={tonal}
+              >
+                <Sparkles className="w-[18px] h-[18px]" />
+                <span>Итоги года</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onToggleAll}
+              aria-expanded={open}
+              className={`${pill} !h-9 !px-3 hover:bg-[var(--accent-soft)]`}
+              style={{ color: 'var(--md-primary)' }}
+            >
+              {open ? 'Свернуть' : 'Все персонажи'}
+            </button>
+          </div>
         )}
       </div>
       {!loading && people.length === 0 ? (

@@ -545,6 +545,7 @@ export interface CharacterYearSummary {
 
 export interface CharacterYearRecapPayload {
   year: number;
+  availableYears: number[];
   siteName: string;
   clusterId: string;
   name: string;

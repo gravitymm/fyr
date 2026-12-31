@@ -760,6 +760,27 @@ export const api = {
       `/api/stats/recap/${year}/character/${encodeURIComponent(clusterId)}.json${includePrivate ? '?includePrivate=1' : ''}`
     ),
 
+  getPublicRecapYears: (hidePrivate?: boolean) => {
+    const sp = new URLSearchParams();
+    if (hidePrivate === false) sp.set('includePrivate', '1');
+    else if (hidePrivate === true) sp.set('hidePrivate', 'true');
+    const qs = sp.toString();
+    return request<{ years: number[] }>(`/api/recap/years${qs ? `?${qs}` : ''}`);
+  },
+
+  getPublicCharacterRecap: (
+    clusterId: string,
+    opts?: { year?: number; hidePrivate?: boolean }
+  ) => {
+    const sp = new URLSearchParams();
+    if (opts?.year !== undefined) sp.set('year', String(opts.year));
+    if (opts?.hidePrivate !== undefined) sp.set('hidePrivate', opts.hidePrivate ? 'true' : 'false');
+    const qs = sp.toString();
+    return request<CharacterYearRecapPayload>(
+      `/api/subjects/${encodeURIComponent(clusterId)}/recap${qs ? `?${qs}` : ''}`
+    );
+  },
+
   getHome: (hidePrivate: boolean) =>
     request<HomePayload>(`/api/home${hidePrivate ? '?hidePrivate=1' : ''}`),
 

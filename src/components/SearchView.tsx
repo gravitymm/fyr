@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, ArrowLeft, ArrowUpRight, Check, ChevronLeft, ChevronRight, Columns2, Cpu, Eye, EyeOff, GitMerge,
   ImagePlus, Layers, Link2, Loader2, PawPrint, Pencil, RefreshCw, Scan, Scissors, Search, SlidersHorizontal, Sparkles,
@@ -18,6 +18,10 @@ import { useConfirm } from './ConfirmDialog';
 import { portraitUrl } from './portrait';
 import { ZipDownloadButton } from './ZipDownloadButton';
 import { hasOpenModalDialog, isEditableTarget } from '../utils/keyboard';
+
+const CharacterRecapModal = lazy(() =>
+  import('./CharacterRecapModal').then((m) => ({ default: m.CharacterRecapModal }))
+);
 import type {
   Album,
   CustomModelSlot,
@@ -295,6 +299,14 @@ export function SearchView({
 
   // Owner custom ONNX models modal
   const [modelsModalOpen, setModelsModalOpen] = useState(false);
+
+  // Public Character Year-in-Review ("Итоги года") modal
+  const [recapModalOpen, setRecapModalOpen] = useState(false);
+  const [recapInitialClusterId, setRecapInitialClusterId] = useState<string | null>(null);
+  const openRecapModal = useCallback((clusterId: string | null) => {
+    setRecapInitialClusterId(clusterId);
+    setRecapModalOpen(true);
+  }, []);
   const [modelsStatus, setModelsStatus] = useState<CustomModelsStatus | null>(null);
   const [uploadingSlot, setUploadingSlot] = useState<CustomModelSlot | null>(null);
   const [modelUploadPct, setModelUploadPct] = useState<number | null>(null);
@@ -777,6 +789,12 @@ export function SearchView({
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
+        if (recapModalOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          setRecapModalOpen(false);
+          return;
+        }
         if (reportModalOpen) {
           e.preventDefault();
           e.stopPropagation();
@@ -987,6 +1005,7 @@ export function SearchView({
     suggestModalOpen,
     reportModalOpen,
     modelsModalOpen,
+    recapModalOpen,
     renaming,
     merging,
     prevNavCluster,
@@ -2021,6 +2040,16 @@ export function SearchView({
                       <span className="truncate">{activeCluster.link}</span>
                     </span>
                   ) : null}
+                  <button
+                    type="button"
+                    onClick={() => openRecapModal(activeCluster.id)}
+                    title="Карточка итогов года для этого персонажа"
+                    className={`fs-press ${pill} !h-12 !px-5`}
+                    style={profileHref ? tonal : filled}
+                  >
+                    <Sparkles className="w-5 h-5" />
+                    <span>Итоги года</span>
+                  </button>
                 </>
               }
               others={otherSubjects(activeCluster.id)}
@@ -2045,6 +2074,7 @@ export function SearchView({
                 }
                 onSuggest={openSuggestModal}
                 onReport={openReportModal}
+                onOpenRecap={() => openRecapModal(activeCluster.id)}
                 onOpenSubject={(s) => void openCluster(s)}
                 onOpenAll={() => {
                   setShowAllPeople(true);
@@ -2916,6 +2946,7 @@ export function SearchView({
                   }
                 }}
                 onOpen={(s) => void openCluster(s)}
+                onOpenRecap={() => openRecapModal(null)}
               />
             </div>
 
@@ -4431,6 +4462,34 @@ export function SearchView({
             </div>
           </div>
         </div>
+      )}
+      {recapModalOpen && (
+        <Suspense
+          fallback={
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/55"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Загрузка итогов года"
+            >
+              <div
+                className="rounded-[28px] px-7 py-6 flex items-center gap-3 shadow-2xl"
+                style={{ backgroundColor: 'var(--md-surface-container-high)', color: 'var(--text)' }}
+              >
+                <Loader2 className="w-6 h-6 animate-spin" style={{ color: 'var(--md-primary)' }} />
+                <span className="text-sm font-medium">Загружаю итоги года…</span>
+              </div>
+            </div>
+          }
+        >
+          <CharacterRecapModal
+            initialClusterId={recapInitialClusterId}
+            subjects={subjects}
+            hidePrivate={hidePrivate}
+            onClose={() => setRecapModalOpen(false)}
+            onToast={onToast}
+          />
+        </Suspense>
       )}
     </div>
   );

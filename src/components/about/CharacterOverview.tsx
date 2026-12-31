@@ -2,7 +2,7 @@
 // и для любого персонажа из архива (раздел поиска).
 import type { CSSProperties, ReactNode } from 'react';
 import type { SubjectCluster } from '../../../shared/types';
-import { Copy, Download, Link2, Share2 } from './glyphs';
+import { Copy, Download, Link2, Share2, Sparkles } from './glyphs';
 import { CountUp, Reveal, SplitButton } from './motion';
 import { FACE_SHAPES, Shape } from './shapes';
 import { filled, heroShade, heroTone, panel, pill, pillLarge, plural, sub, tonal } from './ui';
@@ -41,7 +41,7 @@ export function CharacterHero({ name, subtitle, image, middle, actions }: Charac
           {subtitle && <div className="text-[22px] leading-7 mt-1">{subtitle}</div>}
         </div>
         {middle && <div className="fyr-step lg:my-auto max-w-full" style={{ '--i': 2 } as CSSProperties}>{middle}</div>}
-        {actions && <div className="fyr-step flex flex-wrap xl:flex-nowrap xl:w-max items-center gap-2 lg:mt-auto" style={{ '--i': 4 } as CSSProperties}>{actions}</div>}
+        {actions && <div className="fyr-step flex flex-wrap items-center gap-2 lg:mt-auto max-w-full" style={{ '--i': 4 } as CSSProperties}>{actions}</div>}
       </div>
     </Reveal>
   );
@@ -80,6 +80,7 @@ export interface CharacterOverviewProps {
   zip?: { originalUrl: string; webUrl: string };
   onSuggest?: () => void;
   onReport?: () => void;
+  onOpenRecap?: () => void;
   onOpenSubject: (subject: SubjectCluster) => void;
   onOpenAll: () => void;
   onToast: (msg: string) => void;
@@ -95,6 +96,7 @@ export function CharacterOverview({
   zip,
   onSuggest,
   onReport,
+  onOpenRecap,
   onOpenSubject,
   onOpenAll,
   onToast,
@@ -170,6 +172,18 @@ export function CharacterOverview({
                   ...(zip ? [{ label: 'ZIP для веба', Icon: Download, onSelect: () => window.location.assign(zip.webUrl) }] : []),
                 ]}
               />
+              {onOpenRecap && (
+                <button
+                  type="button"
+                  onClick={onOpenRecap}
+                  title="Карточка итогов года для этого персонажа"
+                  className={`fs-press ${pillLarge}`}
+                  style={tonal}
+                >
+                  <Sparkles className="w-6 h-6" />
+                  <span>Итоги года</span>
+                </button>
+              )}
               {zip && (
                 <a href={zip.originalUrl} download title="Скачать оригиналы одним архивом" className={pillLarge} style={tonal}>
                   <Download className="hidden lg:inline-flex w-6 h-6" />

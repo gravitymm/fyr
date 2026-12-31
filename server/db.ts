@@ -5445,19 +5445,81 @@ export function listYearRecapCharacters(
   }));
 }
 
+export function getPublicRecapYears(opts: { includePrivate?: boolean } = {}): number[] {
+  const visSql = opts.includePrivate ? ACTIVE_PHOTO_FILTER : PUBLIC_PHOTO_FILTER;
+  const rows = db
+    .prepare(`
+      SELECT DISTINCT substr(COALESCE(p.taken_at, p.created_at), 1, 4) AS y
+      FROM photos p
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE ${visSql} AND COALESCE(p.taken_at, p.created_at) IS NOT NULL
+      ORDER BY y DESC
+    `)
+    .all() as unknown as Array<{ y: string }>;
+
+  return rows
+    .map((r) => Number(r.y))
+    .filter((y) => Number.isFinite(y) && y >= 2000 && y <= 2100)
+    .sort((a, b) => b - a);
+}
+
+export function getCharacterRecapYears(
+  clusterId: string,
+  opts: { includePrivate?: boolean; includeHidden?: boolean } = {}
+): number[] {
+  const cluster = db
+    .prepare('SELECT id, is_hidden FROM subject_clusters WHERE id = ?')
+    .get(clusterId) as { id: string; is_hidden: number } | undefined;
+  if (!cluster) return [];
+  if (!opts.includeHidden && cluster.is_hidden === 1) return [];
+
+  const visSql = opts.includePrivate ? ACTIVE_PHOTO_FILTER : PUBLIC_PHOTO_FILTER;
+  const rows = db
+    .prepare(`
+      SELECT DISTINCT substr(COALESCE(p.taken_at, p.created_at), 1, 4) AS y
+      FROM subject_detections d
+      INNER JOIN photos p ON p.id = d.photo_id
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE d.cluster_id = ? AND ${visSql} AND COALESCE(p.taken_at, p.created_at) IS NOT NULL
+      ORDER BY y DESC
+    `)
+    .all(clusterId) as unknown as Array<{ y: string }>;
+
+  return rows
+    .map((r) => Number(r.y))
+    .filter((y) => Number.isFinite(y) && y >= 2000 && y <= 2100)
+    .sort((a, b) => b - a);
+}
+
 export function getCharacterYearRecap(
   year: number,
   clusterId: string,
-  opts: { includePrivate?: boolean } = {}
+  opts: { includePrivate?: boolean; includeHidden?: boolean; allowEmpty?: boolean } = {}
 ): import('../shared/types.js').CharacterYearRecapPayload | null {
   const about = getAboutProfile();
   const likePrefix = `${year}-%`;
-  const visSql = opts.includePrivate ? ACTIVE_PHOTO_FILTER : PUBLIC_PHOTO_FILTER;
+  const includePrivate = Boolean(opts.includePrivate);
+  const includeHidden = Boolean(opts.includeHidden);
+  const visSql = includePrivate ? ACTIVE_PHOTO_FILTER : PUBLIC_PHOTO_FILTER;
+  const visPhotoSubSql = includePrivate
+    ? 'p2.deleted_at IS NULL'
+    : 'p2.deleted_at IS NULL AND p2.is_private = 0 AND (a2.is_private IS NULL OR a2.is_private = 0)';
+  const visPartnerCoverSql = includePrivate
+    ? 'pc.deleted_at IS NULL'
+    : 'pc.deleted_at IS NULL AND pc.is_private = 0 AND (ac.is_private IS NULL OR ac.is_private = 0)';
 
   const cluster = db
-    .prepare('SELECT id, name, cover_detection_id FROM subject_clusters WHERE id = ?')
-    .get(clusterId) as { id: string; name: string; cover_detection_id: string | null } | undefined;
+    .prepare('SELECT id, name, is_hidden, cover_detection_id FROM subject_clusters WHERE id = ?')
+    .get(clusterId) as
+    | { id: string; name: string; is_hidden: number; cover_detection_id: string | null }
+    | undefined;
   if (!cluster) return null;
+  if (!includeHidden && cluster.is_hidden === 1) return null;
+
+  const availableYears = getCharacterRecapYears(clusterId, {
+    includePrivate,
+    includeHidden,
+  });
 
   const namedRanked = db
     .prepare(`
@@ -5504,13 +5566,44 @@ export function getCharacterYearRecap(
       .get(likePrefix) as { c: number }
   ).c;
 
+  // Cover crop strictly resolved against visible photos so private/deleted crops never leak
+  const detRow =
+    (cluster.cover_detection_id
+      ? (db
+          .prepare(`
+            SELECT d2.id
+            FROM subject_detections d2
+            INNER JOIN photos p2 ON p2.id = d2.photo_id
+            LEFT JOIN albums a2 ON a2.id = p2.album_id
+            WHERE d2.id = ? AND ${visPhotoSubSql}
+            LIMIT 1
+          `)
+          .get(cluster.cover_detection_id) as { id: string } | undefined)
+      : undefined) ||
+    (db
+      .prepare(`
+        SELECT d2.id
+        FROM subject_detections d2
+        INNER JOIN photos p2 ON p2.id = d2.photo_id
+        LEFT JOIN albums a2 ON a2.id = p2.album_id
+        WHERE d2.cluster_id = ? AND ${visPhotoSubSql}
+        ORDER BY (d2.score * d2.box_w * d2.box_h) DESC
+        LIMIT 1
+      `)
+      .get(clusterId) as { id: string } | undefined);
+
   const photoRows = db
     .prepare(`
       SELECT DISTINCT
         p.id, p.title, p.album_id, p.width, p.height,
         p.camera, p.lens, p.focal_length, p.aperture, p.shutter_speed, p.iso,
         p.taken_at, p.created_at,
-        (SELECT COUNT(DISTINCT d2.cluster_id) FROM subject_detections d2 WHERE d2.photo_id = p.id) AS subject_count
+        (
+          SELECT COUNT(DISTINCT d2.cluster_id)
+          FROM subject_detections d2
+          INNER JOIN subject_clusters sc_cnt ON sc_cnt.id = d2.cluster_id
+          WHERE d2.photo_id = p.id ${includeHidden ? '' : 'AND sc_cnt.is_hidden = 0'}
+        ) AS subject_count
       FROM subject_detections d
       INNER JOIN photos p ON p.id = d.photo_id
       LEFT JOIN albums a ON a.id = p.album_id
@@ -5534,7 +5627,34 @@ export function getCharacterYearRecap(
     subject_count: number;
   }>;
 
-  if (photoRows.length === 0) return null;
+  if (photoRows.length === 0) {
+    if (!opts.allowEmpty) return null;
+    return {
+      year,
+      availableYears,
+      siteName: about.siteName || 'фыр',
+      clusterId: cluster.id,
+      name: cluster.name?.trim() || 'Персонаж',
+      rank: 0,
+      totalCharacters,
+      photoCount: 0,
+      totalYearPhotos,
+      walksCount: 0,
+      maxPhotosInDay: 0,
+      peakMonth: null,
+      likesCount: 0,
+      sharePercent: 0,
+      firstDate: null,
+      lastDate: null,
+      topLens: null,
+      topFocal: null,
+      topAperture: null,
+      uniqueNeighbors: 0,
+      coverCropUrl: detRow ? `/api/media/crops/${encodeURIComponent(detRow.id)}` : null,
+      topPartner: null,
+      candidatePhotos: [],
+    };
+  }
 
   const albumIds = new Set<string>();
   const timestamps: string[] = [];
@@ -5607,20 +5727,23 @@ export function getCharacterYearRecap(
   const sortedTs = [...timestamps].sort();
   const walksCount = Math.max(albumIds.size, countPhotoSessions(timestamps));
 
-  // Cover crop
-  const detRow = cluster.cover_detection_id
-    ? ({ id: cluster.cover_detection_id } as { id: string })
-    : (db
-        .prepare('SELECT id FROM subject_detections WHERE cluster_id = ? LIMIT 1')
-        .get(clusterId) as { id: string } | undefined);
-
   // Co-appearances (prefer named neighbors so unnamed background clusters don't clutter partner/count)
   const namedPartnerRows = db
     .prepare(`
       SELECT
         d2.cluster_id AS partnerId,
         sc2.name AS partnerName,
-        COALESCE(sc2.cover_detection_id, MIN(d2.id)) AS partnerDetId,
+        COALESCE(
+          (
+            SELECT dc.id
+            FROM subject_detections dc
+            INNER JOIN photos pc ON pc.id = dc.photo_id
+            LEFT JOIN albums ac ON ac.id = pc.album_id
+            WHERE dc.id = sc2.cover_detection_id AND ${visPartnerCoverSql}
+            LIMIT 1
+          ),
+          MIN(d2.id)
+        ) AS partnerDetId,
         COUNT(DISTINCT d1.photo_id) AS sharedCount
       FROM subject_detections d1
       INNER JOIN subject_detections d2 ON d1.photo_id = d2.photo_id AND d2.cluster_id != d1.cluster_id
@@ -5646,7 +5769,17 @@ export function getCharacterYearRecap(
             SELECT
               d2.cluster_id AS partnerId,
               sc2.name AS partnerName,
-              COALESCE(sc2.cover_detection_id, MIN(d2.id)) AS partnerDetId,
+              COALESCE(
+                (
+                  SELECT dc.id
+                  FROM subject_detections dc
+                  INNER JOIN photos pc ON pc.id = dc.photo_id
+                  LEFT JOIN albums ac ON ac.id = pc.album_id
+                  WHERE dc.id = sc2.cover_detection_id AND ${visPartnerCoverSql}
+                  LIMIT 1
+                ),
+                MIN(d2.id)
+              ) AS partnerDetId,
               COUNT(DISTINCT d1.photo_id) AS sharedCount
             FROM subject_detections d1
             INNER JOIN subject_detections d2 ON d1.photo_id = d2.photo_id AND d2.cluster_id != d1.cluster_id
@@ -5687,6 +5820,7 @@ export function getCharacterYearRecap(
 
   return {
     year,
+    availableYears,
     siteName: about.siteName || 'фыр',
     clusterId: cluster.id,
     name: cluster.name?.trim() || 'Персонаж',
