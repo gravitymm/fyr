@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api';
-import { renderYearRecapCanvasBlob } from '../utils/recapCanvas';
+import { RecapStudio } from './RecapStudio';
 import type { SiteStatsResponse } from '../../shared/types';
 import { Icon } from './m3/Icon';
-import { Shape } from './m3/shapes';
 
 interface StatsViewProps {
   onNavigate: (path: string) => void;
@@ -26,75 +25,6 @@ export function StatsView({ onNavigate, onToast }: StatsViewProps) {
   const [stats, setStats] = useState<SiteStatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [selectedYear, setSelectedYear] = useState<number>(new Date().getFullYear());
-  const [previewOpen, setPreviewOpen] = useState(false);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [recapBusy, setRecapBusy] = useState(false);
-  const [recapError, setRecapError] = useState<string | null>(null);
-  const previewUrlRef = useRef<string | null>(null);
-
-  const buildRecapBlob = useCallback(async (year: number): Promise<Blob> => {
-    const data = await api.getYearRecap(year);
-    return await renderYearRecapCanvasBlob(data);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (previewUrlRef.current) {
-        URL.revokeObjectURL(previewUrlRef.current);
-        previewUrlRef.current = null;
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!previewOpen) return;
-    let cancelled = false;
-    setRecapBusy(true);
-    setRecapError(null);
-    buildRecapBlob(selectedYear)
-      .then((blob) => {
-        if (cancelled) return;
-        const nextUrl = URL.createObjectURL(blob);
-        if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
-        previewUrlRef.current = nextUrl;
-        setPreviewUrl(nextUrl);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setRecapError(err instanceof Error ? err.message : 'Не удалось сгенерировать карточку');
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setRecapBusy(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [previewOpen, selectedYear, buildRecapBlob]);
-
-  const handleDownloadRecap = async () => {
-    setRecapBusy(true);
-    setRecapError(null);
-    try {
-      const blob = await buildRecapBlob(selectedYear);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `fyr-recap-${selectedYear}.png`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-      onToast(`Карточка «Итоги ${selectedYear}» скачана`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Не удалось сгенерировать карточку';
-      setRecapError(msg);
-      onToast(msg, 'error');
-    } finally {
-      setRecapBusy(false);
-    }
-  };
 
   useEffect(() => {
     let cancelled = false;
@@ -103,11 +33,7 @@ export function StatsView({ onNavigate, onToast }: StatsViewProps) {
     api
       .getStats()
       .then((data) => {
-        if (cancelled) return;
-        setStats(data);
-        if (data.availableYears.length > 0 && !data.availableYears.includes(selectedYear)) {
-          setSelectedYear(data.availableYears[0]);
-        }
+        if (!cancelled) setStats(data);
       })
       .catch((err) => {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Не удалось загрузить статистику');
@@ -256,100 +182,8 @@ export function StatsView({ onNavigate, onToast }: StatsViewProps) {
         </div>
       </div>
 
-      {/* Year-in-Review 1080x1920 Telegram Card Generator */}
-      <section
-        className="rounded-[28px] p-5 md:p-6 flex flex-col md:flex-row md:items-center justify-between gap-5"
-        style={{ background: 'var(--md-surface-container-low)' }}
-      >
-        <div className="flex items-start gap-4 min-w-0">
-          <span className="block w-14 h-14 shrink-0">
-            <Shape
-              shape="sunny"
-              hover="cookie12"
-              className="w-full h-full"
-              style={{ background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }}
-            >
-              <span className="w-full h-full flex items-center justify-center">
-                <Icon name="sparkle" size={24} />
-              </span>
-            </Shape>
-          </span>
-          <div className="min-w-0">
-            <h2 className="font-brand text-[20px] md:text-[22px]">Итоги года для Telegram</h2>
-            <p className="text-sm mt-1" style={{ color: 'var(--text-2)' }}>
-              Вертикальная карточка 1080×1920 PNG с лучшим кадром, топ-5 персонажами, оптикой и ритмом съёмок.
-            </p>
-            <div className="flex flex-wrap items-center gap-1.5 mt-3">
-              {stats.availableYears.slice(0, 6).map((y) => {
-                const active = y === selectedYear;
-                return (
-                  <button
-                    key={y}
-                    type="button"
-                    onClick={() => setSelectedYear(y)}
-                    className="h-8 px-3.5 rounded-full text-sm font-medium cursor-pointer tabular-nums"
-                    style={
-                      active
-                        ? { background: 'var(--md-primary)', color: 'var(--md-on-primary)' }
-                        : { background: 'var(--md-surface-container-highest)', color: 'var(--text)' }
-                    }
-                  >
-                    {y}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            disabled={recapBusy}
-            onClick={() => setPreviewOpen((v) => !v)}
-            className="h-11 px-4 rounded-full text-sm font-medium inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
-            style={{ background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }}
-          >
-            <Icon name="eye" size={18} />
-            <span>{previewOpen ? 'Скрыть превью' : 'Предпросмотр'}</span>
-          </button>
-          <button
-            type="button"
-            disabled={recapBusy}
-            onClick={() => void handleDownloadRecap()}
-            className="h-11 px-5 rounded-full text-sm font-medium inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
-            style={{ background: 'var(--md-primary)', color: 'var(--md-on-primary)' }}
-          >
-            <Icon name="download" size={18} />
-            <span>{recapBusy ? 'Генерация…' : 'Скачать PNG'}</span>
-          </button>
-        </div>
-      </section>
-
-      {previewOpen && (
-        <div
-          className="rounded-[28px] p-4 md:p-6 flex flex-col items-center justify-center gap-3"
-          style={{ background: 'var(--md-surface-container-low)' }}
-        >
-          {recapError ? (
-            <div className="text-sm py-8 text-center" style={{ color: 'var(--danger)' }}>
-              {recapError}
-            </div>
-          ) : recapBusy && !previewUrl ? (
-            <div className="py-12 flex flex-col items-center gap-3">
-              <div className="h-8 w-8 rounded-full border-2 border-[var(--md-primary)] border-t-transparent animate-spin" />
-              <div className="text-sm" style={{ color: 'var(--text-2)' }}>
-                Собираю карточку за {selectedYear}…
-              </div>
-            </div>
-          ) : previewUrl ? (
-            <img
-              src={previewUrl}
-              alt={`Итоги ${selectedYear}`}
-              className="w-full max-w-[360px] rounded-[24px] shadow-2xl"
-            />
-          ) : null}
-        </div>
-      )}
+      {/* Year-in-Review Studio (Wide B & D + Owner Character Card Generator) */}
+      <RecapStudio availableYears={stats.availableYears} onToast={onToast} />
 
       {/* 30-Day Activity & Monthly Uploads */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

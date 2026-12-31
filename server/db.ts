@@ -4674,13 +4674,20 @@ export interface YearRecapData {
   displayName: string;
   totalPhotos: number;
   albumsCount: number;
+  walksCount: number;
   eventsCount: number;
   charactersCount: number;
   totalLikes: number;
   totalViews: number;
   totalDownloads: number;
+  gigapixels: number;
+  totalShutterSec: number;
+  maxPhotosInDay: number;
+  maxIso: number | null;
+  fastestShutter: string | null;
   topCamera: string | null;
   topLens: string | null;
+  topAperture: string | null;
   topCharacters: Array<{
     id: string;
     name: string;
@@ -4688,10 +4695,53 @@ export interface YearRecapData {
     coverDetId: string | null;
     cropFilename: string | null;
   }>;
+  topDuo: {
+    nameA: string;
+    nameB: string;
+    sharedCount: number;
+    photoId: string | null;
+    detA: string | null;
+    detB: string | null;
+  } | null;
+  crowdPhoto: {
+    photoId: string;
+    count: number;
+  } | null;
   heroPhotoId: string | null;
   heroPhotoTitle: string;
   heroPhotoLikes: number;
   monthlyCounts: number[]; // length 12 (Jan..Dec)
+  candidatePhotos: import('../shared/types.js').RecapPhotoCandidate[];
+}
+
+function parseShutterSeconds(raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  const s = raw.trim().toLowerCase().replace(/s$|с$/i, '').trim();
+  if (!s) return null;
+  const frac = s.match(/^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/);
+  if (frac) {
+    const num = Number(frac[1]);
+    const den = Number(frac[2]);
+    if (Number.isFinite(num) && Number.isFinite(den) && den > 0) return num / den;
+    return null;
+  }
+  const n = Number(s.replace(',', '.'));
+  if (Number.isFinite(n) && n > 0 && n < 3600) return n;
+  return null;
+}
+
+function countPhotoSessions(timestamps: string[]): number {
+  const times = timestamps
+    .map((t) => Date.parse(t))
+    .filter((ms) => Number.isFinite(ms))
+    .sort((a, b) => a - b);
+  if (times.length === 0) return 0;
+  let sessions = 1;
+  const gapMs = 2 * 60 * 60 * 1000; // 2 hours gap = new walk/session
+  for (let i = 1; i < times.length; i += 1) {
+    if (times[i] - times[i - 1] > gapMs) sessions += 1;
+  }
+  return sessions;
 }
 
 export function getSiteStats(): import('../shared/types.js').SiteStatsResponse {
@@ -5015,38 +5065,104 @@ export function getSiteStats(): import('../shared/types.js').SiteStatsResponse {
   };
 }
 
-export function getYearRecapData(year: number): YearRecapData {
+export function getYearRecapData(year: number, opts: { includePrivate?: boolean } = {}): YearRecapData {
   const about = getAboutProfile();
   const likePrefix = `${year}-%`;
+  const visSql = opts.includePrivate ? ACTIVE_PHOTO_FILTER : PUBLIC_PHOTO_FILTER;
 
-  const totalPhotos = (
-    db
-      .prepare(`
-        SELECT COUNT(*) AS c
-        FROM photos
-        WHERE deleted_at IS NULL AND COALESCE(taken_at, created_at) LIKE ?
-      `)
-      .get(likePrefix) as { c: number }
-  ).c;
+  const basePhotoRows = db
+    .prepare(`
+      SELECT
+        p.id, p.title, p.album_id, p.width, p.height,
+        p.camera, p.lens, p.focal_length, p.aperture, p.shutter_speed, p.iso,
+        p.taken_at, p.created_at, p.is_favorite,
+        (SELECT COUNT(DISTINCT d.cluster_id) FROM subject_detections d WHERE d.photo_id = p.id) AS subject_count
+      FROM photos p
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE ${visSql} AND COALESCE(p.taken_at, p.created_at) LIKE ?
+      ORDER BY COALESCE(p.taken_at, p.created_at) DESC
+    `)
+    .all(likePrefix) as unknown as Array<{
+    id: string;
+    title: string;
+    album_id: string | null;
+    width: number;
+    height: number;
+    camera: string | null;
+    lens: string | null;
+    focal_length: string | null;
+    aperture: string | null;
+    shutter_speed: string | null;
+    iso: number | null;
+    taken_at: string | null;
+    created_at: string;
+    is_favorite: number;
+    subject_count: number;
+  }>;
 
-  const albumsCount = (
-    db
-      .prepare(`
-        SELECT COUNT(DISTINCT p.album_id) AS c
-        FROM photos p
-        WHERE p.deleted_at IS NULL AND p.album_id IS NOT NULL AND COALESCE(p.taken_at, p.created_at) LIKE ?
-      `)
-      .get(likePrefix) as { c: number }
-  ).c;
+  const totalPhotos = basePhotoRows.length;
+  const distinctAlbumIds = new Set<string>();
+  const dayCounts = new Map<string, number>();
+  const cameraCounts = new Map<string, number>();
+  const lensCounts = new Map<string, number>();
+  const apertureCounts = new Map<string, number>();
+  const timestamps: string[] = [];
+  let totalPixels = 0;
+  let totalShutterSec = 0;
+  let maxIso: number | null = null;
+  let fastestShutterSec = Infinity;
+  let fastestShutter: string | null = null;
+  const monthlyCounts = Array.from({ length: 12 }, () => 0);
+
+  for (const r of basePhotoRows) {
+    if (r.album_id) distinctAlbumIds.add(r.album_id);
+    const ts = r.taken_at || r.created_at;
+    if (ts) {
+      timestamps.push(ts);
+      const day = ts.slice(0, 10);
+      dayCounts.set(day, (dayCounts.get(day) || 0) + 1);
+      const mIdx = Number(ts.slice(5, 7)) - 1;
+      if (mIdx >= 0 && mIdx < 12) monthlyCounts[mIdx] += 1;
+    }
+    if (r.width > 0 && r.height > 0) totalPixels += r.width * r.height;
+    if (r.camera?.trim()) cameraCounts.set(r.camera.trim(), (cameraCounts.get(r.camera.trim()) || 0) + 1);
+    if (r.lens?.trim()) lensCounts.set(r.lens.trim(), (lensCounts.get(r.lens.trim()) || 0) + 1);
+    if (r.aperture?.trim()) apertureCounts.set(r.aperture.trim(), (apertureCounts.get(r.aperture.trim()) || 0) + 1);
+    if (typeof r.iso === 'number' && r.iso > 0) {
+      if (maxIso === null || r.iso > maxIso) maxIso = r.iso;
+    }
+    const sec = parseShutterSeconds(r.shutter_speed);
+    if (sec !== null) {
+      totalShutterSec += sec;
+      if (sec < fastestShutterSec) {
+        fastestShutterSec = sec;
+        fastestShutter = r.shutter_speed!.trim();
+      }
+    }
+  }
+
+  const topOf = (map: Map<string, number>): string | null => {
+    let best: string | null = null;
+    let bestC = 0;
+    for (const [k, c] of map) {
+      if (c > bestC) {
+        best = k;
+        bestC = c;
+      }
+    }
+    return best;
+  };
+
+  const albumsCount = distinctAlbumIds.size;
+  const sessionWalks = countPhotoSessions(timestamps);
+  const walksCount = Math.max(albumsCount, sessionWalks);
+  let maxPhotosInDay = 0;
+  for (const c of dayCounts.values()) {
+    if (c > maxPhotosInDay) maxPhotosInDay = c;
+  }
 
   const eventsCount = (
-    db
-      .prepare(`
-        SELECT COUNT(*) AS c
-        FROM events
-        WHERE start_date LIKE ?
-      `)
-      .get(likePrefix) as { c: number }
+    db.prepare('SELECT COUNT(*) AS c FROM events WHERE start_date LIKE ?').get(likePrefix) as { c: number }
   ).c;
 
   const charactersCount = (
@@ -5056,7 +5172,8 @@ export function getYearRecapData(year: number): YearRecapData {
         FROM subject_detections d
         INNER JOIN subject_clusters sc ON sc.id = d.cluster_id
         INNER JOIN photos p ON p.id = d.photo_id
-        WHERE p.deleted_at IS NULL AND sc.is_hidden = 0 AND COALESCE(p.taken_at, p.created_at) LIKE ?
+        LEFT JOIN albums a ON a.id = p.album_id
+        WHERE ${visSql} AND sc.is_hidden = 0 AND COALESCE(p.taken_at, p.created_at) LIKE ?
       `)
       .get(likePrefix) as { c: number }
   ).c;
@@ -5067,7 +5184,8 @@ export function getYearRecapData(year: number): YearRecapData {
         SELECT COUNT(*) AS c
         FROM photo_likes l
         INNER JOIN photos p ON p.id = l.photo_id
-        WHERE p.deleted_at IS NULL AND COALESCE(p.taken_at, p.created_at) LIKE ?
+        LEFT JOIN albums a ON a.id = p.album_id
+        WHERE ${visSql} AND COALESCE(p.taken_at, p.created_at) LIKE ?
       `)
       .get(likePrefix) as { c: number }
   ).c;
@@ -5086,28 +5204,6 @@ export function getYearRecapData(year: number): YearRecapData {
     `)
     .get(likePrefix) as { views: number; downloads: number };
 
-  const topCameraRow = db
-    .prepare(`
-      SELECT TRIM(camera) AS name, COUNT(*) AS c
-      FROM photos
-      WHERE deleted_at IS NULL AND camera IS NOT NULL AND TRIM(camera) != '' AND COALESCE(taken_at, created_at) LIKE ?
-      GROUP BY TRIM(camera)
-      ORDER BY c DESC
-      LIMIT 1
-    `)
-    .get(likePrefix) as { name: string; c: number } | undefined;
-
-  const topLensRow = db
-    .prepare(`
-      SELECT TRIM(lens) AS name, COUNT(*) AS c
-      FROM photos
-      WHERE deleted_at IS NULL AND lens IS NOT NULL AND TRIM(lens) != '' AND COALESCE(taken_at, created_at) LIKE ?
-      GROUP BY TRIM(lens)
-      ORDER BY c DESC
-      LIMIT 1
-    `)
-    .get(likePrefix) as { name: string; c: number } | undefined;
-
   const topCharRows = db
     .prepare(`
       SELECT
@@ -5118,7 +5214,8 @@ export function getYearRecapData(year: number): YearRecapData {
       FROM subject_detections d
       INNER JOIN subject_clusters sc ON sc.id = d.cluster_id
       INNER JOIN photos p ON p.id = d.photo_id
-      WHERE p.deleted_at IS NULL AND sc.is_hidden = 0 AND COALESCE(p.taken_at, p.created_at) LIKE ?
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE ${visSql} AND sc.is_hidden = 0 AND COALESCE(p.taken_at, p.created_at) LIKE ?
       GROUP BY sc.id
       ORDER BY (CASE WHEN TRIM(sc.name) != '' THEN 1 ELSE 0 END) DESC, photoCount DESC
       LIMIT 5
@@ -5144,6 +5241,70 @@ export function getYearRecapData(year: number): YearRecapData {
     };
   });
 
+  // Top duo of the year (2 distinct visible clusters appearing together on the most photos)
+  const duoRow = db
+    .prepare(`
+      SELECT
+        d1.cluster_id AS c1,
+        d2.cluster_id AS c2,
+        sc1.name AS name1,
+        sc2.name AS name2,
+        COALESCE(sc1.cover_detection_id, MIN(d1.id)) AS det1,
+        COALESCE(sc2.cover_detection_id, MIN(d2.id)) AS det2,
+        COUNT(DISTINCT d1.photo_id) AS sharedCount,
+        MIN(d1.photo_id) AS samplePhotoId
+      FROM subject_detections d1
+      INNER JOIN subject_detections d2 ON d1.photo_id = d2.photo_id AND d1.cluster_id < d2.cluster_id
+      INNER JOIN subject_clusters sc1 ON sc1.id = d1.cluster_id AND sc1.is_hidden = 0
+      INNER JOIN subject_clusters sc2 ON sc2.id = d2.cluster_id AND sc2.is_hidden = 0
+      INNER JOIN photos p ON p.id = d1.photo_id
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE ${visSql} AND COALESCE(p.taken_at, p.created_at) LIKE ?
+      GROUP BY d1.cluster_id, d2.cluster_id
+      HAVING sharedCount >= 2
+      ORDER BY (CASE WHEN TRIM(sc1.name) != '' AND TRIM(sc2.name) != '' THEN 1 ELSE 0 END) DESC, sharedCount DESC
+      LIMIT 1
+    `)
+    .get(likePrefix) as
+    | {
+        c1: string;
+        c2: string;
+        name1: string;
+        name2: string;
+        det1: string | null;
+        det2: string | null;
+        sharedCount: number;
+        samplePhotoId: string | null;
+      }
+    | undefined;
+
+  const topDuo = duoRow
+    ? {
+        nameA: duoRow.name1?.trim() || 'Персонаж 1',
+        nameB: duoRow.name2?.trim() || 'Персонаж 2',
+        sharedCount: duoRow.sharedCount,
+        photoId: duoRow.samplePhotoId || null,
+        detA: duoRow.det1 || null,
+        detB: duoRow.det2 || null,
+      }
+    : null;
+
+  // Most crowded photo (max distinct characters in one frame)
+  const crowdRow = db
+    .prepare(`
+      SELECT d.photo_id AS photoId, COUNT(DISTINCT d.cluster_id) AS cnt
+      FROM subject_detections d
+      INNER JOIN subject_clusters sc ON sc.id = d.cluster_id AND sc.is_hidden = 0
+      INNER JOIN photos p ON p.id = d.photo_id
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE ${visSql} AND COALESCE(p.taken_at, p.created_at) LIKE ?
+      GROUP BY d.photo_id
+      HAVING cnt >= 2
+      ORDER BY cnt DESC
+      LIMIT 1
+    `)
+    .get(likePrefix) as { photoId: string; cnt: number } | undefined;
+
   const heroRow = db
     .prepare(`
       SELECT
@@ -5152,29 +5313,51 @@ export function getYearRecapData(year: number): YearRecapData {
         (SELECT COUNT(*) FROM photo_likes l WHERE l.photo_id = p.id) AS likesCount
       FROM photos p
       LEFT JOIN albums a ON a.id = p.album_id
-      WHERE p.deleted_at IS NULL
-        AND p.is_private = 0
-        AND (a.id IS NULL OR a.is_private = 0)
-        AND COALESCE(p.taken_at, p.created_at) LIKE ?
+      WHERE ${visSql} AND COALESCE(p.taken_at, p.created_at) LIKE ?
       ORDER BY likesCount DESC, p.is_favorite DESC, COALESCE(p.taken_at, p.created_at) DESC
       LIMIT 1
     `)
     .get(likePrefix) as { id: string; title: string; likesCount: number } | undefined;
 
-  const monthRows = db
-    .prepare(`
-      SELECT substr(COALESCE(taken_at, created_at), 6, 2) AS m, COUNT(*) AS c
-      FROM photos
-      WHERE deleted_at IS NULL AND COALESCE(taken_at, created_at) LIKE ?
-      GROUP BY m
-    `)
-    .all(likePrefix) as unknown as Array<{ m: string; c: number }>;
+  // Build rich candidate photo pool (up to 64 evenly sampled + landscape prioritized) for instant random switching
+  const candidatePool: typeof basePhotoRows = [];
+  const seenCand = new Set<string>();
+  const addCand = (row: (typeof basePhotoRows)[number] | undefined) => {
+    if (!row || seenCand.has(row.id)) return;
+    seenCand.add(row.id);
+    candidatePool.push(row);
+  };
+  if (heroRow) addCand(basePhotoRows.find((r) => r.id === heroRow.id));
+  if (crowdRow) addCand(basePhotoRows.find((r) => r.id === crowdRow.photoId));
+  if (duoRow?.samplePhotoId) addCand(basePhotoRows.find((r) => r.id === duoRow.samplePhotoId));
 
-  const monthlyCounts = Array.from({ length: 12 }, () => 0);
-  for (const row of monthRows) {
-    const idx = Number(row.m) - 1;
-    if (idx >= 0 && idx < 12) monthlyCounts[idx] = row.c;
+  // Add landscape photos first (great for Wide B backdrop), then evenly sampled across whole year
+  const landscapes = basePhotoRows.filter((r) => r.width > r.height);
+  const landStep = Math.max(1, Math.floor(landscapes.length / 28));
+  for (let i = 0; i < landscapes.length && candidatePool.length < 34; i += landStep) {
+    addCand(landscapes[i]);
   }
+  const allStep = Math.max(1, Math.floor(basePhotoRows.length / 36));
+  for (let i = 0; i < basePhotoRows.length && candidatePool.length < 64; i += allStep) {
+    addCand(basePhotoRows[i]);
+  }
+
+  const candidatePhotos: import('../shared/types.js').RecapPhotoCandidate[] = candidatePool.map((r) => ({
+    id: r.id,
+    title: r.title || '',
+    mediumUrl: `/api/media/medium/${encodeURIComponent(r.id)}`,
+    thumbUrl: `/api/media/thumb/${encodeURIComponent(r.id)}`,
+    width: r.width,
+    height: r.height,
+    camera: r.camera,
+    lens: r.lens,
+    focalLength: r.focal_length,
+    aperture: r.aperture,
+    shutterSpeed: r.shutter_speed,
+    iso: r.iso,
+    takenAt: r.taken_at,
+    subjectCount: r.subject_count || 0,
+  }));
 
   return {
     year,
@@ -5182,18 +5365,254 @@ export function getYearRecapData(year: number): YearRecapData {
     displayName: about.displayName || 'Фыр Фыр',
     totalPhotos,
     albumsCount,
+    walksCount,
     eventsCount,
     charactersCount,
     totalLikes,
     totalViews: statsRow?.views || 0,
     totalDownloads: statsRow?.downloads || 0,
-    topCamera: topCameraRow?.name || null,
-    topLens: topLensRow?.name || null,
+    gigapixels: Number((totalPixels / 1e9).toFixed(1)),
+    totalShutterSec: Number(totalShutterSec.toFixed(2)),
+    maxPhotosInDay,
+    maxIso,
+    fastestShutter,
+    topCamera: topOf(cameraCounts),
+    topLens: topOf(lensCounts),
+    topAperture: topOf(apertureCounts),
     topCharacters: resolvedTopChars,
+    topDuo,
+    crowdPhoto: crowdRow ? { photoId: crowdRow.photoId, count: crowdRow.cnt } : null,
     heroPhotoId: heroRow?.id || null,
     heroPhotoTitle: heroRow?.title || '',
     heroPhotoLikes: heroRow?.likesCount || 0,
     monthlyCounts,
+    candidatePhotos,
+  };
+}
+
+export function listYearRecapCharacters(
+  year: number,
+  opts: { includePrivate?: boolean } = {}
+): import('../shared/types.js').CharacterYearSummary[] {
+  const likePrefix = `${year}-%`;
+  const visSql = opts.includePrivate ? ACTIVE_PHOTO_FILTER : PUBLIC_PHOTO_FILTER;
+
+  const rows = db
+    .prepare(`
+      SELECT
+        sc.id,
+        sc.name,
+        COUNT(DISTINCT d.photo_id) AS photoCount,
+        COALESCE(sc.cover_detection_id, MIN(d.id)) AS coverDetId
+      FROM subject_detections d
+      INNER JOIN subject_clusters sc ON sc.id = d.cluster_id
+      INNER JOIN photos p ON p.id = d.photo_id
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE ${visSql} AND sc.is_hidden = 0 AND COALESCE(p.taken_at, p.created_at) LIKE ?
+      GROUP BY sc.id
+      HAVING photoCount >= 1
+      ORDER BY (CASE WHEN TRIM(sc.name) != '' THEN 1 ELSE 0 END) DESC, photoCount DESC
+      LIMIT 120
+    `)
+    .all(likePrefix) as unknown as Array<{
+    id: string;
+    name: string;
+    photoCount: number;
+    coverDetId: string | null;
+  }>;
+
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name?.trim() || 'Без имени',
+    photoCount: r.photoCount,
+    coverCropUrl: r.coverDetId ? `/api/media/crops/${encodeURIComponent(r.coverDetId)}` : null,
+  }));
+}
+
+export function getCharacterYearRecap(
+  year: number,
+  clusterId: string,
+  opts: { includePrivate?: boolean } = {}
+): import('../shared/types.js').CharacterYearRecapPayload | null {
+  const about = getAboutProfile();
+  const likePrefix = `${year}-%`;
+  const visSql = opts.includePrivate ? ACTIVE_PHOTO_FILTER : PUBLIC_PHOTO_FILTER;
+
+  const cluster = db
+    .prepare('SELECT id, name, cover_detection_id FROM subject_clusters WHERE id = ?')
+    .get(clusterId) as { id: string; name: string; cover_detection_id: string | null } | undefined;
+  if (!cluster) return null;
+
+  const ranked = db
+    .prepare(`
+      SELECT sc.id, COUNT(DISTINCT d.photo_id) AS cnt
+      FROM subject_detections d
+      INNER JOIN subject_clusters sc ON sc.id = d.cluster_id
+      INNER JOIN photos p ON p.id = d.photo_id
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE ${visSql} AND sc.is_hidden = 0 AND COALESCE(p.taken_at, p.created_at) LIKE ?
+      GROUP BY sc.id
+      ORDER BY cnt DESC
+    `)
+    .all(likePrefix) as unknown as Array<{ id: string; cnt: number }>;
+
+  const totalCharacters = ranked.length;
+  const rankIdx = ranked.findIndex((r) => r.id === clusterId);
+  const rank = rankIdx >= 0 ? rankIdx + 1 : totalCharacters + 1;
+
+  const totalYearPhotos = (
+    db
+      .prepare(`
+        SELECT COUNT(*) AS c
+        FROM photos p
+        LEFT JOIN albums a ON a.id = p.album_id
+        WHERE ${visSql} AND COALESCE(p.taken_at, p.created_at) LIKE ?
+      `)
+      .get(likePrefix) as { c: number }
+  ).c;
+
+  const photoRows = db
+    .prepare(`
+      SELECT DISTINCT
+        p.id, p.title, p.album_id, p.width, p.height,
+        p.camera, p.lens, p.focal_length, p.aperture, p.shutter_speed, p.iso,
+        p.taken_at, p.created_at,
+        (SELECT COUNT(DISTINCT d2.cluster_id) FROM subject_detections d2 WHERE d2.photo_id = p.id) AS subject_count
+      FROM subject_detections d
+      INNER JOIN photos p ON p.id = d.photo_id
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE d.cluster_id = ? AND ${visSql} AND COALESCE(p.taken_at, p.created_at) LIKE ?
+      ORDER BY COALESCE(p.taken_at, p.created_at) DESC
+    `)
+    .all(clusterId, likePrefix) as unknown as Array<{
+    id: string;
+    title: string;
+    album_id: string | null;
+    width: number;
+    height: number;
+    camera: string | null;
+    lens: string | null;
+    focal_length: string | null;
+    aperture: string | null;
+    shutter_speed: string | null;
+    iso: number | null;
+    taken_at: string | null;
+    created_at: string;
+    subject_count: number;
+  }>;
+
+  if (photoRows.length === 0) return null;
+
+  const albumIds = new Set<string>();
+  const timestamps: string[] = [];
+  const lensCounts = new Map<string, number>();
+  const focalCounts = new Map<string, number>();
+  const apertureCounts = new Map<string, number>();
+
+  for (const r of photoRows) {
+    if (r.album_id) albumIds.add(r.album_id);
+    const ts = r.taken_at || r.created_at;
+    if (ts) timestamps.push(ts);
+    if (r.lens?.trim()) lensCounts.set(r.lens.trim(), (lensCounts.get(r.lens.trim()) || 0) + 1);
+    if (r.focal_length?.trim())
+      focalCounts.set(r.focal_length.trim(), (focalCounts.get(r.focal_length.trim()) || 0) + 1);
+    if (r.aperture?.trim()) apertureCounts.set(r.aperture.trim(), (apertureCounts.get(r.aperture.trim()) || 0) + 1);
+  }
+
+  const topOf = (map: Map<string, number>): string | null => {
+    let best: string | null = null;
+    let bestC = 0;
+    for (const [k, c] of map) {
+      if (c > bestC) {
+        best = k;
+        bestC = c;
+      }
+    }
+    return best;
+  };
+
+  const sortedTs = [...timestamps].sort();
+  const walksCount = Math.max(albumIds.size, countPhotoSessions(timestamps));
+
+  // Cover crop
+  const detRow = cluster.cover_detection_id
+    ? ({ id: cluster.cover_detection_id } as { id: string })
+    : (db
+        .prepare('SELECT id FROM subject_detections WHERE cluster_id = ? LIMIT 1')
+        .get(clusterId) as { id: string } | undefined);
+
+  // Co-appearances (neighbors + top partner)
+  const partnerRows = db
+    .prepare(`
+      SELECT
+        d2.cluster_id AS partnerId,
+        sc2.name AS partnerName,
+        COALESCE(sc2.cover_detection_id, MIN(d2.id)) AS partnerDetId,
+        COUNT(DISTINCT d1.photo_id) AS sharedCount
+      FROM subject_detections d1
+      INNER JOIN subject_detections d2 ON d1.photo_id = d2.photo_id AND d2.cluster_id != d1.cluster_id
+      INNER JOIN subject_clusters sc2 ON sc2.id = d2.cluster_id AND sc2.is_hidden = 0
+      INNER JOIN photos p ON p.id = d1.photo_id
+      LEFT JOIN albums a ON a.id = p.album_id
+      WHERE d1.cluster_id = ? AND ${visSql} AND COALESCE(p.taken_at, p.created_at) LIKE ?
+      GROUP BY d2.cluster_id
+      ORDER BY sharedCount DESC, (CASE WHEN TRIM(sc2.name) != '' THEN 1 ELSE 0 END) DESC
+    `)
+    .all(clusterId, likePrefix) as unknown as Array<{
+    partnerId: string;
+    partnerName: string;
+    partnerDetId: string | null;
+    sharedCount: number;
+  }>;
+
+  const uniqueNeighbors = partnerRows.length;
+  const bestPartner = partnerRows[0];
+
+  const candidatePhotos: import('../shared/types.js').RecapPhotoCandidate[] = photoRows.slice(0, 48).map((r) => ({
+    id: r.id,
+    title: r.title || '',
+    mediumUrl: `/api/media/medium/${encodeURIComponent(r.id)}`,
+    thumbUrl: `/api/media/thumb/${encodeURIComponent(r.id)}`,
+    width: r.width,
+    height: r.height,
+    camera: r.camera,
+    lens: r.lens,
+    focalLength: r.focal_length,
+    aperture: r.aperture,
+    shutterSpeed: r.shutter_speed,
+    iso: r.iso,
+    takenAt: r.taken_at,
+    subjectCount: r.subject_count || 0,
+  }));
+
+  return {
+    year,
+    siteName: about.siteName || 'фыр',
+    clusterId: cluster.id,
+    name: cluster.name?.trim() || 'Персонаж',
+    rank,
+    totalCharacters,
+    photoCount: photoRows.length,
+    totalYearPhotos,
+    walksCount,
+    firstDate: sortedTs[0] || null,
+    lastDate: sortedTs[sortedTs.length - 1] || null,
+    topLens: topOf(lensCounts),
+    topFocal: topOf(focalCounts),
+    topAperture: topOf(apertureCounts),
+    uniqueNeighbors,
+    coverCropUrl: detRow ? `/api/media/crops/${encodeURIComponent(detRow.id)}` : null,
+    topPartner: bestPartner
+      ? {
+          id: bestPartner.partnerId,
+          name: bestPartner.partnerName?.trim() || 'Персонаж',
+          sharedCount: bestPartner.sharedCount,
+          coverCropUrl: bestPartner.partnerDetId
+            ? `/api/media/crops/${encodeURIComponent(bestPartner.partnerDetId)}`
+            : null,
+        }
+      : null,
+    candidatePhotos,
   };
 }
 

@@ -472,27 +472,98 @@ export interface HomePayload {
   lenses: Array<{ name: string; count: number }>;
 }
 
+export interface RecapPhotoCandidate {
+  id: string;
+  title: string;
+  mediumUrl: string;
+  thumbUrl: string;
+  width: number;
+  height: number;
+  camera: string | null;
+  lens: string | null;
+  focalLength: string | null;
+  aperture: string | null;
+  shutterSpeed: string | null;
+  iso: number | null;
+  takenAt: string | null;
+  subjectCount: number;
+}
+
 export interface YearRecapPayload {
   year: number;
   siteName: string;
   displayName: string;
   totalPhotos: number;
   albumsCount: number;
+  walksCount: number;
   eventsCount: number;
   charactersCount: number;
   totalLikes: number;
   totalViews: number;
   totalDownloads: number;
+  gigapixels: number;
+  totalShutterSec: number;
+  maxPhotosInDay: number;
+  maxIso: number | null;
+  fastestShutter: string | null;
   topCamera: string | null;
   topLens: string | null;
+  topAperture: string | null;
   topCharacters: Array<{
     id: string;
     name: string;
     photoCount: number;
     coverCropUrl: string | null;
   }>;
+  topDuo: {
+    nameA: string;
+    nameB: string;
+    sharedCount: number;
+    photoUrl: string | null;
+    cropA: string | null;
+    cropB: string | null;
+  } | null;
+  crowdPhoto: {
+    photoId: string;
+    photoUrl: string;
+    count: number;
+  } | null;
   heroPhotoUrl: string | null;
   heroPhotoTitle: string;
   heroPhotoLikes: number;
   monthlyCounts: number[];
+  candidatePhotos: RecapPhotoCandidate[];
+}
+
+export interface CharacterYearSummary {
+  id: string;
+  name: string;
+  photoCount: number;
+  coverCropUrl: string | null;
+}
+
+export interface CharacterYearRecapPayload {
+  year: number;
+  siteName: string;
+  clusterId: string;
+  name: string;
+  rank: number;
+  totalCharacters: number;
+  photoCount: number;
+  totalYearPhotos: number;
+  walksCount: number;
+  firstDate: string | null;
+  lastDate: string | null;
+  topLens: string | null;
+  topFocal: string | null;
+  topAperture: string | null;
+  uniqueNeighbors: number;
+  coverCropUrl: string | null;
+  topPartner: {
+    id: string;
+    name: string;
+    sharedCount: number;
+    coverCropUrl: string | null;
+  } | null;
+  candidatePhotos: RecapPhotoCandidate[];
 }

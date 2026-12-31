@@ -46,6 +46,7 @@ import {
   ensurePhotoShareToken,
   findExistingFileHashes,
   getAboutProfile,
+  getCharacterYearRecap,
   getCounts,
   getDbHealth,
   getDetectionForAccess,
@@ -82,6 +83,7 @@ import {
   listSqliteBackups,
   listSubjectClusters,
   listWithMePhotos,
+  listYearRecapCharacters,
   mergeMultipleSubjectClusters,
   mergeSubjectClusters,
   recordStatEvent,
@@ -2556,7 +2558,8 @@ app.get('/api/stats', requireOwner, (_req, res) => {
 app.get('/api/stats/recap/:year.json', requireOwner, (req, res) => {
   const rawYear = Number(req.params.year);
   const year = Number.isFinite(rawYear) && rawYear >= 2000 && rawYear <= 2100 ? rawYear : new Date().getFullYear();
-  const data = getYearRecapData(year);
+  const includePrivate = req.query.includePrivate === '1' || req.query.includePrivate === 'true';
+  const data = getYearRecapData(year, { includePrivate });
   res.setHeader('Cache-Control', 'private, no-cache');
   res.json({
     year: data.year,
@@ -2564,24 +2567,71 @@ app.get('/api/stats/recap/:year.json', requireOwner, (req, res) => {
     displayName: data.displayName,
     totalPhotos: data.totalPhotos,
     albumsCount: data.albumsCount,
+    walksCount: data.walksCount,
     eventsCount: data.eventsCount,
     charactersCount: data.charactersCount,
     totalLikes: data.totalLikes,
     totalViews: data.totalViews,
     totalDownloads: data.totalDownloads,
+    gigapixels: data.gigapixels,
+    totalShutterSec: data.totalShutterSec,
+    maxPhotosInDay: data.maxPhotosInDay,
+    maxIso: data.maxIso,
+    fastestShutter: data.fastestShutter,
     topCamera: data.topCamera,
     topLens: data.topLens,
+    topAperture: data.topAperture,
     topCharacters: data.topCharacters.map((c) => ({
       id: c.id,
       name: c.name,
       photoCount: c.photoCount,
       coverCropUrl: c.coverDetId ? `/api/media/crops/${encodeURIComponent(c.coverDetId)}` : null,
     })),
+    topDuo: data.topDuo
+      ? {
+          nameA: data.topDuo.nameA,
+          nameB: data.topDuo.nameB,
+          sharedCount: data.topDuo.sharedCount,
+          photoUrl: data.topDuo.photoId ? `/api/media/medium/${encodeURIComponent(data.topDuo.photoId)}` : null,
+          cropA: data.topDuo.detA ? `/api/media/crops/${encodeURIComponent(data.topDuo.detA)}` : null,
+          cropB: data.topDuo.detB ? `/api/media/crops/${encodeURIComponent(data.topDuo.detB)}` : null,
+        }
+      : null,
+    crowdPhoto: data.crowdPhoto
+      ? {
+          photoId: data.crowdPhoto.photoId,
+          photoUrl: `/api/media/medium/${encodeURIComponent(data.crowdPhoto.photoId)}`,
+          count: data.crowdPhoto.count,
+        }
+      : null,
     heroPhotoUrl: data.heroPhotoId ? `/api/media/medium/${encodeURIComponent(data.heroPhotoId)}` : null,
     heroPhotoTitle: data.heroPhotoTitle,
     heroPhotoLikes: data.heroPhotoLikes,
     monthlyCounts: data.monthlyCounts,
+    candidatePhotos: data.candidatePhotos,
   });
+});
+
+app.get('/api/stats/recap/:year/characters.json', requireOwner, (req, res) => {
+  const rawYear = Number(req.params.year);
+  const year = Number.isFinite(rawYear) && rawYear >= 2000 && rawYear <= 2100 ? rawYear : new Date().getFullYear();
+  const includePrivate = req.query.includePrivate === '1' || req.query.includePrivate === 'true';
+  res.setHeader('Cache-Control', 'private, no-cache');
+  res.json(listYearRecapCharacters(year, { includePrivate }));
+});
+
+app.get('/api/stats/recap/:year/character/:clusterId.json', requireOwner, (req, res) => {
+  const rawYear = Number(req.params.year);
+  const year = Number.isFinite(rawYear) && rawYear >= 2000 && rawYear <= 2100 ? rawYear : new Date().getFullYear();
+  const clusterId = String(req.params.clusterId || '');
+  const includePrivate = req.query.includePrivate === '1' || req.query.includePrivate === 'true';
+  const payload = getCharacterYearRecap(year, clusterId, { includePrivate });
+  if (!payload) {
+    res.status(404).json({ error: 'Персонаж за выбранный год не найден' });
+    return;
+  }
+  res.setHeader('Cache-Control', 'private, no-cache');
+  res.json(payload);
 });
 
 app.get('/api/stats/recap/:year.png', requireOwner, async (req, res) => {

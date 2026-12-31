@@ -23,6 +23,8 @@ import type {
   SiteStatsResponse,
   HomePayload,
   YearRecapPayload,
+  CharacterYearSummary,
+  CharacterYearRecapPayload,
 } from '../shared/types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -745,7 +747,18 @@ export const api = {
 
   getStats: () => request<SiteStatsResponse>('/api/stats'),
 
-  getYearRecap: (year: number) => request<YearRecapPayload>(`/api/stats/recap/${year}.json`),
+  getYearRecap: (year: number, includePrivate = false) =>
+    request<YearRecapPayload>(`/api/stats/recap/${year}.json${includePrivate ? '?includePrivate=1' : ''}`),
+
+  getYearRecapCharacters: (year: number, includePrivate = false) =>
+    request<CharacterYearSummary[]>(
+      `/api/stats/recap/${year}/characters.json${includePrivate ? '?includePrivate=1' : ''}`
+    ),
+
+  getCharacterYearRecap: (year: number, clusterId: string, includePrivate = false) =>
+    request<CharacterYearRecapPayload>(
+      `/api/stats/recap/${year}/character/${encodeURIComponent(clusterId)}.json${includePrivate ? '?includePrivate=1' : ''}`
+    ),
 
   getHome: (hidePrivate: boolean) =>
     request<HomePayload>(`/api/home${hidePrivate ? '?hidePrivate=1' : ''}`),
