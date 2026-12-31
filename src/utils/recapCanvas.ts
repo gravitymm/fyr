@@ -867,47 +867,47 @@ export async function renderCharacterRecap(
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  const pad = 54;
+  const pad = 44;
 
   // Header: year on left, link in top-right (replaces old "ФЫР")
   ctx.fillStyle = accent;
   ctx.font = `700 22px ${BODY_FONT}`;
-  ctx.fillText(`${data.year} · ИТОГИ ГОДА`, pad, pad + 26);
+  ctx.fillText(`${data.year} · ИТОГИ ГОДА`, pad, pad + 22);
 
   ctx.textAlign = 'right';
   ctx.fillStyle = mutedColor;
   ctx.font = `600 22px ${BODY_FONT}`;
-  ctx.fillText(host, W - pad, pad + 26);
+  ctx.fillText(host, W - pad, pad + 22);
   ctx.textAlign = 'left';
 
-  // Character Hero Row (Shaped Portrait + Rank Badge + Name)
-  const avatarSize = 250;
+  // Character Hero Row (Compact Shaped Portrait + Rank Badge + Name so photos dominate)
+  const avatarSize = 196;
   const avatarCx = pad + avatarSize / 2;
-  const avatarCy = pad + 82 + avatarSize / 2;
+  const avatarCy = 92 + avatarSize / 2;
   const shapeName = CHAR_SHAPES[(Math.max(1, data.rank) - 1) % CHAR_SHAPES.length];
   drawShapedAvatar(ctx, shapeName, avatarCx, avatarCy, avatarSize, avatarImg, cardBg);
 
   const badgeCx = avatarCx + avatarSize * 0.37;
   const badgeCy = avatarCy + avatarSize * 0.36;
   ctx.save();
-  traceShapePath(ctx, 'verySunny', badgeCx, badgeCy, 92);
+  traceShapePath(ctx, 'verySunny', badgeCx, badgeCy, 76);
   ctx.fillStyle = accent;
   ctx.fill();
   ctx.restore();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = accentOn;
-  ctx.font = `700 28px ${DISPLAY_FONT}`;
+  ctx.font = `700 24px ${DISPLAY_FONT}`;
   ctx.fillText(`#${data.rank}`, badgeCx, badgeCy + 2);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
 
-  const infoX = pad + avatarSize + 40;
+  const infoX = pad + avatarSize + 34;
   const maxNameW = W - infoX - pad;
 
   // Fit character name smoothly without horizontal squishing
   ctx.fillStyle = textColor;
-  const fittedName = fitText(ctx, data.name, maxNameW, DISPLAY_FONT, 700, 52, 32);
+  const fittedName = fitText(ctx, data.name, maxNameW, DISPLAY_FONT, 700, 48, 30);
   ctx.fillText(fittedName, infoX, avatarCy - 18);
 
   // Human-readable date range subtitle
@@ -923,8 +923,8 @@ export async function renderCharacterRecap(
     }
   }
   ctx.fillStyle = mutedColor;
-  ctx.font = `500 26px ${BODY_FONT}`;
-  ctx.fillText(truncateToWidth(ctx, subLine, maxNameW), infoX, avatarCy + 28);
+  ctx.font = `500 24px ${BODY_FONT}`;
+  ctx.fillText(truncateToWidth(ctx, subLine, maxNameW), infoX, avatarCy + 24);
 
   // Clean, un-squished pill under subtitle
   let pillLabel: string;
@@ -938,19 +938,18 @@ export async function renderCharacterRecap(
     pillLabel = `#${data.rank} из ${data.totalCharacters} героев`;
   }
 
-  ctx.font = `600 21px ${BODY_FONT}`;
-  const fittedPill = truncateToWidth(ctx, pillLabel, maxNameW - 40);
-  const pw = Math.ceil(ctx.measureText(fittedPill).width + 40);
-  drawRoundedRect(ctx, infoX, avatarCy + 52, pw, 46, 23);
+  ctx.font = `600 20px ${BODY_FONT}`;
+  const fittedPill = truncateToWidth(ctx, pillLabel, maxNameW - 36);
+  const pw = Math.ceil(ctx.measureText(fittedPill).width + 36);
+  drawRoundedRect(ctx, infoX, avatarCy + 44, pw, 42, 21);
   ctx.fillStyle = pillBg;
   ctx.fill();
   ctx.fillStyle = pillText;
   ctx.textBaseline = 'middle';
-  ctx.fillText(fittedPill, infoX + 20, avatarCy + 76);
+  ctx.fillText(fittedPill, infoX + 18, avatarCy + 66);
   ctx.textBaseline = 'alphabetic';
 
-  // 3-Photo Tilted Fan (fx-fan style)
-  const fanCy = 668;
+  // 3-Photo Tilted Fan — large centerpiece filling the card
   const drawFanPhoto = (
     img: HTMLImageElement | null,
     cx: number,
@@ -962,37 +961,37 @@ export async function renderCharacterRecap(
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate((deg * Math.PI) / 180);
-    ctx.shadowColor = isLight ? 'rgba(0, 40, 35, 0.18)' : 'rgba(0, 0, 0, 0.45)';
-    ctx.shadowBlur = 32;
+    ctx.shadowColor = isLight ? 'rgba(0, 40, 35, 0.18)' : 'rgba(0, 0, 0, 0.48)';
+    ctx.shadowBlur = 34;
     ctx.shadowOffsetY = 14;
-    drawRoundedRect(ctx, -w / 2, -h / 2, w, h, 38);
+    drawRoundedRect(ctx, -w / 2, -h / 2, w, h, 36);
     ctx.fillStyle = cardBg;
     ctx.fill();
     ctx.shadowColor = 'transparent';
 
     if (img) {
       ctx.save();
-      drawRoundedRect(ctx, -w / 2, -h / 2, w, h, 38);
+      drawRoundedRect(ctx, -w / 2, -h / 2, w, h, 36);
       ctx.clip();
       drawCoverImage(ctx, img, -w / 2, -h / 2, w, h, 0.35);
       ctx.restore();
     }
 
-    drawRoundedRect(ctx, -w / 2, -h / 2, w, h, 38);
+    drawRoundedRect(ctx, -w / 2, -h / 2, w, h, 36);
     ctx.strokeStyle = ringColor;
     ctx.lineWidth = 8;
     ctx.stroke();
     ctx.restore();
   };
 
-  drawFanPhoto(fanImgs[0], W / 2 - 230, fanCy + 12, 330, 370, -7);
-  drawFanPhoto(fanImgs[2], W / 2 + 230, fanCy + 12, 330, 370, 7);
-  drawFanPhoto(fanImgs[1] || fanImgs[0], W / 2, fanCy - 8, 396, 424, 0);
+  drawFanPhoto(fanImgs[0], W / 2 - 274, 676, 424, 580, -5);
+  drawFanPhoto(fanImgs[2], W / 2 + 274, 676, 424, 580, 5);
+  drawFanPhoto(fanImgs[1] || fanImgs[0], W / 2, 666, 530, 656, 0);
 
-  // 3 Tonal Stat Chips (replaced useless focal length with meaningful personal stat!)
-  const chipY = 950;
-  const chipH = 158;
-  const chipGap = 20;
+  // 3 Tonal Stat Chips
+  const chipY = 1032;
+  const chipH = 132;
+  const chipGap = 18;
   const chipW = Math.floor((W - pad * 2 - chipGap * 2) / 3);
 
   const thirdStat: [string, string] =
@@ -1009,59 +1008,59 @@ export async function renderCharacterRecap(
 
   chips.forEach(([val, lbl], idx) => {
     const cx = pad + idx * (chipW + chipGap);
-    drawRoundedRect(ctx, cx, chipY, chipW, chipH, 34);
+    drawRoundedRect(ctx, cx, chipY, chipW, chipH, 30);
     ctx.fillStyle = cardBg;
     ctx.fill();
 
     ctx.fillStyle = accent;
-    const fittedVal = fitText(ctx, val, chipW - 56, DISPLAY_FONT, 700, 46, 30);
-    ctx.fillText(fittedVal, cx + 28, chipY + 84);
+    const fittedVal = fitText(ctx, val, chipW - 52, DISPLAY_FONT, 700, 44, 28);
+    ctx.fillText(fittedVal, cx + 26, chipY + 68);
 
     ctx.fillStyle = mutedColor;
-    ctx.font = `500 22px ${BODY_FONT}`;
-    ctx.fillText(truncateToWidth(ctx, lbl, chipW - 56), cx + 28, chipY + 124);
+    ctx.font = `500 21px ${BODY_FONT}`;
+    ctx.fillText(truncateToWidth(ctx, lbl, chipW - 52), cx + 26, chipY + 104);
   });
 
-  // Footer Partner Card (clean full width — link moved to top-right!)
-  const footY = 1142;
-  const footH = 154;
-  drawRoundedRect(ctx, pad, footY, W - pad * 2, footH, 36);
+  // Footer Partner Card
+  const footY = 1182;
+  const footH = 124;
+  drawRoundedRect(ctx, pad, footY, W - pad * 2, footH, 32);
   ctx.fillStyle = partnerBg;
   ctx.fill();
 
   if (data.topPartner) {
-    drawShapedAvatar(ctx, 'flower', pad + 76, footY + footH / 2, 98, partnerImg, cardBg);
+    drawShapedAvatar(ctx, 'flower', pad + 66, footY + footH / 2, 86, partnerImg, cardBg);
 
     const countText = fmtNum(data.topPartner.sharedCount);
     const countSub = pluralRu(data.topPartner.sharedCount, 'общий кадр', 'общих кадра', 'общих кадров');
     ctx.textAlign = 'right';
     ctx.fillStyle = accent;
-    ctx.font = `700 38px ${DISPLAY_FONT}`;
-    ctx.fillText(countText, W - pad - 34, footY + 76);
+    ctx.font = `700 34px ${DISPLAY_FONT}`;
+    ctx.fillText(countText, W - pad - 30, footY + 62);
     ctx.fillStyle = mutedColor;
-    ctx.font = `500 18px ${BODY_FONT}`;
-    ctx.fillText(countSub, W - pad - 34, footY + 110);
+    ctx.font = `500 17px ${BODY_FONT}`;
+    ctx.fillText(countSub, W - pad - 30, footY + 94);
     ctx.textAlign = 'left';
 
-    const leftTextX = pad + 148;
-    const maxPartnerW = W - pad * 2 - 148 - 220;
+    const leftTextX = pad + 132;
+    const maxPartnerW = W - pad * 2 - 132 - 200;
     ctx.fillStyle = accent;
-    ctx.font = `700 17px ${BODY_FONT}`;
-    ctx.fillText('ЧАЩЕ ВСЕГО РЯДОМ', leftTextX, footY + 60);
+    ctx.font = `700 16px ${BODY_FONT}`;
+    ctx.fillText('ЧАЩЕ ВСЕГО РЯДОМ', leftTextX, footY + 48);
     ctx.fillStyle = textColor;
-    ctx.font = `700 30px ${BODY_FONT}`;
-    ctx.fillText(truncateToWidth(ctx, data.topPartner.name, maxPartnerW), leftTextX, footY + 104);
+    ctx.font = `700 28px ${BODY_FONT}`;
+    ctx.fillText(truncateToWidth(ctx, data.topPartner.name, maxPartnerW), leftTextX, footY + 88);
   } else {
     ctx.fillStyle = accent;
-    ctx.font = `700 18px ${BODY_FONT}`;
-    ctx.fillText('ЛИЧНЫЙ АРХИВ', pad + 36, footY + 60);
+    ctx.font = `700 16px ${BODY_FONT}`;
+    ctx.fillText('ЛИЧНЫЙ АРХИВ', pad + 32, footY + 48);
     ctx.fillStyle = textColor;
-    ctx.font = `600 26px ${BODY_FONT}`;
+    ctx.font = `600 25px ${BODY_FONT}`;
     const fallbackText =
       data.peakMonth !== null
         ? `Больше всего кадров — в ${MONTHS_PREP[data.peakMonth]} ${data.year}`
         : `Все кадры за ${data.year} год`;
-    ctx.fillText(truncateToWidth(ctx, fallbackText, W - pad * 2 - 72), pad + 36, footY + 104);
+    ctx.fillText(truncateToWidth(ctx, fallbackText, W - pad * 2 - 64), pad + 32, footY + 88);
   }
 
   return await canvasToPngBlob(canvas);
