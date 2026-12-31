@@ -995,19 +995,10 @@ export async function renderCharacterRecap(
   const chipGap = 20;
   const chipW = Math.floor((W - pad * 2 - chipGap * 2) / 3);
 
-  let thirdStat: [string, string];
-  if (data.uniqueNeighbors >= 2) {
-    thirdStat = [
-      fmtNum(data.uniqueNeighbors),
-      pluralRu(data.uniqueNeighbors, 'герой рядом', 'героя рядом', 'героев рядом'),
-    ];
-  } else if (data.likesCount >= 3) {
-    thirdStat = [fmtNum(data.likesCount), pluralRu(data.likesCount, 'лайк', 'лайка', 'лайков')];
-  } else if (data.maxPhotosInDay >= 2) {
-    thirdStat = [fmtNum(data.maxPhotosInDay), 'рекорд за день'];
-  } else {
-    thirdStat = [`${data.sharePercent}%`, 'всех кадров'];
-  }
+  const thirdStat: [string, string] =
+    data.maxPhotosInDay >= 1
+      ? [fmtNum(data.maxPhotosInDay), 'рекорд за день']
+      : [`${data.sharePercent}%`, 'от всех фото'];
 
   const walksNum = Math.max(1, data.walksCount);
   const chips: Array<[string, string]> = [
