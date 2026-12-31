@@ -496,6 +496,7 @@ export interface YearRecapPayload {
   totalPhotos: number;
   albumsCount: number;
   walksCount: number;
+  shootingDays: number;
   eventsCount: number;
   charactersCount: number;
   totalLikes: number;
@@ -552,6 +553,10 @@ export interface CharacterYearRecapPayload {
   photoCount: number;
   totalYearPhotos: number;
   walksCount: number;
+  maxPhotosInDay: number;
+  peakMonth: number | null;
+  likesCount: number;
+  sharePercent: number;
   firstDate: string | null;
   lastDate: string | null;
   topLens: string | null;

@@ -4675,6 +4675,7 @@ export interface YearRecapData {
   totalPhotos: number;
   albumsCount: number;
   walksCount: number;
+  shootingDays: number;
   eventsCount: number;
   charactersCount: number;
   totalLikes: number;
@@ -5165,7 +5166,7 @@ export function getYearRecapData(year: number, opts: { includePrivate?: boolean 
     db.prepare('SELECT COUNT(*) AS c FROM events WHERE start_date LIKE ?').get(likePrefix) as { c: number }
   ).c;
 
-  const charactersCount = (
+  const namedCharactersCount = (
     db
       .prepare(`
         SELECT COUNT(DISTINCT d.cluster_id) AS c
@@ -5173,10 +5174,32 @@ export function getYearRecapData(year: number, opts: { includePrivate?: boolean 
         INNER JOIN subject_clusters sc ON sc.id = d.cluster_id
         INNER JOIN photos p ON p.id = d.photo_id
         LEFT JOIN albums a ON a.id = p.album_id
-        WHERE ${visSql} AND sc.is_hidden = 0 AND COALESCE(p.taken_at, p.created_at) LIKE ?
+        WHERE ${visSql} AND sc.is_hidden = 0 AND TRIM(sc.name) != '' AND COALESCE(p.taken_at, p.created_at) LIKE ?
       `)
       .get(likePrefix) as { c: number }
   ).c;
+
+  // Prefer named characters so random 1-photo unnamed background detections don't inflate the count;
+  // fall back to multi-photo clusters (>= 2 photos) if fewer than 3 characters are named
+  const charactersCount =
+    namedCharactersCount >= 3
+      ? namedCharactersCount
+      : (
+          db
+            .prepare(`
+              SELECT COUNT(*) AS c FROM (
+                SELECT d.cluster_id
+                FROM subject_detections d
+                INNER JOIN subject_clusters sc ON sc.id = d.cluster_id
+                INNER JOIN photos p ON p.id = d.photo_id
+                LEFT JOIN albums a ON a.id = p.album_id
+                WHERE ${visSql} AND sc.is_hidden = 0 AND COALESCE(p.taken_at, p.created_at) LIKE ?
+                GROUP BY d.cluster_id
+                HAVING COUNT(DISTINCT d.photo_id) >= 2
+              )
+            `)
+            .get(likePrefix) as { c: number }
+        ).c;
 
   const totalLikes = (
     db
@@ -5366,6 +5389,7 @@ export function getYearRecapData(year: number, opts: { includePrivate?: boolean 
     totalPhotos,
     albumsCount,
     walksCount,
+    shootingDays: dayCounts.size,
     eventsCount,
     charactersCount,
     totalLikes,
@@ -5443,18 +5467,35 @@ export function getCharacterYearRecap(
     .get(clusterId) as { id: string; name: string; cover_detection_id: string | null } | undefined;
   if (!cluster) return null;
 
-  const ranked = db
+  const namedRanked = db
     .prepare(`
       SELECT sc.id, COUNT(DISTINCT d.photo_id) AS cnt
       FROM subject_detections d
       INNER JOIN subject_clusters sc ON sc.id = d.cluster_id
       INNER JOIN photos p ON p.id = d.photo_id
       LEFT JOIN albums a ON a.id = p.album_id
-      WHERE ${visSql} AND sc.is_hidden = 0 AND COALESCE(p.taken_at, p.created_at) LIKE ?
+      WHERE ${visSql} AND sc.is_hidden = 0 AND (TRIM(sc.name) != '' OR sc.id = ?) AND COALESCE(p.taken_at, p.created_at) LIKE ?
       GROUP BY sc.id
       ORDER BY cnt DESC
     `)
-    .all(likePrefix) as unknown as Array<{ id: string; cnt: number }>;
+    .all(clusterId, likePrefix) as unknown as Array<{ id: string; cnt: number }>;
+
+  const ranked =
+    namedRanked.length >= 3
+      ? namedRanked
+      : (db
+          .prepare(`
+            SELECT sc.id, COUNT(DISTINCT d.photo_id) AS cnt
+            FROM subject_detections d
+            INNER JOIN subject_clusters sc ON sc.id = d.cluster_id
+            INNER JOIN photos p ON p.id = d.photo_id
+            LEFT JOIN albums a ON a.id = p.album_id
+            WHERE ${visSql} AND sc.is_hidden = 0 AND COALESCE(p.taken_at, p.created_at) LIKE ?
+            GROUP BY sc.id
+            HAVING cnt >= 2 OR sc.id = ?
+            ORDER BY cnt DESC
+          `)
+          .all(likePrefix, clusterId) as unknown as Array<{ id: string; cnt: number }>);
 
   const totalCharacters = ranked.length;
   const rankIdx = ranked.findIndex((r) => r.id === clusterId);
@@ -5505,6 +5546,8 @@ export function getCharacterYearRecap(
 
   const albumIds = new Set<string>();
   const timestamps: string[] = [];
+  const dayCounts = new Map<string, number>();
+  const monthCounts = Array.from({ length: 12 }, () => 0);
   const lensCounts = new Map<string, number>();
   const focalCounts = new Map<string, number>();
   const apertureCounts = new Map<string, number>();
@@ -5512,12 +5555,50 @@ export function getCharacterYearRecap(
   for (const r of photoRows) {
     if (r.album_id) albumIds.add(r.album_id);
     const ts = r.taken_at || r.created_at;
-    if (ts) timestamps.push(ts);
+    if (ts) {
+      timestamps.push(ts);
+      const day = ts.slice(0, 10);
+      dayCounts.set(day, (dayCounts.get(day) || 0) + 1);
+      const mIdx = Number(ts.slice(5, 7)) - 1;
+      if (mIdx >= 0 && mIdx < 12) monthCounts[mIdx] += 1;
+    }
     if (r.lens?.trim()) lensCounts.set(r.lens.trim(), (lensCounts.get(r.lens.trim()) || 0) + 1);
     if (r.focal_length?.trim())
       focalCounts.set(r.focal_length.trim(), (focalCounts.get(r.focal_length.trim()) || 0) + 1);
     if (r.aperture?.trim()) apertureCounts.set(r.aperture.trim(), (apertureCounts.get(r.aperture.trim()) || 0) + 1);
   }
+
+  let maxPhotosInDay = 0;
+  for (const c of dayCounts.values()) {
+    if (c > maxPhotosInDay) maxPhotosInDay = c;
+  }
+  let peakMonth: number | null = null;
+  let peakMonthCnt = 0;
+  for (let i = 0; i < 12; i += 1) {
+    if (monthCounts[i] > peakMonthCnt) {
+      peakMonthCnt = monthCounts[i];
+      peakMonth = i;
+    }
+  }
+
+  const likesCount = (
+    db
+      .prepare(`
+        SELECT COUNT(*) AS c
+        FROM photo_likes l
+        WHERE l.photo_id IN (
+          SELECT DISTINCT d.photo_id
+          FROM subject_detections d
+          INNER JOIN photos p ON p.id = d.photo_id
+          LEFT JOIN albums a ON a.id = p.album_id
+          WHERE d.cluster_id = ? AND ${visSql} AND COALESCE(p.taken_at, p.created_at) LIKE ?
+        )
+      `)
+      .get(clusterId, likePrefix) as { c: number }
+  ).c;
+
+  const sharePercent =
+    totalYearPhotos > 0 ? Math.round((photoRows.length / totalYearPhotos) * 1000) / 10 : 0;
 
   const topOf = (map: Map<string, number>): string | null => {
     let best: string | null = null;
@@ -5541,8 +5622,8 @@ export function getCharacterYearRecap(
         .prepare('SELECT id FROM subject_detections WHERE cluster_id = ? LIMIT 1')
         .get(clusterId) as { id: string } | undefined);
 
-  // Co-appearances (neighbors + top partner)
-  const partnerRows = db
+  // Co-appearances (prefer named neighbors so unnamed background clusters don't clutter partner/count)
+  const namedPartnerRows = db
     .prepare(`
       SELECT
         d2.cluster_id AS partnerId,
@@ -5551,12 +5632,12 @@ export function getCharacterYearRecap(
         COUNT(DISTINCT d1.photo_id) AS sharedCount
       FROM subject_detections d1
       INNER JOIN subject_detections d2 ON d1.photo_id = d2.photo_id AND d2.cluster_id != d1.cluster_id
-      INNER JOIN subject_clusters sc2 ON sc2.id = d2.cluster_id AND sc2.is_hidden = 0
+      INNER JOIN subject_clusters sc2 ON sc2.id = d2.cluster_id AND sc2.is_hidden = 0 AND TRIM(sc2.name) != ''
       INNER JOIN photos p ON p.id = d1.photo_id
       LEFT JOIN albums a ON a.id = p.album_id
       WHERE d1.cluster_id = ? AND ${visSql} AND COALESCE(p.taken_at, p.created_at) LIKE ?
       GROUP BY d2.cluster_id
-      ORDER BY sharedCount DESC, (CASE WHEN TRIM(sc2.name) != '' THEN 1 ELSE 0 END) DESC
+      ORDER BY sharedCount DESC
     `)
     .all(clusterId, likePrefix) as unknown as Array<{
     partnerId: string;
@@ -5564,6 +5645,33 @@ export function getCharacterYearRecap(
     partnerDetId: string | null;
     sharedCount: number;
   }>;
+
+  const partnerRows =
+    namedPartnerRows.length > 0
+      ? namedPartnerRows
+      : (db
+          .prepare(`
+            SELECT
+              d2.cluster_id AS partnerId,
+              sc2.name AS partnerName,
+              COALESCE(sc2.cover_detection_id, MIN(d2.id)) AS partnerDetId,
+              COUNT(DISTINCT d1.photo_id) AS sharedCount
+            FROM subject_detections d1
+            INNER JOIN subject_detections d2 ON d1.photo_id = d2.photo_id AND d2.cluster_id != d1.cluster_id
+            INNER JOIN subject_clusters sc2 ON sc2.id = d2.cluster_id AND sc2.is_hidden = 0
+            INNER JOIN photos p ON p.id = d1.photo_id
+            LEFT JOIN albums a ON a.id = p.album_id
+            WHERE d1.cluster_id = ? AND ${visSql} AND COALESCE(p.taken_at, p.created_at) LIKE ?
+            GROUP BY d2.cluster_id
+            HAVING sharedCount >= 2
+            ORDER BY sharedCount DESC
+          `)
+          .all(clusterId, likePrefix) as unknown as Array<{
+          partnerId: string;
+          partnerName: string;
+          partnerDetId: string | null;
+          sharedCount: number;
+        }>);
 
   const uniqueNeighbors = partnerRows.length;
   const bestPartner = partnerRows[0];
@@ -5595,6 +5703,10 @@ export function getCharacterYearRecap(
     photoCount: photoRows.length,
     totalYearPhotos,
     walksCount,
+    maxPhotosInDay,
+    peakMonth,
+    likesCount,
+    sharePercent,
     firstDate: sortedTs[0] || null,
     lastDate: sortedTs[sortedTs.length - 1] || null,
     topLens: topOf(lensCounts),

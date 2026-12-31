@@ -2568,6 +2568,7 @@ app.get('/api/stats/recap/:year.json', requireOwner, (req, res) => {
     totalPhotos: data.totalPhotos,
     albumsCount: data.albumsCount,
     walksCount: data.walksCount,
+    shootingDays: data.shootingDays,
     eventsCount: data.eventsCount,
     charactersCount: data.charactersCount,
     totalLikes: data.totalLikes,
