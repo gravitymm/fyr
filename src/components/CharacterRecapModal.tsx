@@ -11,6 +11,7 @@ import { Shape } from './m3/shapes';
 import { AlertTriangle, Loader2, RefreshCw } from './search/icons';
 import { portraitUrl } from './portrait';
 import { filled, pill, tonal } from './search/ui';
+import { RecapPhotoPickerModal } from './RecapPhotoPickerModal';
 
 export interface CharacterRecapModalProps {
   /** If set, opens directly for that character; if null, shows the character picker. */
@@ -26,8 +27,6 @@ const SLOT_LABELS = [
   'Нижнее левое',
   'Нижнее правое',
 ] as const;
-
-const PICKER_PAGE_SIZE = 80;
 
 function detectSiteTheme(): RecapTheme {
   if (typeof document !== 'undefined' && document.documentElement.classList.contains('dark')) {
@@ -94,7 +93,6 @@ export function CharacterRecapModal({
 
   const [fanIndices, setFanIndices] = useState<number[]>([0, 1, 2]);
   const [openPickerSlot, setOpenPickerSlot] = useState<number | null>(null);
-  const [pickerLimit, setPickerLimit] = useState<number>(PICKER_PAGE_SIZE);
 
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [rendering, setRendering] = useState(false);
@@ -117,7 +115,7 @@ export function CharacterRecapModal({
     document.body.style.overflow = 'hidden';
 
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && openPickerSlot === null) {
         e.preventDefault();
         onClose();
       }
@@ -127,7 +125,7 @@ export function CharacterRecapModal({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [onClose]);
+  }, [onClose, openPickerSlot]);
 
   // Cleanup preview blob URL on unmount
   useEffect(() => {
@@ -154,11 +152,6 @@ export function CharacterRecapModal({
       cancelled = true;
     };
   }, [hidePrivate]);
-
-  // Reset picker pagination on context changes
-  useEffect(() => {
-    setPickerLimit(PICKER_PAGE_SIZE);
-  }, [openPickerSlot, selectedClusterId, selectedYear, hidePrivate]);
 
   // Load character recap payload
   useEffect(() => {
@@ -301,7 +294,6 @@ export function CharacterRecapModal({
 
   const pickExactPhoto = (slotIdx: number, photoIdx: number) => {
     setFanIndices((prev) => prev.map((v, i) => (i === slotIdx ? photoIdx : v)));
-    setOpenPickerSlot(null);
   };
 
   const handleSelectCharacter = (clusterId: string) => {
@@ -663,23 +655,34 @@ export function CharacterRecapModal({
                 </div>
               </div>
 
-              {/* Photo Selection Controls (Shuffle + 3 Slots + Expandable Picker) */}
+              {/* Photo Selection Controls (Shuffle + 3 Slots + Spacious M3 Picker Modal) */}
               {hasPhotos && (
                 <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-medium" style={{ color: 'var(--text-2)' }}>
                       Кадры на карточке · {activePool.length}
                     </span>
-                    <button
-                      type="button"
-                      disabled={activePool.length <= 1 || rendering}
-                      onClick={handleShuffle}
-                      className={`fs-press ${pill} !h-9 !px-3.5 !text-xs disabled:opacity-45`}
-                      style={tonal}
-                    >
-                      <RefreshCw className="w-4 h-4" />
-                      <span>Случайные кадры</span>
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setOpenPickerSlot(0)}
+                        className={`fs-press ${pill} !h-9 !px-3.5 !text-xs`}
+                        style={tonal}
+                      >
+                        <Icon name="image" size={16} />
+                        <span>Выбрать кадры</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={activePool.length <= 1 || rendering}
+                        onClick={handleShuffle}
+                        className={`fs-press ${pill} !h-9 !px-3.5 !text-xs disabled:opacity-45`}
+                        style={pillIdle}
+                      >
+                        <RefreshCw className="w-4 h-4" />
+                        <span>Случайные</span>
+                      </button>
+                    </div>
                   </div>
 
                   {/* 3-Slot Compact Switcher */}
@@ -753,80 +756,18 @@ export function CharacterRecapModal({
                     })}
                   </div>
 
-                  {/* Expandable Lazy-Loaded Thumbnail Picker */}
-                  {openPickerSlot !== null && (
-                    <div
-                      className="fyr-rise rounded-[22px] p-3 space-y-2.5"
-                      style={{ backgroundColor: 'var(--md-surface-container)' }}
-                    >
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-medium truncate">
-                          Слот «{SLOT_LABELS[openPickerSlot]}» · всего {activePool.length}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setOpenPickerSlot(null)}
-                          className="cursor-pointer shrink-0 font-medium hover:underline"
-                          style={{ color: 'var(--md-primary)' }}
-                        >
-                          Скрыть
-                        </button>
-                      </div>
-
-                      <div
-                        onScroll={(e) => {
-                          const el = e.currentTarget;
-                          if (
-                            pickerLimit < activePool.length &&
-                            el.scrollTop + el.clientHeight >= el.scrollHeight - 140
-                          ) {
-                            setPickerLimit((n) => Math.min(activePool.length, n + PICKER_PAGE_SIZE));
-                          }
-                        }}
-                        className="grid grid-cols-5 sm:grid-cols-6 gap-1.5 max-h-56 overflow-y-auto pr-1"
-                      >
-                        {activePool.slice(0, pickerLimit).map((p, idx) => {
-                          const selected = (fanIndices[openPickerSlot] ?? 0) === idx;
-                          return (
-                            <button
-                              key={p.id}
-                              type="button"
-                              onClick={() => pickExactPhoto(openPickerSlot, idx)}
-                              aria-label={`Выбрать кадр #${idx + 1}`}
-                              className="aspect-square rounded-xl overflow-hidden cursor-pointer relative"
-                              style={{
-                                backgroundColor: 'var(--md-surface-container-highest)',
-                                outline: selected ? '3px solid var(--md-primary)' : 'none',
-                                outlineOffset: '-3px',
-                              }}
-                            >
-                              <img
-                                src={p.thumbUrl}
-                                alt=""
-                                loading="lazy"
-                                className="w-full h-full object-cover block"
-                              />
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {pickerLimit < activePool.length && (
-                        <div className="flex justify-center pt-0.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPickerLimit((n) => Math.min(activePool.length, n + PICKER_PAGE_SIZE))
-                            }
-                            className={`fs-press ${pill} !h-8 !px-3.5 !text-xs`}
-                            style={tonal}
-                          >
-                            Показать ещё ({activePool.length - pickerLimit})
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
+                  <RecapPhotoPickerModal
+                    open={openPickerSlot !== null}
+                    photos={activePool}
+                    slots={SLOT_LABELS.map((label, idx) => ({
+                      label,
+                      idx: fanIndices[idx] ?? 0,
+                    }))}
+                    activeSlotIdx={openPickerSlot ?? 0}
+                    onChangeActiveSlot={(slotIdx) => setOpenPickerSlot(slotIdx)}
+                    onSelectPhoto={pickExactPhoto}
+                    onClose={() => setOpenPickerSlot(null)}
+                  />
                 </div>
               )}
             </div>

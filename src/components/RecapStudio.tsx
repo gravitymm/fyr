@@ -15,6 +15,7 @@ import type {
 } from '../../shared/types';
 import { Icon } from './m3/Icon';
 import { Shape } from './m3/shapes';
+import { RecapPhotoPickerModal } from './RecapPhotoPickerModal';
 
 interface RecapStudioProps {
   availableYears: number[];
@@ -67,11 +68,6 @@ export function RecapStudio({ availableYears, onToast }: RecapStudioProps) {
   const [error, setError] = useState<string | null>(null);
   const previewUrlRef = useRef<string | null>(null);
   const [openPickerSlot, setOpenPickerSlot] = useState<number | null>(null);
-  const [pickerLimit, setPickerLimit] = useState<number>(120);
-
-  useEffect(() => {
-    setPickerLimit(120);
-  }, [openPickerSlot, tab, year, selectedCharId, includePrivate]);
 
   useEffect(() => {
     if (availableYears.length > 0 && !availableYears.includes(year)) {
@@ -247,7 +243,6 @@ export function RecapStudio({ availableYears, onToast }: RecapStudioProps) {
     } else {
       setFanIndices((prev) => prev.map((v, i) => (i === slotIdx ? photoIdx : v)));
     }
-    setOpenPickerSlot(null);
   };
 
   const handleDownload = async () => {
@@ -444,16 +439,26 @@ export function RecapStudio({ availableYears, onToast }: RecapStudioProps) {
         </button>
 
         {/* Actions */}
-        <div className="flex items-center gap-2 ml-auto">
+        <div className="flex flex-wrap items-center gap-2 ml-auto">
+          <button
+            type="button"
+            disabled={activePool.length === 0}
+            onClick={() => setOpenPickerSlot(0)}
+            className="h-10 px-4 rounded-full text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+            style={tonalBtn}
+          >
+            <Icon name="image" size={17} />
+            <span>{activeSlots.length > 1 ? 'Выбрать кадры' : 'Выбрать кадр'}</span>
+          </button>
           <button
             type="button"
             disabled={activePool.length <= 1 || rendering}
             onClick={handleShufflePhotos}
             className="h-10 px-4 rounded-full text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
-            style={tonalBtn}
+            style={pillIdle}
           >
             <Icon name="sparkle" size={17} />
-            <span>Случайные кадры</span>
+            <span>Случайные</span>
           </button>
           <button
             type="button"
@@ -586,69 +591,16 @@ export function RecapStudio({ availableYears, onToast }: RecapStudioProps) {
             })}
           </div>
 
-          {/* Expandable Thumbnail Strip Picker for Clicked Slot */}
-          {openPickerSlot !== null && (
-            <div
-              className="rounded-2xl p-3 space-y-2"
-              style={{ background: 'var(--md-surface-container)' }}
-            >
-              <div className="flex items-center justify-between text-xs gap-2">
-                <span className="font-medium">
-                  Выберите фото для слота «{activeSlots[openPickerSlot]?.label}» · всего {activePool.length}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setOpenPickerSlot(null)}
-                  className="underline cursor-pointer shrink-0"
-                  style={{ color: 'var(--text-2)' }}
-                >
-                  Закрыть
-                </button>
-              </div>
-              <div
-                onScroll={(e) => {
-                  const el = e.currentTarget;
-                  if (
-                    pickerLimit < activePool.length &&
-                    el.scrollTop + el.clientHeight >= el.scrollHeight - 160
-                  ) {
-                    setPickerLimit((n) => Math.min(activePool.length, n + 120));
-                  }
-                }}
-                className="grid grid-cols-5 sm:grid-cols-8 md:grid-cols-10 gap-1.5 max-h-72 overflow-y-auto pr-1"
-              >
-                {activePool.slice(0, pickerLimit).map((p, idx) => {
-                  const selected = activeSlots[openPickerSlot]?.idx === idx;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => pickExactPhoto(openPickerSlot, idx)}
-                      className="aspect-square rounded-xl overflow-hidden cursor-pointer relative"
-                      style={{
-                        outline: selected ? '3px solid var(--md-primary)' : 'none',
-                        outlineOffset: '-3px',
-                      }}
-                    >
-                      <img src={p.thumbUrl} alt="" loading="lazy" className="w-full h-full object-cover" />
-                    </button>
-                  );
-                })}
-              </div>
-              {pickerLimit < activePool.length && (
-                <div className="flex justify-center pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setPickerLimit((n) => Math.min(activePool.length, n + 200))}
-                    className="h-8 px-4 rounded-full text-xs font-medium cursor-pointer"
-                    style={tonalBtn}
-                  >
-                    Показать ещё ({activePool.length - pickerLimit} осталось)
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
+          {/* Full-screen M3 Photo Picker Dialog (stays open in multi-slot mode!) */}
+          <RecapPhotoPickerModal
+            open={openPickerSlot !== null}
+            photos={activePool}
+            slots={activeSlots}
+            activeSlotIdx={openPickerSlot ?? 0}
+            onChangeActiveSlot={(slotIdx) => setOpenPickerSlot(slotIdx)}
+            onSelectPhoto={pickExactPhoto}
+            onClose={() => setOpenPickerSlot(null)}
+          />
         </div>
       )}
 
