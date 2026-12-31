@@ -132,7 +132,7 @@ export function RecapStudio({ availableYears, onToast }: RecapStudioProps) {
       .then((data) => {
         if (cancelled) return;
         setCharData(data);
-        const fanPick = pickRandomDistinct(data.candidatePhotos, 3, false);
+        const fanPick = pickRandomDistinct(data.candidatePhotos, 3, true);
         setFanIndices(fanPick.length === 3 ? fanPick : [0, 0, 0]);
       })
       .catch((err) => {
@@ -213,7 +213,7 @@ export function RecapStudio({ availableYears, onToast }: RecapStudioProps) {
       return;
     }
     if (tab === 'character' && charData && charData.candidatePhotos.length > 0) {
-      setFanIndices(pickRandomDistinct(charData.candidatePhotos, 3, false));
+      setFanIndices(pickRandomDistinct(charData.candidatePhotos, 3, true));
     }
   };
 
@@ -291,9 +291,9 @@ export function RecapStudio({ availableYears, onToast }: RecapStudioProps) {
             { label: 'Кадр 4', idx: stripIndices[3] ?? 0 },
           ]
       : [
-          { label: 'Левое фото', idx: fanIndices[0] ?? 0 },
-          { label: 'Центр (главное)', idx: fanIndices[1] ?? 0 },
-          { label: 'Правое фото', idx: fanIndices[2] ?? 0 },
+          { label: 'Верхнее (главное)', idx: fanIndices[0] ?? 0 },
+          { label: 'Нижнее левое', idx: fanIndices[1] ?? 0 },
+          { label: 'Нижнее правое', idx: fanIndices[2] ?? 0 },
         ];
 
   const pillActive = { background: 'var(--md-primary)', color: 'var(--md-on-primary)' };
