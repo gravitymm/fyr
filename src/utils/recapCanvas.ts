@@ -426,7 +426,7 @@ export async function renderWideBackdropRecap(
   const kpis: Array<[string, string]> = [
     [fmtNum(data.totalPhotos), pluralRu(data.totalPhotos, 'кадр', 'кадра', 'кадров')],
     [fmtNum(data.charactersCount), pluralRu(data.charactersCount, 'герой', 'героя', 'героев')],
-    [fmtNum(data.walksCount || data.albumsCount), pluralRu(data.walksCount || data.albumsCount, 'прогулка', 'прогулки', 'прогулок')],
+    [fmtNum(data.shootingDays), pluralRu(data.shootingDays, 'день', 'дня', 'дней')],
     [fmtNum(data.maxPhotosInDay), 'рекорд за день'],
   ];
   kpis.forEach(([val, lbl], idx) => {
@@ -694,12 +694,13 @@ export async function renderWideStripRecap(
   const kpiGap = 14;
   const kw = Math.floor((col1W - kpiGap) / 2);
   const kh = Math.floor((infoH - kpiGap) / 2);
-  const walksVal = data.walksCount || data.albumsCount;
   const kpiItems: Array<{ v: string; l: string; primary?: boolean }> = [
     { v: fmtNum(data.totalPhotos), l: pluralRu(data.totalPhotos, 'кадр', 'кадра', 'кадров'), primary: true },
     { v: fmtNum(data.charactersCount), l: pluralRu(data.charactersCount, 'герой', 'героя', 'героев') },
-    { v: fmtNum(walksVal), l: pluralRu(walksVal, 'прогулка', 'прогулки', 'прогулок') },
-    { v: fmtNum(data.shootingDays), l: pluralRu(data.shootingDays, 'день съёмок', 'дня съёмок', 'дней съёмок') },
+    { v: fmtNum(data.shootingDays), l: pluralRu(data.shootingDays, 'день', 'дня', 'дней') },
+    data.albumsCount > 0
+      ? { v: fmtNum(data.albumsCount), l: pluralRu(data.albumsCount, 'альбом', 'альбома', 'альбомов') }
+      : { v: fmtNum(data.maxPhotosInDay), l: 'рекорд за день' },
   ];
 
   kpiItems.forEach((it, idx) => {
@@ -804,7 +805,7 @@ export async function renderWideStripRecap(
   const rightFact =
     data.maxPhotosInDay > 0
       ? `Рекорд дня: ${fmtNum(data.maxPhotosInDay)} ${pluralRu(data.maxPhotosInDay, 'кадр', 'кадра', 'кадров')}`
-      : `${fmtNum(walksVal)} ${pluralRu(walksVal, 'прогулка', 'прогулки', 'прогулок')}`;
+      : `${fmtNum(data.shootingDays)} ${pluralRu(data.shootingDays, 'день', 'дня', 'дней')}`;
 
   ctx.font = `600 16px ${BODY_FONT}`;
   const rightW = ctx.measureText(rightFact).width;
