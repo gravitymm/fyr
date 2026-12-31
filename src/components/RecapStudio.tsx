@@ -67,6 +67,11 @@ export function RecapStudio({ availableYears, onToast }: RecapStudioProps) {
   const [error, setError] = useState<string | null>(null);
   const previewUrlRef = useRef<string | null>(null);
   const [openPickerSlot, setOpenPickerSlot] = useState<number | null>(null);
+  const [pickerLimit, setPickerLimit] = useState<number>(120);
+
+  useEffect(() => {
+    setPickerLimit(120);
+  }, [openPickerSlot, tab, year, selectedCharId, includePrivate]);
 
   useEffect(() => {
     if (availableYears.length > 0 && !availableYears.includes(year)) {
@@ -587,21 +592,32 @@ export function RecapStudio({ availableYears, onToast }: RecapStudioProps) {
               className="rounded-2xl p-3 space-y-2"
               style={{ background: 'var(--md-surface-container)' }}
             >
-              <div className="flex items-center justify-between text-xs">
+              <div className="flex items-center justify-between text-xs gap-2">
                 <span className="font-medium">
-                  Выберите фото для слота «{activeSlots[openPickerSlot]?.label}»
+                  Выберите фото для слота «{activeSlots[openPickerSlot]?.label}» · всего {activePool.length}
                 </span>
                 <button
                   type="button"
                   onClick={() => setOpenPickerSlot(null)}
-                  className="underline cursor-pointer"
+                  className="underline cursor-pointer shrink-0"
                   style={{ color: 'var(--text-2)' }}
                 >
                   Закрыть
                 </button>
               </div>
-              <div className="grid grid-cols-5 sm:grid-cols-8 md:grid-cols-10 gap-1.5 max-h-44 overflow-y-auto pr-1">
-                {activePool.map((p, idx) => {
+              <div
+                onScroll={(e) => {
+                  const el = e.currentTarget;
+                  if (
+                    pickerLimit < activePool.length &&
+                    el.scrollTop + el.clientHeight >= el.scrollHeight - 160
+                  ) {
+                    setPickerLimit((n) => Math.min(activePool.length, n + 120));
+                  }
+                }}
+                className="grid grid-cols-5 sm:grid-cols-8 md:grid-cols-10 gap-1.5 max-h-72 overflow-y-auto pr-1"
+              >
+                {activePool.slice(0, pickerLimit).map((p, idx) => {
                   const selected = activeSlots[openPickerSlot]?.idx === idx;
                   return (
                     <button
@@ -619,6 +635,18 @@ export function RecapStudio({ availableYears, onToast }: RecapStudioProps) {
                   );
                 })}
               </div>
+              {pickerLimit < activePool.length && (
+                <div className="flex justify-center pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setPickerLimit((n) => Math.min(activePool.length, n + 200))}
+                    className="h-8 px-4 rounded-full text-xs font-medium cursor-pointer"
+                    style={tonalBtn}
+                  >
+                    Показать ещё ({activePool.length - pickerLimit} осталось)
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

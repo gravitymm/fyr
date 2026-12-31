@@ -5342,7 +5342,7 @@ export function getYearRecapData(year: number, opts: { includePrivate?: boolean 
     `)
     .get(likePrefix) as { id: string; title: string; likesCount: number } | undefined;
 
-  // Build rich candidate photo pool (up to 64 evenly sampled + landscape prioritized) for instant random switching
+  // Include ALL photos of the year so the user can pick or shuffle from the entire archive
   const candidatePool: typeof basePhotoRows = [];
   const seenCand = new Set<string>();
   const addCand = (row: (typeof basePhotoRows)[number] | undefined) => {
@@ -5353,16 +5353,8 @@ export function getYearRecapData(year: number, opts: { includePrivate?: boolean 
   if (heroRow) addCand(basePhotoRows.find((r) => r.id === heroRow.id));
   if (crowdRow) addCand(basePhotoRows.find((r) => r.id === crowdRow.photoId));
   if (duoRow?.samplePhotoId) addCand(basePhotoRows.find((r) => r.id === duoRow.samplePhotoId));
-
-  // Add landscape photos first (great for Wide B backdrop), then evenly sampled across whole year
-  const landscapes = basePhotoRows.filter((r) => r.width > r.height);
-  const landStep = Math.max(1, Math.floor(landscapes.length / 28));
-  for (let i = 0; i < landscapes.length && candidatePool.length < 34; i += landStep) {
-    addCand(landscapes[i]);
-  }
-  const allStep = Math.max(1, Math.floor(basePhotoRows.length / 36));
-  for (let i = 0; i < basePhotoRows.length && candidatePool.length < 64; i += allStep) {
-    addCand(basePhotoRows[i]);
+  for (const row of basePhotoRows) {
+    addCand(row);
   }
 
   const candidatePhotos: import('../shared/types.js').RecapPhotoCandidate[] = candidatePool.map((r) => ({
@@ -5676,7 +5668,7 @@ export function getCharacterYearRecap(
   const uniqueNeighbors = partnerRows.length;
   const bestPartner = partnerRows[0];
 
-  const candidatePhotos: import('../shared/types.js').RecapPhotoCandidate[] = photoRows.slice(0, 48).map((r) => ({
+  const candidatePhotos: import('../shared/types.js').RecapPhotoCandidate[] = photoRows.map((r) => ({
     id: r.id,
     title: r.title || '',
     mediumUrl: `/api/media/medium/${encodeURIComponent(r.id)}`,
