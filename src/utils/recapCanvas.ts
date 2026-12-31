@@ -917,16 +917,10 @@ export async function renderCharacterRecap(
   ctx.fillText(truncateToWidth(ctx, subLine, maxNameW), infoX, avatarCy + 24);
 
   // Clean, un-squished pill under subtitle
-  let pillLabel: string;
-  if (data.rank <= 3 && data.peakMonth !== null) {
-    pillLabel = `Топ-${data.rank} года · пик в ${MONTHS_PREP[data.peakMonth]}`;
-  } else if (data.rank <= 10) {
-    pillLabel = `Топ-${data.rank} года`;
-  } else if (data.peakMonth !== null) {
-    pillLabel = `#${data.rank} из ${data.totalCharacters} · пик в ${MONTHS_PREP[data.peakMonth]}`;
-  } else {
-    pillLabel = `#${data.rank} из ${data.totalCharacters} героев`;
-  }
+  const pillLabel =
+    data.rank <= 10
+      ? `Топ-${data.rank} года`
+      : `#${data.rank} из ${data.totalCharacters} героев`;
 
   ctx.font = `600 20px ${BODY_FONT}`;
   const fittedPill = truncateToWidth(ctx, pillLabel, maxNameW - 36);
